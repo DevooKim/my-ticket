@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { CircleUserRound, Folder, ListFilter, Signal, Tag } from 'lucide-react'
+import { useSwipe, type SwipeAction } from './swipe-row'
+import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { useIsSelected, select } from './selection'
@@ -54,9 +56,23 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
   const assigned = String(issue.assignee_id ?? '')
   const selected = [...(labels?.keys() ?? [])]
   const focused = useIsSelected(issue.id)
-  return <li className="issue-row" data-issue-id={issue.id} data-selected={focused || undefined} onClickCapture={() => select(issue.id)}>
-    <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={<StatusIcon status={issue.status} />} onSelect={id => { if (id !== issue.status) updateIssue(issue, { status: id }) }} />
-    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title}>
+  const [choosing, setChoosing] = useState(false)
+  // Right finishes the issue (or reopens a closed one); left opens the status list. Same rule for every row.
+  const closed = issue.status === 'done' || issue.status === 'canceled'
+  const finish: SwipeAction = closed
+    ? { label: statuses.todo, icon: <StatusIcon status="todo" />, run: () => updateIssue(issue, { status: 'todo' }) }
+    : { label: statuses.done, icon: <StatusIcon status="done" />, tone: 'done', run: () => updateIssue(issue, { status: 'done' }) }
+  const row = useRef<HTMLLIElement>(null)
+  const swipe = useSwipe(row, { right: finish, left: { label: '상태', icon: <StatusIcon status={issue.status} />, run: () => setChoosing(true) } })
+  return <li ref={row} {...swipe.bind} className="issue-row" data-issue-id={issue.id} data-selected={focused || undefined} onClickCapture={event => {
+    // The click that ends a swipe is swallowed first and must not select the row either.
+    swipe.bind.onClickCapture(event)
+    if (!event.isPropagationStopped()) select(issue.id)
+  }}>
+    {swipe.reveal}
+    <div className="row-surface swipe-surface">
+    <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={<StatusIcon status={issue.status} />} open={choosing} onOpenChange={setChoosing} onSelect={id => { if (id !== issue.status) updateIssue(issue, { status: id }) }} />
+    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title} onClick={() => nameTitleRow(issue.id)}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
       {(subIssues || blocked) && <span className="issue-note">
@@ -74,6 +90,7 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
       }} />
       <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) updateIssue(issue, { assignee_id: id || null }) }} />
       <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>
+    </div>
     </div>
   </li>
 }
