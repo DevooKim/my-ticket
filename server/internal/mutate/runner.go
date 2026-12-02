@@ -19,6 +19,9 @@ const (
 	ReasonRunnerLost = "러너가 이 실행을 찾지 못함"
 	// ReasonRunnerDeleted ends runs whose runner was removed.
 	ReasonRunnerDeleted = "러너 삭제됨"
+	// ReasonRequeued sends a run back to the queue when its issue stopped
+	// meeting the start rule before a runner took it.
+	ReasonRequeued = "시작 조건이 바뀌어 대기로 돌아감"
 )
 
 // Job is everything a runner needs to prepare and start a run.
@@ -142,6 +145,23 @@ func (s *Service) AssignRun(ctx context.Context, in AssignInput) (Job, string, e
 		}
 		if run.State != "starting" || run.RunnerID.Valid {
 			return rejected("run is not waiting for a runner")
+		}
+		// The bot may have been switched off or a blocker added while the
+		// run waited for a runner; it gives its slot back and waits again.
+		var startable bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
+			WHERE r.id = ? AND `+startableRun+`)`, in.Run).Scan(&startable); err != nil {
+			return fmt.Errorf("check start rule: %w", err)
+		}
+		if !startable {
+			reason = ReasonRequeued
+			if err := m.update("runs", in.Run, map[string]any{"state": "queued"}); err != nil {
+				return err
+			}
+			if err := m.record("runs", in.Run, "put"); err != nil {
+				return err
+			}
+			return m.promote()
 		}
 		var repo string
 		err = m.tx.QueryRowContext(m.ctx, `SELECT pr.path FROM project_repos pr JOIN issues i ON i.project_id = pr.project_id

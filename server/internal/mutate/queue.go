@@ -28,6 +28,10 @@ const runnableIssue = `i.deleted_at IS NULL
 const issueBotJoin = `JOIN bots b ON b.actor_id = i.assignee_id
 	JOIN actors a ON a.id = b.actor_id JOIN projects p ON p.id = i.project_id`
 
+// startableRun matches a queued or starting run r of issue i that may still
+// start: promote picks from these, and a runner only gets one that still is.
+const startableRun = `r.bot_id = i.assignee_id AND i.status IN ('todo', 'in_progress') AND ` + runnableIssue
+
 func (m *mutation) ids(query string, args ...any) ([]string, error) {
 	rows, err := m.tx.QueryContext(m.ctx, query, args...)
 	if err != nil {
@@ -123,8 +127,7 @@ func (m *mutation) promote() error {
 		return err
 	}
 	ids, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
-		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND r.bot_id = i.assignee_id
-		AND i.status IN ('todo', 'in_progress') AND `+runnableIssue+`
+		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND `+startableRun+`
 		ORDER BY r.created_at, r.id LIMIT ?`, free)
 	if err != nil {
 		return err
