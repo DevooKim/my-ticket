@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>my-ticket 화면 목업</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* 재질은 Solid Glass(MIT, deeplethe/solid-glass)의 다크 토큰과 그림자 묶음을 옮겼다.
+   간격, 글자, 색 절제, 아이콘, 문구 규칙은 unslop(CC BY 4.0, Damir Sokolovsky, heydamir/unslop)을 따랐다.
+   사용자가 2026-12-03에 승인한 목업이다. 화면과 기기를 바꿔 가며 본다. 이슈 내용은 지어낸 예시다.
+   실제 앱에서는 설치한 Solid Glass 테마의 값을 쓴다. 여기의 --popover-edge, --glass-state는 비슷하게 넣은 값이다. */
+@font-face{font-family:"SUIT Variable";font-weight:100 900;font-display:swap;src:url("https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.woff2") format("woff2")}
+:root{
+  color-scheme:dark;
+  --background:oklch(0.16 0 0); --foreground:oklch(0.985 0 0);
+  --panel:oklch(1 0 0 / 4.5%); --card:oklch(0.31 0 0 / 46%); --popover:oklch(0.22 0 0 / 96%);
+  --primary:oklch(0.94 0 0); --primary-foreground:oklch(0.18 0 0); --primary-solid:86%;
+  --secondary:oklch(1 0 0 / 10%); --muted:oklch(1 0 0 / 7%); --muted-foreground:oklch(0.72 0 0); --faint:oklch(0.6 0 0);
+  --accent:oklch(1 0 0 / 8%); --destructive:oklch(0.704 0.191 22.216);
+  --border:oklch(1 0 0 / 11%); --hair:oklch(1 0 0 / 8%);
+  --glass-rim:oklch(1 0 0 / 16%); --glass-inner:oklch(1 0 0 / 4%); --glass-edge:oklch(1 0 0 / 6%);
+  --popover-edge:oklch(1 0 0 / 10%); --popover-under:oklch(0 0 0 / 0%);
+  --glass-shade:oklch(0 0 0 / 60%); --glass-contact:oklch(0 0 0 / 10%); --glass-lift:oklch(0 0 0 / 22%);
+  --glass-control:oklch(1 0 0 / 7%); --glass-control-rim:oklch(1 0 0 / 11%); --glass-state:oklch(1 0 0 / 10%);
+  --hover:oklch(1 0 0 / 8%);
+  --primary-rim:oklch(1 0 0); --primary-under:oklch(0 0 0 / 22%); --primary-inner:oklch(1 0 0 / 7%);
+  --field:oklch(1 0 0 / 6%); --field-rim:oklch(1 0 0 / 15%); --field-edge:oklch(1 0 0 / 8%); --focus-line:oklch(1 0 0 / 40%);
+  --brand:oklch(0.78 0.13 166); --brand-foreground:oklch(0.2 0.03 166);
+  --status-done:oklch(0.68 0.15 250); --status-ask:oklch(0.77 0.15 62);
+  --sidebar:oklch(0.11 0 0 / 50%);
+  --glass-blur:blur(26px); --glass-blur-control:blur(14px);
+  --r-key:6px; --r-ctl:10px; --r-card:14px; --r-sheet:20px;
+  --ease:cubic-bezier(0.22,1,0.36,1);
+  --font-sans:"Geist","SUIT Variable",-apple-system,"Apple SD Gothic Neo",system-ui,sans-serif;
+  --font-mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:oklch(0.12 0 0);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:20px;
+  -webkit-font-smoothing:antialiased;font-synthesis-weight:none;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px 64px}
+h1,h2,h3,h4,p,ul,dl,dd{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+a{color:var(--foreground)}
+:focus-visible{outline:2px solid var(--focus-line);outline-offset:2px}
+.mono,.key{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.sec{color:var(--muted-foreground)} .faint{color:var(--faint)}
+.grow{flex:1 1 auto;min-width:0}
+svg.lucide{width:16px;height:16px;stroke-width:1.5;flex:none}
+
+/* ── 검토 화면의 틀 ── */
+.page{max-width:1280px;margin-inline:auto;display:grid;gap:24px}
+.top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+.top h1{font-size:20px;line-height:28px;font-weight:500}
+.top .id{font-family:var(--font-mono);font-size:13px;color:var(--faint)}
+.save{font-size:13px;color:var(--muted-foreground);display:flex;gap:8px;align-items:center}
+.save i{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.save[data-s="saved"] i{background:var(--brand)} .save[data-s="error"] i{background:var(--destructive)}
+.brief{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px}
+.brief h2{font-size:14px;font-weight:500;margin-bottom:12px}
+.brief dl{display:grid;grid-template-columns:88px 1fr;gap:8px 16px}
+.brief dt{color:var(--faint)} .brief dd{color:var(--foreground)}
+.brief ul{padding-left:16px;display:grid;gap:8px;color:var(--muted-foreground)}
+.brief ul b{font-weight:500;color:var(--foreground)}
+.bar{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;justify-content:space-between}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-ctl);background:var(--glass-control);box-shadow:inset 0 1px 0 var(--glass-control-rim),0 0 0 1px var(--glass-edge);max-width:100%;overflow-x:auto}
+.seg button{height:28px;padding:0 10px;border-radius:8px;color:var(--muted-foreground);display:inline-flex;gap:8px;align-items:center;white-space:nowrap;flex:none;transition:background-color .15s var(--ease),color .15s var(--ease)}
+.seg button:hover{color:var(--foreground)}
+.seg button[aria-pressed="true"]{background:var(--glass-state);color:var(--foreground);box-shadow:inset 0 1px 0 var(--glass-rim)}
+.seg .ok{width:6px;height:6px;border-radius:50%;background:var(--brand)}
+.seg .fix{width:6px;height:6px;border-radius:50%;background:var(--status-ask)}
+.stage-scroll{overflow-x:auto;padding:1px}
+.frame{background:var(--background);position:relative;overflow:hidden;box-shadow:0 0 0 1px var(--border)}
+.frame.desktop{min-width:1040px;height:760px;border-radius:14px}
+.frame.phone{width:390px;max-width:100%;height:800px;margin-inline:auto;border-radius:36px}
+.review{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+.review .box{display:grid;gap:16px;padding:20px;border-radius:var(--r-card)}
+.review h2{font-size:16px;line-height:24px;font-weight:500}
+.review fieldset{border:0;margin:0;padding:0;display:grid;gap:8px;min-width:0}
+.review legend{padding:0;margin-bottom:8px;color:var(--muted-foreground)}
+.choice{display:flex;flex-wrap:wrap;gap:8px}
+.choice label{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;border-radius:var(--r-ctl);cursor:pointer;color:var(--muted-foreground);
+  background:var(--glass-control);box-shadow:inset 0 1px 0 var(--glass-control-rim),0 0 0 1px var(--glass-edge)}
+.choice input{appearance:none;-webkit-appearance:none;width:14px;height:14px;margin:0;border-radius:50%;border:1.5px solid var(--faint);flex:none}
+.choice input:checked{border:4px solid var(--foreground)}
+.choice label:has(input:checked){color:var(--foreground);background:var(--glass-state)}
+textarea.memo{width:100%;min-height:72px;resize:vertical;padding:10px 12px}
+.donemsg{color:var(--muted-foreground)}
+
+/* ── 재질 (Solid Glass) ── */
+.pane,.cardp{-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border-radius:var(--r-card);
+  box-shadow:inset 0 1px 0 var(--glass-rim),inset 0 0 0 1px var(--glass-inner),0 0 0 1px var(--glass-edge),0 1px 2px var(--glass-contact),0 12px 32px -14px var(--glass-shade)}
+.pane{background:var(--panel)} .cardp{background:var(--card)}
+.pop{background:var(--popover);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+  box-shadow:inset 0 1px 0 var(--glass-rim),inset 0 -1px 0 var(--popover-under),0 0 0 1px var(--popover-edge),0 24px 60px -18px var(--glass-shade),0 6px 16px -6px var(--glass-lift)}
+.ctl{background:var(--glass-control);-webkit-backdrop-filter:var(--glass-blur-control);backdrop-filter:var(--glass-blur-control);
+  box-shadow:inset 0 1px 0 var(--glass-control-rim),0 0 0 1px var(--glass-edge),0 1px 2px var(--glass-contact)}
+.ink{background:color-mix(in oklch,var(--primary) var(--primary-solid),transparent);color:var(--primary-foreground);
+  box-shadow:inset 0 1px 0 var(--primary-rim),inset 0 -1px 0 var(--primary-under),inset 0 0 0 1px var(--primary-inner),0 1px 2px var(--glass-contact),0 8px 18px -9px var(--glass-shade)}
+.field{background:var(--field);box-shadow:inset 0 1px 0 var(--field-rim);border:1px solid var(--field-edge);border-radius:var(--r-ctl)}
+.chosen{background:var(--glass-state);box-shadow:inset 0 1px 0 var(--glass-rim)}
+
+/* ── 부품 ── */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:var(--r-ctl);font-weight:500;white-space:nowrap;
+  transition:background-color .15s var(--ease),transform .15s var(--ease)}
+.btn:active{transform:scale(.98)}
+.btn.sm{height:32px;padding:0 12px}
+
+.btn.icon{width:36px;padding:0}
+.tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;font-size:13px;line-height:16px;white-space:nowrap;background:var(--muted);box-shadow:0 0 0 1px var(--hair)}
+.tag.bot{font-family:var(--font-mono);border-radius:var(--r-key)}
+.tag.me{border-radius:999px}
+.key{font-size:13px;line-height:16px;color:var(--faint);white-space:nowrap}
+.kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;border-radius:5px;font-family:var(--font-mono);font-size:13px;line-height:1;color:var(--muted-foreground);background:var(--muted);box-shadow:0 0 0 1px var(--hair)}
+.ink .kbd{background:oklch(0 0 0 / 9%);color:oklch(0.38 0 0);box-shadow:none}
+.g{width:16px;height:16px;flex:none;color:var(--muted-foreground)}
+.g-faint{color:var(--faint)} .g-on{color:var(--foreground)} .g-rev{color:var(--brand)} .g-done{color:var(--status-done)} .g-fail{color:var(--destructive)} .g-ask{color:var(--status-ask)}
+.dots{display:inline-flex;gap:3px;align-items:center}
+.dots i{width:4px;height:4px;border-radius:50%;background:var(--brand);animation:dot 1.2s var(--ease) infinite}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,100%{opacity:.3}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dots i{animation:none;opacity:.85}.btn,.seg button{transition:none}}
+.chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:var(--r-ctl);white-space:nowrap}
+.chip .k{color:var(--faint)}
+.bdgs{display:flex;flex-wrap:wrap;gap:6px;position:relative}
+.bdg{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;font-size:13px;line-height:16px;white-space:nowrap}
+.bdg svg.lucide,.bdg .g{width:14px;height:14px}
+.bdg svg.lucide{color:var(--muted-foreground)}
+.bdg.mono{font-family:var(--font-mono)}
+.bdg.dim{color:var(--muted-foreground)}
+.bdg.on{background:var(--glass-state);box-shadow:inset 0 1px 0 var(--glass-rim),0 0 0 1px var(--border)}
+.menu{position:absolute;top:36px;left:150px;width:240px;border-radius:12px;padding:4px;display:grid;gap:2px;z-index:2}
+.menu .ms{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border-bottom:1px solid var(--hair);margin-bottom:2px}
+.menu .mi{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px}
+.menu .mi svg.lucide{color:var(--muted-foreground);width:14px;height:14px}
+.lbl{font-size:13px;line-height:16px;color:var(--faint)}
+.led{width:6px;height:6px;border-radius:50%;background:var(--brand);flex:none}
+/* 프로젝트 표시: 프로젝트마다 색 하나. 작은 네모 점과 이름을 같이 쓴다 */
+.pd{width:8px;height:8px;border-radius:2.5px;flex:none;display:inline-block}
+.pj{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.sbar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden}
+.sbar i{display:block;height:100%;min-width:4px}
+.cnt{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted-foreground)}
+.cnt span{display:inline-flex;align-items:center;gap:6px}
+.cnt b{font-weight:500;color:var(--foreground);font-family:var(--font-mono)}
+
+/* 목록 */
+.list{overflow:hidden}
+.ghead{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;color:var(--muted-foreground);font-size:13px}
+.ghead .n{font-family:var(--font-mono);color:var(--faint)}
+.irow{display:grid;grid-template-columns:16px 88px minmax(0,1fr) 104px 124px 56px;gap:12px;align-items:center;height:36px;padding:0 12px;border-top:1px solid var(--hair)}
+.irow .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.irow .when{text-align:right}
+.irow .nt{color:var(--faint);font-size:13px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.irow .tag{justify-self:start}
+.two .irow{grid-template-columns:16px 76px minmax(0,1fr) 100px 112px 44px}
+
+/* 실행 덩어리 */
+.run{overflow:hidden}
+.run .rh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 16px}
+.run .ev{display:grid;grid-template-columns:48px 32px minmax(0,1fr);gap:12px;padding:8px 16px;border-top:1px solid var(--hair)}
+.run .ev .w{color:var(--faint)} .run .ev .k{color:var(--muted-foreground)}
+.run .rf{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 16px;border-top:1px solid var(--hair);color:var(--muted-foreground);font-size:13px}
+.act{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;padding:8px 16px;color:var(--muted-foreground)}
+
+/* ── 데스크톱 ── */
+.desk{display:grid;grid-template-columns:248px minmax(0,1fr);height:100%}
+.side{display:flex;flex-direction:column;gap:4px;padding:12px;background:var(--sidebar);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:inset -1px 0 0 var(--hair)}
+.wordmark{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px;font-size:16px;font-weight:500}
+.wordmark svg{width:18px;height:18px}
+.nav{display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;height:32px;padding:0 8px;border-radius:8px;color:var(--muted-foreground);text-decoration:none}
+.nav a.on{color:var(--foreground)}
+.nav a.pjr{color:var(--foreground)}
+.nav a .n{margin-left:auto;font-family:var(--font-mono);font-size:13px;color:var(--faint)}
+.nav a .n.hot{color:var(--brand)}
+.nav a .pd{margin:0 4px}
+.side .lbl{margin:24px 8px 8px;display:flex;align-items:center}
+.side .foot{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;color:var(--muted-foreground);font-size:13px}
+.main{display:flex;flex-direction:column;min-width:0}
+.mh{display:flex;align-items:center;gap:12px;height:56px;padding:0 24px;flex:none}
+.mh h2{font-size:20px;line-height:28px;font-weight:500;display:flex;align-items:center;gap:10px}
+.mh h2 .pd{width:10px;height:10px;border-radius:3px}
+.mb{padding:0 24px 24px;min-height:0;flex:1 1 auto;display:grid;gap:16px;align-content:start}
+.split{display:grid;grid-template-columns:400px minmax(0,1fr);gap:16px;align-items:start}
+.nrow{display:grid;gap:4px;padding:12px;border-radius:10px}
+.nrow + .nrow{margin-top:2px}
+.nrow .l1{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted-foreground)}
+.nrow .tt{font-weight:500}
+.nrow .ss{color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail{padding:20px;display:grid;gap:16px}
+.detail h3{font-size:20px;line-height:28px;font-weight:500}
+.files{display:grid}
+.files div{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;gap:12px;height:28px;align-items:center;font-size:13px}
+.files .p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground)}
+.files .a{text-align:right;color:var(--muted-foreground)} .files .d{text-align:right;color:var(--faint)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:24px;align-items:start}
+.props{display:grid;gap:0;padding:8px 16px}
+.props div{display:grid;grid-template-columns:80px minmax(0,1fr);gap:12px;align-items:center;min-height:36px;border-top:1px solid var(--hair)}
+.props div:first-child{border-top:0}
+.props .k{color:var(--faint);font-size:13px}
+.props .v{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;align-items:start}
+.rcard{display:grid;gap:8px;padding:16px}
+.rcard .l1{display:flex;align-items:center;gap:8px;min-width:0}
+.rcard .tt{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rcard .last{font-family:var(--font-mono);font-size:13px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kids{display:grid;gap:0;margin-top:4px;border-left:1px solid var(--hair);margin-left:7px;padding-left:16px}
+.kids div{display:flex;align-items:center;gap:8px;height:28px;font-size:13px;min-width:0}
+.kids .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground)}
+.brow{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:12px;align-items:center;height:36px;padding:0 16px;border-top:1px solid var(--hair);font-size:13px}
+.brow.h{color:var(--faint);border-top:0;height:32px}
+.brow .nm{display:flex;align-items:center;gap:12px;min-width:0}
+.brow .sp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground)}
+.psum{display:grid;gap:12px;padding:16px}
+.scrim{position:absolute;inset:0;background:oklch(0 0 0 / 46%)}
+.dialog{position:absolute;left:50%;top:96px;transform:translateX(-50%);width:600px;border-radius:var(--r-sheet);padding:20px;display:grid;gap:16px}
+.titlein{font-size:20px;line-height:28px;font-weight:500}
+.titlein .caret{display:inline-block;width:1.5px;height:22px;background:var(--foreground);vertical-align:-4px;margin-left:1px}
+.hint{font-size:13px;color:var(--muted-foreground)}
+.qa{display:grid;gap:4px}
+.fgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fld{display:grid;gap:6px;min-width:0}
+.fl{font-size:13px;line-height:16px;color:var(--faint)}
+.fv{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;min-width:0}
+.fv > svg.lucide{margin-left:auto;color:var(--faint)}
+.flist{overflow:hidden}
+.frow{display:grid;grid-template-columns:72px minmax(0,1fr) 16px;gap:12px;align-items:center;min-height:44px;padding:0 12px;border-top:1px solid var(--hair)}
+.frow:first-child{border-top:0}
+.frow .fvr{display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0}
+.frow > svg.lucide{color:var(--faint)}
+
+/* ── 폰 ── */
+.ph{position:relative;height:100%}
+.ph-h{display:flex;align-items:center;gap:8px;padding:24px 16px 12px 20px}
+.ph-h h2{font-size:28px;line-height:36px;font-weight:500}
+.ph-h .n{font-family:var(--font-mono);font-size:13px;color:var(--brand);align-self:flex-end;margin-bottom:6px}
+.ph-nav{display:flex;align-items:center;gap:4px;height:44px;padding:16px 12px 0;color:var(--muted-foreground)}
+.ph-b{padding:4px 16px 0;display:grid;gap:12px;align-content:start}
+.note{display:grid;gap:8px;padding:16px}
+.note .l1{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted-foreground);min-width:0}
+.note h3{font-size:16px;line-height:24px;font-weight:500}
+.note .sum{color:var(--muted-foreground)}
+.note .acts{margin-top:4px}
+
+.answer{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:8px;margin-top:4px}
+.answer .field{height:36px;display:flex;align-items:center;padding:0 12px;color:var(--faint)}
+.prow{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:52px;padding:8px 12px;border-top:1px solid var(--hair)}
+.prow .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .m{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--faint)}
+.chips{display:flex;gap:8px;overflow:hidden}
+.pcard{display:grid;gap:12px;padding:16px}
+.pcard .l1{display:flex;align-items:center;gap:10px}
+.pcard .l1 .pd{width:10px;height:10px;border-radius:3px}
+.pcard h3{font-size:16px;line-height:24px;font-weight:500}
+.pcard .now{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted-foreground)}
+.tabbar{position:absolute;left:12px;right:12px;bottom:12px;height:60px;border-radius:20px;display:grid;grid-template-columns:repeat(4,1fr);align-items:center}
+.tabbar a{display:grid;justify-items:center;gap:2px;font-size:13px;line-height:16px;color:var(--faint);text-decoration:none}
+.tabbar a.on{color:var(--foreground)}
+.tabbar a svg{width:20px;height:20px}
+.fab{position:absolute;right:16px;bottom:84px;width:52px;height:52px;border-radius:18px;display:grid;place-items:center}
+.fab svg{width:22px;height:22px}
+.stick{position:absolute;left:12px;right:12px;bottom:12px;border-radius:16px;padding:8px 8px 8px 16px;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted-foreground)}
+.sheet{position:absolute;left:0;right:0;bottom:0;border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:8px 16px 24px;display:grid;gap:16px}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--border);justify-self:center}
+.dtitle{font-size:20px;line-height:28px;font-weight:500}
+
+@media (max-width:860px){
+  .brief,.review{grid-template-columns:minmax(0,1fr)}
+  .frame.phone{border-radius:28px}
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+  <header class="top">
+    <div><div class="id">docs/design · 승인 2026-12-03</div><h1>my-ticket 화면 목업</h1></div>
+    <div class="save">재질 Solid Glass · 규율 unslop · 용어 SPEC §10.6</div>
+  </header>
+
+  <div class="bar">
+    <div class="seg" id="screens" role="group" aria-label="화면"></div>
+    <div class="seg" id="devices" role="group" aria-label="기기">
+      <button type="button" data-dev="desktop"><i data-lucide="monitor"></i>데스크톱</button>
+      <button type="button" data-dev="phone"><i data-lucide="smartphone"></i>폰</button>
+    </div>
+  </div>
+
+  <div class="stage-scroll"><div class="frame" id="stage"></div></div>
+
+</div>
+
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const SCREENS = [["inbox","확인함"],["projects","프로젝트"],["issues","이슈"],["detail","이슈 상세"],["add","빠른 등록"],["bots","봇"]];
+let screen = "inbox", device = window.matchMedia("(min-width: 900px)").matches ? "desktop" : "phone";
+
+/* ── 부품 ── */
+const ic = n => `<i data-lucide="${n}"></i>`;
+const ring = `<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/>`;
+const G = {
+  backlog:`<svg class="g g-faint" viewBox="0 0 16 16" aria-label="백로그"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.4"/></svg>`,
+  todo:`<svg class="g" viewBox="0 0 16 16" aria-label="할 일">${ring}</svg>`,
+  prog:`<svg class="g g-on" viewBox="0 0 16 16" aria-label="진행 중">${ring}<path d="M8 4.2a3.8 3.8 0 0 1 0 7.6z" fill="currentColor"/></svg>`,
+  review:`<svg class="g g-rev" viewBox="0 0 16 16" aria-label="확인 필요">${ring}<circle cx="8" cy="8" r="2.6" fill="currentColor"/></svg>`,
+  done:`<svg class="g g-done" viewBox="0 0 16 16" aria-label="완료"><circle cx="8" cy="8" r="6.75" fill="currentColor"/><path d="M5 8.2l2.1 2.1L11 6" fill="none" stroke="oklch(0.16 0 0)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  fail:`<svg class="g g-fail" viewBox="0 0 16 16" aria-label="실패">${ring}<path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  ask:`<svg class="g g-ask" viewBox="0 0 16 16" aria-label="질문">${ring}<path d="M6.4 5.6v4.8M9.6 5.6v4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
+};
+const bot = n => `<span class="tag bot">${n}</span>`;
+const me = `<span class="tag me">나</span>`;
+const key = k => `<span class="key">${k}</span>`;
+const dots = `<span class="dots" role="img" aria-label="실행 중"><i></i><i></i><i></i></span>`;
+const kbd = k => `<span class="kbd">${k}</span>`;
+const mark = `<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2.25" y="2.25" width="13.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="2" fill="currentColor"/></svg>`;
+
+const PROJ = {WEB:{name:"웹 앱",hue:295,n:12}, API:{name:"서버",hue:210,n:7}, OPS:{name:"운영",hue:350,n:3}};
+const pk = k => k.split("-")[0];
+const pd = p => `<span class="pd" style="background:oklch(0.74 0.1 ${PROJ[p].hue})"></span>`;
+const pj = k => `<span class="pj">${pd(pk(k))}${PROJ[pk(k)].name}</span>`;
+const pkey = k => `<span class="pj">${pd(pk(k))}${key(k)}</span>`;
+
+const NOTES = [
+  {t:"review",kind:"리뷰 요청",k:"WEB-41",bot:"claude-opus",title:"목록 이미지 늦게 뜸",sum:"썸네일 320px로 변경. 테스트 통과",meta:"PR #128 · CI 통과 · 17분"},
+  {t:"ask",kind:"질문",k:"API-17",bot:"claude-opus",title:"알림 시간 설정",sum:"기본 알림 시간 몇 시로 할까요?",meta:"8분 대기 중"},
+  {t:"fail",kind:"실패",k:"OPS-9",bot:"pi",title:"백업 파일이 비어 있음",sum:"테스트 2개 실패. backup_test.go:48",meta:"시도 1 · 6분"}
+];
+const GROUPS = [
+  ["prog","진행 중",[["WEB-38","설정 화면 개편","orchestrator","하위 이슈 1/3",1,"41분"],["API-17","알림 시간 설정","claude-opus","답변 대기",0,"8분"]]],
+  ["review","확인 필요",[["WEB-41","목록 이미지 늦게 뜸","claude-opus","",0,"2분"]]],
+  ["todo","할 일",[["WEB-45","검색에 최근 본 항목","me","",0,"어제"],["OPS-9","백업 파일이 비어 있음","pi","실패",0,"1시간"]]],
+  ["backlog","백로그",[["API-18","토큰 만료 안내","","",0,"3일"],["WEB-36","입력칸 테두리 대비","","",0,"5일"]]]
+];
+const WEBG = [
+  ["prog","진행 중",[["WEB-38","설정 화면 개편","orchestrator","하위 이슈 1/3",1,"41분"]]],
+  ["review","확인 필요",[["WEB-41","목록 이미지 늦게 뜸","claude-opus","",0,"2분"]]],
+  ["todo","할 일",[["WEB-45","검색에 최근 본 항목","me","",0,"어제"],["WEB-47","빈 목록 안내 문구","claude-opus","",0,"어제"]]],
+  ["backlog","백로그",[["WEB-36","입력칸 테두리 대비","","",0,"5일"],["WEB-33","설정 내보내기","","",0,"1주"]]]
+];
+const who = a => a==="me" ? me : a ? bot(a) : `<span class="key">담당자 없음</span>`;
+const gl = (g, note) => G[note==="실패"?"fail":note==="답변 대기"?"ask":g];
+const dList = groups => `<div class="pane list">${groups.map(([g,name,rows],gi)=>`
+  <div class="ghead" ${gi?'style="border-top:1px solid var(--hair)"':""}>${G[g]}<span>${name}</span><span class="n">${rows.length}</span></div>
+  ${rows.map(([k,t,a,note,run,when])=>`<div class="irow">${gl(g,note)}${pkey(k)}<span class="t">${t}</span><span class="nt">${run?dots:""}${note}</span>${who(a)}<span class="key when">${when}</span></div>`).join("")}`).join("")}</div>`;
+const pList = groups => `<div class="pane list">${groups.map(([g,name,rows],gi)=>`
+  <div class="ghead" ${gi?'style="border-top:1px solid var(--hair)"':""}>${G[g]}<span>${name}</span><span class="n">${rows.length}</span></div>
+  ${rows.map(([k,t,a,note,run])=>`<div class="prow">${gl(g,note)}<div style="min-width:0"><div class="t">${t}</div><div class="m">${pkey(k)}${run?dots:""}<span>${note}</span></div></div>${who(a)}</div>`).join("")}`).join("")}</div>`;
+/* 상태별 개수를 한 줄 막대로. 순서: 진행, 확인, 할 일, 백로그, 완료 */
+const sbar = c => `<div class="sbar" role="img" aria-label="상태별 개수">${[["var(--foreground)",c[0]],["var(--brand)",c[1]],["var(--muted-foreground)",c[2]],["oklch(1 0 0 / 22%)",c[3]],["var(--status-done)",c[4]]].filter(x=>x[1]).map(([col,n])=>`<i style="flex:${n} 1 0;background:${col}"></i>`).join("")}</div>`;
+const cnt = c => `<div class="cnt">${[["prog","진행 중"],["review","확인 필요"],["todo","할 일"],["backlog","백로그"],["done","완료"]].map(([g,l],i)=>c[i]?`<span>${G[g]}${l}<b>${c[i]}</b></span>`:"").join("")}</div>`;
+const grouping = `<div class="seg"><button type="button" aria-pressed="true">상태별</button><button type="button" aria-pressed="false">프로젝트별</button></div>`;
+
+/* ── 데스크톱 틀 ── */
+const side = on => `<aside class="side">
+  <div class="wordmark">${mark}my-ticket</div>
+  <nav class="nav">
+    <a class="${on==="inbox"?"on chosen":""}">${ic("inbox")}확인함<span class="n hot">3</span></a>
+    <a class="${on==="issues"?"on chosen":""}">${ic("circle-dot")}내 이슈</a>
+    <a class="${on==="bots"?"on chosen":""}">${ic("bot")}봇<span class="n">2</span></a>
+    <a>${ic("search")}검색<span class="n">${kbd("/")}</span></a>
+  </nav>
+  <div class="lbl">프로젝트<span class="grow"></span>${ic("plus")}</div>
+  <nav class="nav">
+    ${Object.entries(PROJ).map(([k,p])=>`<a class="pjr ${on==="p-"+k?"chosen":""}">${pd(k)}${p.name}<span class="key">${k}</span><span class="n">${p.n}</span></a>`).join("")}
+  </nav>
+  <div class="grow"></div>
+  <div class="foot"><span class="led"></span>Mac · Herdr<span class="grow"></span><span class="key">연결됨</span></div>
+  <div class="foot">${ic("settings")}설정</div>
+</aside>`;
+const head = (title, right="") => `<div class="mh"><h2>${title}</h2><span class="grow"></span>${right}<button class="btn sm ink">${ic("plus")}새 이슈 ${kbd("C")}</button></div>`;
+const desk = (on, title, body, right, over="") => `<div class="desk">${side(on)}<div class="main">${head(title,right)}<div class="mb">${body}</div></div></div>${over}`;
+
+/* ── 폰 틀 ── */
+const tabbar = on => `<nav class="tabbar pane">
+  ${[["inbox","inbox","확인함"],["projects","folder","프로젝트"],["issues","circle-dot","이슈"],["bots","bot","봇"]].map(([id,i,l])=>`<a class="${on===id?"on":""}">${ic(i)}${l}</a>`).join("")}
+</nav><button class="fab ink" aria-label="새 이슈">${ic("plus")}</button>`;
+const phone = (on, title, n, body) => `<div class="ph"><div class="ph-h"><h2>${title}</h2>${n?`<span class="n">${n}</span>`:""}<span class="grow"></span><span class="btn icon ctl" role="img" aria-label="검색">${ic("search")}</span></div><div class="ph-b">${body}</div>${tabbar(on)}</div>`;
+
+/* ── 실행 덩어리 ── */
+const runBlock = () => `<div class="run pane">
+  <div class="rh">${bot("claude-opus")}<span class="sec">시도 1</span><span class="key">Claude Code · opus</span><span class="grow"></span><span class="key">17분</span>${G.review}<span>확인 대기</span></div>
+  <div class="ev"><span class="w mono">22:41</span><span class="k">시작</span><span>Mac · <span class="mono">mt/web-41</span></span></div>
+  <div class="ev"><span class="w mono">22:44</span><span class="k">생각</span><span>썸네일이 원본 크기로 내려옴</span></div>
+  <div class="ev"><span class="w mono">22:52</span><span class="k">실행</span><span class="mono">make test</span></div>
+  <div class="ev"><span class="w mono">22:53</span><span class="k">질문</span><span>썸네일 폭 320으로 줄여도 될까요?</span></div>
+  <div class="ev"><span class="w mono">22:55</span><span class="k">답</span><span>네</span></div>
+  <div class="ev"><span class="w mono">22:58</span><span class="k">결과</span><span>썸네일 320px로 변경. 테스트 통과</span></div>
+  <div class="rf">${ic("git-branch")}<span class="mono">mt/web-41</span><span>PR #128 · CI 통과</span><span class="grow"></span><button class="btn sm ctl">${ic("terminal")}터미널 명령 복사</button></div>
+</div>`;
+
+const BOTS = [["claude-opus","Claude Code · opus","워커","",1],["orchestrator","Claude Code · opus","오케스트레이터","",1],["pi","pi · 모델은 실행할 때 선택","워커","",1],["agy-neon","Antigravity · neon","워커","",0]];
+const runCards = () => `
+  <div class="pane rcard"><div class="l1">${dots}${pkey("WEB-38")}<span class="tt">설정 화면 개편</span><span class="grow"></span>${bot("orchestrator")}<span class="key">41분</span></div>
+    <div class="kids">
+      <div>${G.done}${key("WEB-42")}<span class="t">서버: 설정 저장 API</span><span class="grow"></span>${bot("pi")}</div>
+      <div>${dots}${key("WEB-43")}<span class="t">웹: 설정 폼</span><span class="grow"></span>${bot("claude-opus")}</div>
+      <div>${G.todo}${key("WEB-44")}<span class="t">웹: 알림 설정 탭</span><span class="grow"></span>${bot("claude-opus")}</div>
+    </div></div>
+  <div class="pane rcard"><div class="l1">${G.ask}${pkey("API-17")}<span class="tt">알림 시간 설정</span><span class="grow"></span>${bot("claude-opus")}<span class="key">8분</span></div>
+    <div class="last">질문: 기본 알림 시간 몇 시로 할까요?</div></div>`;
+
+const bdg = (inner, cls="") => `<span class="bdg ctl ${cls}">${inner}</span>`;
+const picker = `<div class="menu pop">
+  <div class="ms">${ic("search")}<span class="faint">담당자 검색</span><span class="grow"></span>${kbd("A")}</div>
+  <div class="mi"><span class="sec">담당자 없음</span></div>
+  <div class="mi">${ic("user")}나</div>
+  <div class="mi">${ic("bot")}<span class="mono">claude-opus</span></div>
+  <div class="mi">${ic("bot")}<span class="mono">orchestrator</span></div>
+  <div class="mi chosen">${ic("bot")}<span class="mono">pi</span><span class="grow"></span>${ic("check")}</div>
+  <div class="mi">${ic("bot")}<span class="mono">agy-neon</span></div>
+</div>`;
+const addForm = phone => `
+  <div class="titlein">로그인 실패 안내가 바로 사라짐<span class="caret"></span></div>
+  <div class="faint">설명 추가</div>
+  <div class="bdgs">${bdg(G.todo+"할 일")}${bdg(ic("signal")+"우선순위","dim")}${bdg(ic("bot")+"pi","mono"+(phone?"":" on"))}${bdg(pd("WEB")+"웹 앱")}${bdg(ic("cpu")+"sol")}${bdg(ic("gauge")+"high")}${bdg(ic("tag")+"라벨","dim")}${phone?"":picker}</div>
+  <div class="acts"><span class="hint">할 일로 등록하면 바로 실행됩니다</span><span class="grow"></span><button class="btn ink">등록${phone?"":" "+kbd("⌘")+kbd("↵")}</button></div>`;
+
+/* ── 화면 ── */
+const V = {
+ inbox:{
+  desktop:() => desk("inbox","확인함",`<div class="split">
+    <div class="pane" style="padding:4px">
+      ${NOTES.map((n,i)=>`<div class="nrow ${i===0?"chosen":""}"><div class="l1">${G[n.t]}<span>${n.kind}</span>${pkey(n.k)}<span class="grow"></span>${bot(n.bot)}</div><div class="tt">${n.title}</div><div class="ss">${n.sum}</div></div>`).join("")}
+    </div>
+    <div class="pane detail">
+      <div class="acts">${G.review}<span>리뷰 요청</span>${pj("WEB-41")}${key("WEB-41")}<span class="grow"></span>${bot("claude-opus")}</div>
+      <h3>목록 이미지 늦게 뜸</h3>
+      <div class="qa"><div class="lbl">요청</div><p>목록 들어가면 포스터가 1~2초 뒤에 뜸. 폰에서 더 심함</p></div>
+      <div class="qa"><div class="lbl">결과</div><p>썸네일 320px로 변경. 원본은 상세에서만 받음. 테스트 통과</p></div>
+      <div class="acts sec" style="font-size:13px;gap:8px 16px">${ic("git-branch")}<span class="mono">mt/web-41</span><span>PR #128</span><span>CI 통과</span><span>Claude Code · opus</span><span>17분</span></div>
+      <div class="acts"><button class="btn ink">${ic("check")}승인 ${kbd("E")}</button><button class="btn ctl">${ic("rotate-ccw")}수정 요청 ${kbd("R")}</button></div>
+    </div>
+  </div>`),
+  phone:() => phone("inbox","확인함","3",NOTES.map(n=>`<article class="note pane">
+    <div class="l1">${G[n.t]}<span>${n.kind}</span>${pj(n.k)}${key(n.k)}<span class="grow"></span>${bot(n.bot)}</div>
+    <h3>${n.title}</h3><p class="sum">${n.sum}</p><p class="key">${n.meta}</p>
+    ${n.t==="review"?`<div class="acts"><button class="btn ink">승인</button><button class="btn ctl">수정 요청</button></div>`
+     :n.t==="ask"?`<div class="answer"><div class="field">답변 입력</div><button class="btn icon ink" aria-label="보내기">${ic("arrow-up")}</button></div>`
+     :`<div class="acts"><button class="btn ctl">재실행</button><button class="btn ctl">닫기</button></div>`}
+  </article>`).join(""))
+ },
+ projects:{
+  desktop:() => desk("p-WEB",`${pd("WEB")}웹 앱 ${key("WEB")}`,`<div class="two">
+    <div style="display:grid;gap:16px;min-width:0">
+      <div class="pane psum">${sbar([1,1,2,2,6])}${cnt([1,1,2,2,6])}</div>
+      ${dList(WEBG)}
+    </div>
+    <div style="display:grid;gap:16px">
+      <div class="pane props">
+        <div><span class="k">저장소</span><span class="v mono" style="font-size:13px">acme/web-app</span></div>
+        <div><span class="k">브랜치</span><span class="v mono" style="font-size:13px">main</span></div>
+        <div><span class="k">머지</span><span class="v">GitHub PR</span></div>
+        <div><span class="k">완료 시</span><span class="v">리뷰 요청</span></div>
+      </div>
+      <div class="lbl">PR 1</div>
+      <div class="pane rcard"><div class="l1"><span class="key">#128</span><span class="tt">목록 이미지 늦게 뜸</span></div><div class="hint">CI 통과 · 리뷰 대기</div></div>
+      <div class="lbl">실행 중 2</div>
+      <div class="pane rcard">
+        <div class="l1">${dots}${key("WEB-38")}<span class="grow"></span>${bot("orchestrator")}</div>
+        <div class="l1">${dots}${key("WEB-43")}<span class="grow"></span>${bot("claude-opus")}</div>
+      </div>
+    </div>
+  </div>`,`<button class="btn sm ctl">${ic("list-filter")}필터</button><button class="btn sm ctl">${ic("settings")}설정</button>`),
+  phone:() => phone("projects","프로젝트","",[
+    ["WEB",[1,1,2,2,6],`${dots}<span>orchestrator, claude-opus</span>`],
+    ["API",[1,0,1,2,3],`${G.ask}<span>질문 1</span>`],
+    ["OPS",[0,0,1,0,2],`${G.fail}<span>실패 1</span>`]
+  ].map(([k,c,now])=>`<article class="pcard pane">
+    <div class="l1">${pd(k)}<h3>${PROJ[k].name}</h3>${key(k)}<span class="grow"></span><span class="key">${PROJ[k].n}</span>${ic("chevron-right")}</div>
+    ${sbar(c)}${cnt(c)}
+    <div class="now">${now}</div>
+  </article>`).join(""))
+ },
+ issues:{
+  desktop:() => desk("issues","내 이슈",dList(GROUPS),`${grouping}<button class="btn sm ctl">${ic("list-filter")}필터</button>`),
+  phone:() => phone("issues","이슈","",`<div class="chips">${grouping}<span class="grow"></span><button class="btn sm ctl">${ic("list-filter")}필터</button></div>${pList(GROUPS)}`)
+ },
+ detail:{
+  desktop:() => desk("p-WEB",`${pd("WEB")}웹 앱 ${key("WEB")}`,`<div class="two">
+    <div style="display:grid;gap:16px;min-width:0">
+      <div class="acts sec">${ic("chevron-left")}<span>웹 앱</span>${key("WEB-41")}</div>
+      <h3 class="dtitle">목록 이미지 늦게 뜸</h3>
+      <p class="sec" style="max-width:68ch">목록 들어가면 포스터가 1~2초 뒤에 뜸. 폰에서 더 심함</p>
+      <div class="act"><span class="mono faint">22:41</span><span>${me} 담당 ${bot("claude-opus")} · 할 일로 옮김</span></div>
+      ${runBlock()}
+      <div class="field" style="min-height:72px;padding:12px;color:var(--faint)">댓글 쓰기</div>
+    </div>
+    <div style="display:grid;gap:16px">
+      <div class="pane props">
+        <div><span class="k">상태</span><span class="v">${G.review}확인 필요</span></div>
+        <div><span class="k">프로젝트</span><span class="v">${pj("WEB-41")}</span></div>
+        <div><span class="k">담당</span><span class="v">${bot("claude-opus")}</span></div>
+        <div><span class="k">확인</span><span class="v">${me}</span></div>
+        <div><span class="k">우선순위</span><span class="v">높음</span></div>
+        <div><span class="k">라벨</span><span class="v sec">버그</span></div>
+      </div>
+      <div class="acts"><button class="btn ink grow">${ic("check")}승인 ${kbd("E")}</button><button class="btn ctl grow">수정 요청</button></div>
+    </div>
+  </div>`),
+  phone:() => `<div class="ph"><div class="ph-nav">${ic("chevron-left")}<span>웹 앱</span><span class="grow"></span>${pkey("WEB-41")}</div>
+   <div class="ph-b" style="padding-top:12px">
+    <h3 class="dtitle">목록 이미지 늦게 뜸</h3>
+    <div class="bdgs">${bdg(G.review+"확인 필요")}${bdg(ic("bot")+"claude-opus","mono")}${bdg(ic("signal")+"높음")}${bdg(pd("WEB")+"웹 앱")}</div>
+    <p class="sec">목록 들어가면 포스터가 1~2초 뒤에 뜸. 폰에서 더 심함</p>
+    ${runBlock()}
+   </div>
+   <div class="stick pane">${G.review}<span>리뷰 요청 · 17분</span><span class="grow"></span><button class="btn ctl">수정 요청</button><button class="btn ink">승인</button></div></div>`
+ },
+ add:{
+  desktop:() => V.issues.desktop() + `<div class="scrim"></div><div class="dialog pop">${addForm(false)}</div>`,
+  phone:() => V.issues.phone().replace(/<nav class="tabbar[\s\S]*<\/button><\/div>$/, "</div>") + `<div class="scrim" style="border-radius:inherit"></div><div class="sheet pop"><span class="grab"></span>${addForm(true)}</div>`
+ },
+ bots:{
+  desktop:() => desk("bots","봇",`<div class="cols">
+    <div style="display:grid;gap:12px">
+      <div class="lbl">실행 중 2</div>
+      ${runCards()}
+      <div class="lbl" style="margin-top:8px">대기 중 1</div>
+      <div class="pane rcard"><div class="l1">${G.todo}${pkey("WEB-44")}<span class="tt">웹: 알림 설정 탭</span><span class="grow"></span>${bot("claude-opus")}</div><div class="hint">선행 이슈 WEB-43</div></div>
+    </div>
+    <div style="display:grid;gap:12px">
+      <div class="lbl">봇 4</div>
+      <div class="pane list">
+        <div class="brow h"><span>봇</span><span>역할</span></div>
+        ${BOTS.map(b=>`<div class="brow"><span class="nm">${bot(b[0])}<span class="sp">${b[1]}</span></span><span class="sec">${b[2]}</span></div>`).join("")}
+      </div>
+      <div class="lbl" style="margin-top:8px">러너</div>
+      <div class="pane rcard"><div class="l1"><span class="led"></span><span class="tt">Mac</span><span class="grow"></span><span class="key">연결됨</span></div><div class="hint">Herdr · 동시 실행 2</div></div>
+    </div>
+  </div>`),
+  phone:() => phone("bots","봇","",`<div class="lbl">실행 중 2</div>${runCards()}
+    <div class="lbl" style="margin-top:8px">봇 4</div>
+    <div class="pane list">${BOTS.map((b,i)=>`<div class="prow" ${i?"":'style="border-top:0"'}><span class="led" style="${b[4]?"":"background:var(--faint)"}"></span><div style="min-width:0"><div>${bot(b[0])}</div><div class="m"><span>${b[1]}</span></div></div><span class="key">${b[2]}</span></div>`).join("")}</div>`)
+ }
+};
+
+/* ── 그리기 ── */
+function render(){
+  const st = $("#stage"); st.className = "frame " + device; st.innerHTML = V[screen][device]();
+  $("#screens").innerHTML = SCREENS.map(([id,l]) => `<button type="button" data-screen="${id}" aria-pressed="${id===screen}">${l}</button>`).join("");
+  document.querySelectorAll("#devices button").forEach(b => b.setAttribute("aria-pressed", b.dataset.dev===device));
+  if (window.lucide) lucide.createIcons({attrs:{"stroke-width":1.5}});
+}
+function go(id){ if (!SCREENS.some(s=>s[0]===id)) id = "inbox"; screen = id; render(); }
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-screen]"); if (s){ go(s.dataset.screen); history.replaceState(null,"","#"+screen); return; }
+  const d = e.target.closest("[data-dev]"); if (d){ device = d.dataset.dev; render(); }
+});
+window.addEventListener("hashchange", () => go(location.hash.slice(1)));
+go(location.hash.slice(1) || "inbox");
+</script>
+</body>
+</html>
