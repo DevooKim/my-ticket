@@ -5,7 +5,7 @@ export const adeName = (ade: unknown) => adeNames[String(ade)] ?? String(ade ?? 
 
 export const runStateLabels: Readonly<Record<string, string>> = {
   queued: '대기 중', starting: '시작 중', running: '실행 중', waiting: '답변 대기', waiting_children: '하위 이슈 대기',
-  reviewing: '확인 대기', finishing: '완료 단계', succeeded: '완료', failed: '실패', canceled: '취소',
+  reviewing: '확인 대기', finishing: '마무리 중', succeeded: '완료', failed: '실패', canceled: '취소',
 }
 export const runStateLabel = (state: unknown) => runStateLabels[String(state)] ?? String(state ?? '')
 

@@ -185,10 +185,19 @@ const rejections = new Map([
   ['issue is not open', '열린 이슈가 아닙니다'],
   ['issue has no run', '실행이 없습니다'],
   ['notice not found', '확인함 항목이 없습니다'],
+  ['invalid field value or reference', '값이 올바르지 않습니다'],
+  ['id or unique field is already in use', '이미 사용 중인 값입니다'],
+  ['path must be absolute', '저장소 경로는 /로 시작해야 합니다'],
+  ['max_running must be a positive integer', '동시 실행은 1 이상이어야 합니다'],
+  ['parent would create a cycle', '상위 이슈가 서로를 가리킬 수 없습니다'],
+  ['assignment overrides require a bot', '모델과 Effort는 봇에만 지정할 수 있습니다'],
+  ['cannot override a fixed bot model or effort', '봇에 정해진 모델과 Effort는 바꿀 수 없습니다'],
 ])
 
 export function rejectionText(error: string): string {
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
+  if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
+  if (error.startsWith('invalid ')) return '값이 올바르지 않습니다'
   return rejections.get(error) ?? error
 }
 

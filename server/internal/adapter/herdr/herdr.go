@@ -389,7 +389,7 @@ func (w *watcher) status(ctx context.Context, s *status) {
 	case adapter.Idle:
 		w.a.resend(ctx, w.terminal)
 	case adapter.Blocked:
-		event.Detail = join(orDefault(s.Msg, "사람의 확인이 필요함"), w.a.screen(ctx, w.terminal))
+		event.Detail = join(orDefault(s.Msg, "터미널에서 확인 필요"), w.a.screen(ctx, w.terminal))
 	case adapter.Failed:
 		reason := "ADE 오류"
 		if s.Msg != "" {

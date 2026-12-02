@@ -29,7 +29,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 // The token only exists in this response; closing the panel drops it for good.
 function Secret({ token, command, onClose }: { token: string; command: string; onClose: () => void }) {
   return <div className="secret-once" role="status">
-    <p>지금만 볼 수 있습니다. 닫으면 다시 볼 수 없습니다.</p>
+    <p>지금만 볼 수 있습니다. 복사해 두세요.</p>
     <CopyField label="토큰" value={token} />
     <CopyField label="명령" value={command} />
     <Button type="button" variant="outline" size="lg" className="mobile-control justify-self-start" onClick={onClose}>닫기</Button>
@@ -67,7 +67,7 @@ export function RunnerSettings() {
     try {
       await api('DELETE', `/api/runners/${encodeURIComponent(id)}`)
     } catch {
-      store.notify('러너 지우기')
+      store.notify('러너 삭제')
     }
   }
   return <section id="runners" className="glass-panel settings-section">
@@ -81,9 +81,9 @@ export function RunnerSettings() {
           <div className="flex flex-wrap items-center gap-x-3"><span className="font-medium">{String(runner.name)}</span><span className="text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span></div>
           <div className="bots-spec">{[runner.tool ? toolName(runner.tool) : '', ades.map(adeName).join(', ')].filter(Boolean).join(' · ') || '아직 연결되지 않음'}</div>
         </div>
-        <Confirm title="러너를 지울까요?" confirmLabel="지우기" onConfirm={() => void remove(String(runner.id))}
-          trigger={<Button type="button" variant="ghost" className="mobile-control">지우기</Button>}>
-          <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · 이 러너의 실행 중인 작업은 실패로 끝납니다</p>
+        <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" onConfirm={() => void remove(String(runner.id))}
+          trigger={<Button type="button" variant="ghost" className="mobile-control">삭제</Button>}>
+          <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · 이 러너에서 진행 중인 실행은 실패로 끝납니다</p>
         </Confirm>
       </div>
     })}
@@ -144,7 +144,7 @@ export function TokenSettings() {
       await api('DELETE', `/api/tokens/${encodeURIComponent(id)}`)
       reload()
     } catch {
-      store.notify('토큰 지우기')
+      store.notify('토큰 삭제')
     }
   }
   return <section id="tokens" className="glass-panel settings-section">
@@ -155,8 +155,8 @@ export function TokenSettings() {
       return <div key={token.id} className="settings-row">
         <span />
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{actor ? <ActorName actor={actor} badge /> : <span className="text-faint">{token.actor_id}</span>}{at && <time className="issue-key" dateTime={at}>{stamp(at)}</time>}</div>
-        <Confirm title="토큰을 지울까요?" confirmLabel="지우기" onConfirm={() => void remove(token.id)}
-          trigger={<Button type="button" variant="ghost" className="mobile-control">지우기</Button>}>
+        <Confirm title="토큰을 삭제할까요?" confirmLabel="삭제" onConfirm={() => void remove(token.id)}
+          trigger={<Button type="button" variant="ghost" className="mobile-control">삭제</Button>}>
           <p className="text-muted-foreground">이 토큰을 쓰는 곳은 더 이상 접속할 수 없습니다</p>
         </Confirm>
       </div>

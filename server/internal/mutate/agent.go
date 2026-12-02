@@ -11,7 +11,7 @@ import (
 )
 
 // ReasonStalled ends a run whose agent stopped again after the idle reminder.
-const ReasonStalled = "mt done 없이 멈춤"
+const ReasonStalled = "완료 보고 없이 멈춤"
 
 type rowsQuerier interface {
 	querier

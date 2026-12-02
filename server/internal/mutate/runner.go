@@ -15,8 +15,8 @@ import (
 const (
 	ReasonNoRepo     = "저장소 경로 없음"
 	ReasonNoADE      = "러너에 ADE 없음: "
-	ReasonExited     = "터미널이 mt done 없이 끝남"
-	ReasonRunnerLost = "러너에 실행 정보 없음"
+	ReasonExited     = "완료 보고 없이 터미널이 끝남"
+	ReasonRunnerLost = "러너가 이 실행을 찾지 못함"
 	// ReasonRunnerDeleted ends runs whose runner was removed.
 	ReasonRunnerDeleted = "러너 삭제됨"
 )
@@ -300,7 +300,7 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 				}
 				body := strings.TrimSpace(report.Body)
 				if body == "" {
-					body = "터미널에서 사람의 확인이 필요함"
+					body = "터미널에서 확인 필요"
 				}
 				if err := m.appendRunEvent(run.ID, "question", body); err != nil {
 					return err

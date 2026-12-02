@@ -141,7 +141,7 @@ export function Bots() {
             <span className="ml-auto text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span>
           </div>
           <p className="bot-hint">{[runner.tool ? toolName(runner.tool) : '', `동시 실행 ${limit}`].filter(Boolean).join(' · ')}</p>
-          <p className="bot-hint">{ades.length ? ades.map(adeName).join(', ') : '깔린 ADE 없음'}{!on && !Number.isNaN(lastSeen) ? ` · ${formatDuration(now - lastSeen)} 전 마지막 연결` : ''}</p>
+          <p className="bot-hint">{ades.length ? ades.map(adeName).join(', ') : '설치된 ADE 없음'}{!on && !Number.isNaN(lastSeen) ? ` · 마지막 연결 ${formatDuration(now - lastSeen)} 전` : ''}</p>
         </article>
       })}
       {!anyRunner && <p className="text-muted-foreground">러너 없음 <Link className="underline decoration-faint underline-offset-4" to="/settings" hash="runners">설정</Link></p>}

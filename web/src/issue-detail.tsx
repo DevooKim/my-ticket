@@ -10,9 +10,11 @@ import { Markdown } from './markdown'
 import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
-import { RunNoticeActions, useInbox } from './inbox'
-import { RunBlock } from './run-block'
-import { botBlank, latestRun } from './runs'
+import { ReviewGlyph } from './glyphs'
+import { ReviewActions, RunNoticeActions, useInbox } from './inbox'
+import type { InboxItem } from './notices'
+import { RunBlock, useNow } from './run-block'
+import { botBlank, formatDuration, latestRun } from './runs'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
@@ -156,7 +158,17 @@ function CommentBox({ issue }: { issue: Issue }) {
   </form>
 }
 
-function Timeline({ issue, actors }: { issue: Issue; actors: readonly Row[] }) {
+// Phone: the review request stays at the bottom of the issue, as in the mockup.
+function ReviewBar({ item }: { item: InboxItem }) {
+  const now = useNow()
+  const asked = typeof item.notice.created_at === 'string' ? Date.parse(item.notice.created_at) : Number.NaN
+  return <div className="glass-panel review-bar">
+    <ReviewGlyph /><span>리뷰 요청{Number.isNaN(asked) ? '' : ` · ${formatDuration(now - asked)}`}</span>
+    <ReviewActions item={item} />
+  </div>
+}
+
+function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: readonly Row[]; stickyReview: boolean }) {
   const comments = useComments(issue.id)
   const activities = useActivities(issue.id)
   // Offline comments carry no author until the server fills it in; only the human writes from the web.
@@ -178,7 +190,7 @@ function Timeline({ issue, actors }: { issue: Issue; actors: readonly Row[] }) {
       if (item.kind === 'run') {
         const open = inbox.find(entry => entry.run?.id === item.run.id)
         return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
-          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={open && <RunNoticeActions item={open} />} /></li>
+          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={open && !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} />} /></li>
       }
       const actor = actorMap.get(String(item.activity.actor_id ?? '')) ?? human
       return <li key={item.id} className="activity">
@@ -267,6 +279,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
   const afterSheets = useAfterSheets()
   const [confirming, setConfirming] = useState(false)
   const subIssues = useSubIssues(issue).length
+  const review = useInbox().find(item => item.issue.id === issue.id && item.notice.type === 'review')
   const project = projects.find(item => item.id === issue.project_id)
   const ref = issueRef(issue, project)
   // Land on the canonical address: lowercase keys, ids once a number exists, and the new key after a project move.
@@ -292,7 +305,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
     void store.request('issue.delete', { id: issue.id })
   }
 
-  return <article className="issue-detail">
+  return <article className="issue-detail" data-review={phone && review ? '' : undefined}>
     <div className="detail-main">
       <nav className="detail-nav">
         <button type="button" className="detail-back" aria-label="뒤로" onClick={back}><ChevronLeft />{project?.name ?? '이슈'}</button>
@@ -314,10 +327,11 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
       <Description issue={issue} />
       <SubIssues issue={issue} />
       <Relations issue={issue} />
-      <Timeline issue={issue} actors={actors} />
+      <Timeline issue={issue} actors={actors} stickyReview={phone && review !== undefined} />
       <CommentBox issue={issue} />
     </div>
     {!phone && <aside><Properties issue={issue} project={project} actors={actors} /></aside>}
+    {phone && review && <ReviewBar item={review} />}
   </article>
 }
 
