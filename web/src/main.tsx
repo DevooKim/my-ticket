@@ -10,6 +10,7 @@ import { Projects, ProjectView } from './projects'
 import { Settings } from './project-settings'
 import { registerServiceWorker } from './pwa'
 import { SearchPage } from './search-page'
+import { viewTransition } from './transitions'
 
 function ProjectPage() {
   const { projectId } = projectRoute.useParams()
@@ -28,7 +29,7 @@ const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', 
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings })
 const projectSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$projectId', component: () => <Settings projectId={projectSettingsRoute.useParams().projectId} /> })
-const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: matchMedia('(width < 768px) and (prefers-reduced-motion: no-preference)').matches, defaultNotFoundComponent: Inbox })
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {

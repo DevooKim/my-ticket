@@ -7,11 +7,13 @@ import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, sta
 import { AttachButton, useImageField } from './image-field'
 import { Markdown } from './markdown'
 import { BlockedNotice, Relations } from './relations'
+import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { store, useActivities, useComments, useIssueByRef, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
 import { buildTimeline, describeActivity, stamp } from './timeline'
+import { markAppBack, nameTitleRow } from './transitions'
 
 function AutoTextarea({ value, ref, ...props }: ComponentProps<'textarea'> & { value: string }) {
   const area = useRef<HTMLTextAreaElement | null>(null)
@@ -222,6 +224,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
   const navigate = useNavigate()
   const router = useRouter()
   const phone = usePhone()
+  const afterSheets = useAfterSheets()
   const [confirming, setConfirming] = useState(false)
   const subIssues = useSubIssues(issue).length
   const project = projects.find(item => item.id === issue.project_id)
@@ -231,12 +234,19 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
     if (ref !== urlRef) void navigate({ to: '/issue/$ref', params: { ref }, replace: true })
   }, [navigate, ref, urlRef])
 
+  // So that going back finds the row this title grew from, even when the issue was opened from search or the inbox.
+  useLayoutEffect(() => nameTitleRow(issue.id), [issue.id])
+
   function back() {
+    markAppBack()
     if (router.history.canGoBack()) router.history.back()
     else void navigate(project ? { to: '/projects/$projectId', params: { projectId: project.id } } : { to: '/issues' })
   }
-  function remove() {
-    // Leave first so the tombstone does not flash a not-found page.
+  async function remove() {
+    // Close the sheet first: replacing the route while its history entry is open would leave that entry behind.
+    setConfirming(false)
+    await afterSheets()
+    // Leave before deleting so the tombstone does not flash a not-found page.
     onRemoved()
     void navigate({ to: '/issues', replace: true })
     void store.request('issue.delete', { id: issue.id })
@@ -253,7 +263,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
           {subIssues > 0 && <p className="text-muted-foreground">하위 이슈 {subIssues}개도 함께 삭제됩니다</p>}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" className="mobile-control" onClick={() => setConfirming(false)}>취소</Button>
-            <Button variant="destructive" className="mobile-control" onClick={remove}>삭제</Button>
+            <Button variant="destructive" className="mobile-control" onClick={() => void remove()}>삭제</Button>
           </div>
         </Sheet>
       </nav>

@@ -47,7 +47,8 @@
 .list-panel { overflow: clip; border-radius: var(--radius); }
 .group-heading { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; color: var(--muted-foreground); font-size: 13px; }
 .issue-group + .issue-group, .issue-row { border-top: 1px solid var(--hair); }
-.issue-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 6px; }
+.issue-row { position: relative; overflow: clip; touch-action: pan-y; }
+.row-surface { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 6px; }
 .issue-line { display: grid; grid-template-columns: 76px minmax(0, 1fr) max-content 108px; align-items: center; gap: 8px; min-width: 0; }
 .issue-project { grid-column: 4; }
 .issue-title, .issue-key, .issue-project, .actor-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -56,7 +57,7 @@
 .issue-controls { display: grid; grid-template-columns: 58px 40px 112px 44px; align-items: center; gap: 4px; }
 .issue-note { grid-column: 3; color: var(--muted-foreground); font-size: 13px; line-height: 16px; white-space: nowrap; }
 .issue-when { text-align: right; color: var(--faint); font: 400 13px/16px var(--font-mono); white-space: nowrap; }
-.issue-row:has(> .issue-line[data-status="active"]) { background: var(--glass-state); }
+.row-surface:has(> .issue-line[data-status="active"]) { background: var(--glass-state); }
 .row-control, .property-badge { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
 .row-control:hover, .row-control[data-popup-open], .prop-value:hover, .prop-value[data-popup-open], .property-badge:hover, .property-badge[data-popup-open], .picker-options button:hover { background: var(--glass-state); color: var(--foreground); }
 .status-glyph { width: 16px; height: 16px; flex: none; }
@@ -114,7 +115,7 @@ select.field option { background: var(--background); }
   .row-control .actor-icon { display: block; }
   .actor-control { justify-content: center; width: auto; }
   /* Too narrow for one line: title on top, key, project and sub-issue count below. */
-  .issue-row { height: auto; min-height: 52px; padding-block: 4px; }
+  .row-surface { height: auto; min-height: 52px; padding-block: 4px; }
   .issue-line { grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 8px; }
   .issue-title { grid-area: 1 / 1 / 2 / -1; }
   .issue-project { grid-column: auto; order: 1; }
@@ -138,17 +139,22 @@ select.field option { background: var(--background); }
   .tabbar a[data-status="active"] { color: var(--foreground); }
   .tabbar svg.lucide { width: 20px; height: 20px; }
   .issue-list, .project-cards, .project-issues { gap: 12px; }
-  .issue-row { min-height: 52px; height: auto; gap: 2px; grid-template-columns: 44px minmax(0, 1fr) auto; padding: 0 4px 0 0; }
+  .row-surface { min-height: 52px; height: auto; gap: 2px; grid-template-columns: 44px minmax(0, 1fr) auto; padding: 0 4px 0 0; }
   .issue-controls { gap: 0; }
   .row-control { min-width: 44px; min-height: 44px; }
   .row-control:has(.row-value) { padding-inline: 4px; }
-  .property-badge, .picker-options button { min-height: 36px; }
-  .sheet-viewport { display: flex; align-items: end; padding: 0; }
+  .property-badge { min-height: 36px; }
+  .picker-options button { min-height: 44px; }
+  /* Not a scroller: while dragged down the popup overflows it, and the drawer would then treat the drag as a scroll. */
+  .sheet-viewport { display: flex; align-items: end; padding: 0; overflow: hidden; }
   .sheet-popup { width: 100%; max-height: 92dvh; padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; transform: translateY(var(--drawer-swipe-movement-y, 0px)); transition: transform 150ms var(--ease-ui); }
   .sheet-popup:is([data-starting-style], [data-ending-style]) { transform: translateY(100%); }
   .sheet-popup[data-swiping] { transition: none; }
   .sheet-handle { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--border); justify-self: center; }
-  .sheet-content { min-height: 0; overflow: auto; }
+  /* Room inside the scroller for the 44px touch layer of edge buttons; the negative margin keeps the layout. */
+  .sheet-content { min-height: 0; overflow: auto; padding: 4px; margin: -4px; touch-action: pan-y; }
+  /* The drawer reads drags itself; the browser must not pan the page under it. Only the content scrolls natively. */
+  .sheet-viewport, .sheet-popup { touch-action: none; }
   .picker-sheet .sheet-content { padding: 0 2px 2px; }
   .color-choice { min-width: 44px; }
 }
@@ -163,7 +169,7 @@ select.field option { background: var(--background); }
 @media (min-width: 1280px) {
   .issues-layout[data-detail] { grid-template-columns: 400px minmax(0, 1fr); }
   .issues-layout[data-detail] > .issue-list { display: grid; position: sticky; top: 0; max-height: calc(100dvh - 80px); overflow: auto; overscroll-behavior: contain; }
-  .issues-layout[data-detail] .issue-row { grid-template-columns: 28px minmax(0, 1fr); }
+  .issues-layout[data-detail] .row-surface { grid-template-columns: 28px minmax(0, 1fr); }
   .issues-layout[data-detail] .issue-line { grid-template-columns: 76px minmax(0, 1fr); }
   .issues-layout[data-detail] :is(.issue-controls, .issue-project, .issue-note) { display: none; }
 }
@@ -256,7 +262,9 @@ select.field option { background: var(--background); }
   .detail-back { min-height: 44px; }
   .detail-delete { margin-left: 0; }
   .detail-description .row-control { display: none; }
-  .detail-empty, .sub-issues a, .relations li, .relations li a { min-height: 36px; }
+  .detail-empty, .sub-issues a, .relations li, .relations li a { min-height: 44px; }
+  .detail-title { padding-block: 8px; margin-block: -8px; }
+  .create-title { height: 44px; }
 }
 
 /* Installed iPhone app: the status bar is transparent, so keep content below it and above the home indicator. */
@@ -319,3 +327,27 @@ select.field option { background: var(--background); }
 .palette-popup [cmdk-empty] { padding: 16px 12px; color: var(--muted-foreground); }
 @media (width < 768px) { .palette-viewport { padding: 12px; padding-top: 8vh; } }
 @media (width < 768px) { .quick-trigger .kbd { display: none; } }
+
+/* Phone gestures: row swipe, sheet drag, keyboard, view transitions */
+.swipe-surface { transform: translateX(var(--swipe-x, 0px)); transition: transform 150ms var(--ease-ui); will-change: auto; }
+[data-swiping] > .swipe-surface { transition: none; }
+[data-swipe] > .swipe-surface { background: color-mix(in oklab, var(--background) 95.5%, white); }
+[data-swipe] { -webkit-touch-callout: none; user-select: none; }
+.swipe-reveal { position: absolute; inset: 0; display: none; align-items: center; gap: 8px; padding-inline: 16px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); background: color-mix(in oklab, var(--background) 88%, white); }
+.swipe-reveal[data-side="left"] { justify-content: end; }
+.swipe-reveal[data-tone="done"] { color: var(--status-done); background: color-mix(in oklab, var(--status-done) 22%, var(--background)); }
+[data-swipe="right"] > .swipe-reveal[data-side="right"], [data-swipe="left"] > .swipe-reveal[data-side="left"] { display: flex; }
+.swipe-reveal > * { opacity: 0.55; transition: opacity 150ms var(--ease-ui); }
+[data-armed] > .swipe-reveal > * { opacity: 1; }
+@media (width < 768px) {
+  .issue-row .issue-line { -webkit-touch-callout: none; min-height: 44px; }
+  /* Controls stay 36px tall; an invisible layer around them brings the touch area to 44px. */
+  :is(.mobile-control, [data-slot="button"]:not(.quick-trigger), .segmented button, .property-badge, .detail-back) { position: relative; }
+  :is(.mobile-control, [data-slot="button"]:not(.quick-trigger), .segmented button, .property-badge, .detail-back)::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)); }
+  .issue-row[data-vt] .issue-title, .detail-title { view-transition-name: issue-title; }
+}
+::view-transition-group(issue-title) { animation-duration: 150ms; animation-timing-function: var(--ease-ui); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .swipe-surface, .swipe-reveal > * { transition: none; }
+}
