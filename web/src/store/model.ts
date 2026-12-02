@@ -205,7 +205,9 @@ export function rejectionText(error: string): string {
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
   if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
   if (error.startsWith('invalid ')) return '값이 올바르지 않습니다'
-  return rejections.get(error) ?? error
+  if (error.endsWith(' not found')) return '대상을 찾을 수 없습니다'
+  // Unknown reasons are server text that was never meant for the screen.
+  return rejections.get(error) ?? '서버가 거절했습니다'
 }
 
 export function issueNumber(issue: Issue, project?: Project) {

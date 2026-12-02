@@ -104,9 +104,13 @@ test('replay applies relations and removes sub-issues together with their parent
   expect(live(removed.issues.get('other'))).toBe(true)
 })
 
-test('server rejection reasons read in Korean and unknown ones pass through', () => {
+test('server rejection reasons read in Korean and unknown ones never show their English text', () => {
   expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
-  expect(rejectionText('something else')).toBe('something else')
+  expect(rejectionText('relation not found')).toBe('대상을 찾을 수 없습니다')
+  expect(rejectionText('run not found')).toBe('대상을 찾을 수 없습니다')
+  expect(rejectionText('bot not found')).toBe('대상을 찾을 수 없습니다')
+  // Server messages may one day carry internal detail; none of it reaches the screen.
+  for (const unknown of ['sub-issues are not done: TEST-1', 'something else', '']) expect(rejectionText(unknown)).toBe('서버가 거절했습니다')
 })
 
 test('inbox requests close their items before the server answers', () => {
