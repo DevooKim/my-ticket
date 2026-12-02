@@ -46,11 +46,11 @@ func newCLI() (*cli, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find home: %w", err)
 	}
-	configDir, err := runner.ConfigDir()
+	configDir, err := folder(configDirEnv, runner.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
-	stateDir, err := runner.StateDir()
+	stateDir, err := folder(stateDirEnv, runner.StateDir)
 	if err != nil {
 		return nil, err
 	}

@@ -14,28 +14,11 @@ import (
 	"my-ticket/server/internal/ade"
 )
 
-// Folder overrides that only mt reads. The launchd job passes these instead of
-// XDG_*, which the execution tool (hc) also reads: forwarding XDG_STATE_HOME
-// would point it at a different Herdr core than the one in the user's session.
-const (
-	ConfigDirEnv = "MT_CONFIG_DIR"
-	StateDirEnv  = "MT_STATE_DIR"
-)
+// ConfigDir is ~/.config/my-ticket, or $XDG_CONFIG_HOME/my-ticket.
+func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ".config") }
 
-// ConfigDir is $MT_CONFIG_DIR, else ~/.config/my-ticket, or $XDG_CONFIG_HOME/my-ticket.
-func ConfigDir() (string, error) { return dir(ConfigDirEnv, "XDG_CONFIG_HOME", ".config") }
-
-// StateDir is $MT_STATE_DIR, else ~/.local/state/my-ticket, or $XDG_STATE_HOME/my-ticket.
-func StateDir() (string, error) {
-	return dir(StateDirEnv, "XDG_STATE_HOME", filepath.Join(".local", "state"))
-}
-
-func dir(override, env, fallback string) (string, error) {
-	if dir := os.Getenv(override); filepath.IsAbs(dir) {
-		return filepath.Clean(dir), nil
-	}
-	return xdgDir(env, fallback)
-}
+// StateDir is ~/.local/state/my-ticket, or $XDG_STATE_HOME/my-ticket.
+func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")) }
 
 func xdgDir(env, fallback string) (string, error) {
 	if dir := os.Getenv(env); filepath.IsAbs(dir) {

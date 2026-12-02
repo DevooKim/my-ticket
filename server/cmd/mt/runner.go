@@ -245,9 +245,9 @@ func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
 	}
 	// The folders travel under mt's own names. XDG_* is not forwarded because hc reads it too and would find another Herdr core.
 	env := map[string]string{
-		"PATH":              os.Getenv("PATH"),
-		runner.ConfigDirEnv: filepath.Dir(c.runnerPath),
-		runner.StateDirEnv:  c.stateDir,
+		"PATH":       os.Getenv("PATH"),
+		configDirEnv: filepath.Dir(c.runnerPath),
+		stateDirEnv:  c.stateDir,
 	}
 	plist := runner.Plist(program, env, filepath.Join(c.stateDir, "runner.log"))
 	if err := os.MkdirAll(c.agentsDir, 0o755); err != nil {

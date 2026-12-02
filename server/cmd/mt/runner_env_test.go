@@ -45,3 +45,27 @@ func TestRunnerInstallKeepsXDGOutOfTheJob(t *testing.T) {
 		}
 	}
 }
+
+func TestMTFoldersWinOverXDG(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg-config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
+	for _, tc := range []struct {
+		name, env, value string
+		dir              func() (string, error)
+		want             string
+	}{
+		{"state", stateDirEnv, filepath.Join(home, "mt-state"), runner.StateDir, filepath.Join(home, "mt-state")},
+		{"config", configDirEnv, filepath.Join(home, "mt-config"), runner.ConfigDir, filepath.Join(home, "mt-config")},
+		{"relative state is ignored", stateDirEnv, "relative", runner.StateDir, filepath.Join(home, "xdg-state", "my-ticket")},
+		{"relative config is ignored", configDirEnv, "relative", runner.ConfigDir, filepath.Join(home, "xdg-config", "my-ticket")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.env, tc.value)
+			if got, err := folder(tc.env, tc.dir); err != nil || got != tc.want {
+				t.Fatalf("folder %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
