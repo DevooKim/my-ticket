@@ -108,3 +108,20 @@ test('server rejection reasons read in Korean and unknown ones pass through', ()
   expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
   expect(rejectionText('something else')).toBe('something else')
 })
+
+test('inbox requests close their items before the server answers', () => {
+  const notices = [
+    { id: 'review', type: 'review', issue_id: 'issue', run_id: 'run', resolved_at: null },
+    { id: 'ask', type: 'question', issue_id: 'issue', run_id: 'run', in_terminal: false, resolved_at: null },
+    { id: 'dialog', type: 'question', issue_id: 'issue', run_id: 'run', in_terminal: true, resolved_at: null },
+    { id: 'failed', type: 'failed', issue_id: 'other', run_id: 'old', resolved_at: null },
+  ]
+  const open = (rows: ReturnType<typeof makeRows>) => [...rows.notices.values()].filter(notice => notice.resolved_at == null).map(notice => notice.id)
+  const base = makeRows({ notices })
+  expect(open(replay(base, [pending('a', 'issue.approve', { id: 'issue' })]))).toEqual(['ask', 'dialog', 'failed'])
+  expect(open(replay(base, [pending('a', 'issue.rework', { id: 'issue', body: '다시' })]))).toEqual(['ask', 'dialog', 'failed'])
+  expect(open(replay(base, [pending('a', 'run.answer', { id: 'run', body: '네' })]))).toEqual(['review', 'dialog', 'failed'])
+  expect(open(replay(base, [pending('a', 'run.retry', { id: 'old' })]))).toEqual(['review', 'ask', 'dialog'])
+  expect(open(replay(base, [pending('a', 'notice.resolve', { id: 'failed' })]))).toEqual(['review', 'ask', 'dialog'])
+  expect(rejectionText('only the reviewer can approve')).toBe('확인자만 할 수 있습니다')
+})

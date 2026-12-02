@@ -1,45 +1,198 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { Link } from '@tanstack/react-router'
-import { CircleDot, Pause, X } from 'lucide-react'
-import { ActorName, ProjectName } from './issue-ui'
-import { useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef } from './store/model'
+import { ArrowUp, Check, CircleDot, CircleX, GitBranch, RotateCcw } from 'lucide-react'
+import { Button } from './components/ui/button'
+import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
+import { isEditable } from './keys'
+import { inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { AskGlyph, CopyCommand, useNow } from './run-block'
+import { attachCommand } from './runs'
+import { useSwipe } from './swipe-row'
+import { store, useIssues, useRows } from './store/hooks'
+import { issueNumber, issueRef, type Row } from './store/model'
 
-const kinds = {
-  review: { label: '리뷰 요청', Icon: CircleDot, style: 'text-brand' },
-  question: { label: '질문', Icon: Pause, style: 'text-status-ask' },
-  failed: { label: '실패', Icon: X, style: 'text-destructive' },
-}
+const kindLabels: Record<NoticeKind, string> = { review: '리뷰 요청', question: '질문', failed: '실패' }
 
 export function Inbox() {
   return <p className="glass-panel rounded-xl p-4 text-muted-foreground">확인할 것이 없습니다</p>
 }
 
-export function NoticeList() {
-  const notices = useRows('notices').filter(notice => notice.resolved_at == null)
+export function useInbox(): InboxItem[] {
+  const notices = useRows('notices')
   const issues = useIssues()
   const projects = useRows('projects')
   const actors = useRows('actors')
   const runs = useRows('runs')
-  if (!notices.length) return <Inbox />
-  const issueMap = new Map(issues.map(issue => [issue.id, issue]))
-  const projectMap = new Map(projects.map(project => [project.id, project]))
-  const actorMap = new Map(actors.map(actor => [actor.id, actor]))
-  const runMap = new Map(runs.map(run => [run.id, run]))
-  return <div className="grid max-w-2xl gap-3">{notices.map(notice => {
-    const kind = kinds[notice.type as keyof typeof kinds]
-    const issue = typeof notice.issue_id === 'string' ? issueMap.get(notice.issue_id) : undefined
-    if (!kind || !issue) return null
-    const project = projectMap.get(issue.project_id)
-    const run = runMap.get(notice.run_id)
-    const actor = actorMap.get(run?.bot_id)
-    const summary = run?.error || run?.summary
-    return <article className="glass-panel project-card" key={String(notice.id)}>
-      <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-        <kind.Icon className={kind.style} />{kind.label}{project && <ProjectName project={project} />}
-        <span className="issue-key">{issueNumber(issue, project)}</span>{actor && <ActorName actor={actor} badge />}
+  return useMemo(() => inboxItems(notices, issues, projects, actors, runs), [notices, issues, projects, actors, runs])
+}
+
+function NoticeGlyph({ type }: { type: NoticeKind }) {
+  if (type === 'review') return <CircleDot className="text-brand" />
+  if (type === 'question') return <AskGlyph />
+  return <CircleX className="text-destructive" />
+}
+
+// The project shows by name in a card or detail, by its dot in a compact list row.
+function NoticeHead({ item, compact = false }: { item: InboxItem; compact?: boolean }) {
+  return <div className="notice-head">
+    <NoticeGlyph type={item.notice.type} /><span>{kindLabels[item.notice.type]}</span>
+    {item.project && (compact ? <Dot color={item.project.color} /> : <ProjectName project={item.project} />)}
+    <span className="issue-key">{issueNumber(item.issue, item.project)}</span>
+    {item.bot && <span className="notice-bot"><ActorName actor={item.bot} badge /></span>}
+  </div>
+}
+
+function IssueLink({ item, className }: { item: InboxItem; className: string }) {
+  return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className}>{item.issue.title}</Link>
+}
+
+const approve = (item: InboxItem) => { void store.request('issue.approve', { id: item.issue.id }) }
+
+function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
+  const [body, setBody] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!body.trim()) return
+    void store.request('issue.rework', { id: item.issue.id, body: body.trim() })
+    setBody('')
+    onOpenChange(false)
+  }
+  return <Sheet title="수정 요청" open={open} onOpenChange={onOpenChange} trigger={trigger}>
+    <form className="grid gap-3" onSubmit={submit}>
+      <p className="text-muted-foreground"><span className="issue-key mr-2">{issueNumber(item.issue, item.project)}</span>{item.issue.title}</p>
+      <textarea className="field rework-field" aria-label="의견" autoFocus value={body} onChange={event => setBody(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit(event) }} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" className="mobile-control" onClick={() => onOpenChange(false)}>닫기</Button>
+        <Button type="submit" className="mobile-control" disabled={!body.trim()}>수정 요청</Button>
       </div>
-      <h2 className="text-base font-medium"><Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }}>{issue.title}</Link></h2>
-      {typeof summary === 'string' && <p className="text-muted-foreground">{summary}</p>}
-    </article>
-  })}</div>
+    </form>
+  </Sheet>
+}
+
+// 승인 and 수정 요청. With `keys`, E and R do the same (desktop detail).
+export function ReviewActions({ item, keys = false, reworking, onReworking }: {
+  item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void
+}) {
+  const [own, setOwn] = useState(false)
+  const open = reworking ?? own
+  const setOpen = onReworking ?? setOwn
+  const latest = useRef({ item, setOpen })
+  useEffect(() => { latest.current = { item, setOpen } })
+  useEffect(() => {
+    if (!keys) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing || isEditable(event.target)) return
+      if (document.querySelector('[role="dialog"]')) return
+      if (event.code === 'KeyE') { event.preventDefault(); approve(latest.current.item) }
+      if (event.code === 'KeyR') { event.preventDefault(); latest.current.setOpen(true) }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [keys])
+  return <div className="notice-actions">
+    <Button size="lg" className="mobile-control" onClick={() => approve(item)}><Check />승인{keys && <kbd className="kbd notice-kbd">E</kbd>}</Button>
+    <ReworkSheet item={item} open={open} onOpenChange={setOpen}
+      trigger={<Button size="lg" variant="outline" className="mobile-control"><RotateCcw />수정 요청{keys && <kbd className="kbd">R</kbd>}</Button>} />
+  </div>
+}
+
+export function AnswerForm({ run }: { run: Row }) {
+  const [body, setBody] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!body.trim()) return
+    void store.request('run.answer', { id: run.id, body: body.trim() })
+    setBody('')
+  }
+  return <form className="notice-answer" onSubmit={submit}>
+    <input className="field" aria-label="답변 입력" placeholder="답변 입력" value={body} onChange={event => setBody(event.target.value)} />
+    <Button type="submit" size="icon-lg" className="mobile-control" aria-label="보내기" disabled={!body.trim()}><ArrowUp /></Button>
+  </form>
+}
+
+function TerminalNote({ run }: { run?: Row }) {
+  const command = run ? attachCommand(run) : undefined
+  return <div className="notice-actions">
+    <span className="text-status-ask">터미널에서 확인 필요</span>
+    {command && <CopyCommand command={command} />}
+  </div>
+}
+
+function FailedActions({ item }: { item: InboxItem }) {
+  return <div className="notice-actions">
+    {item.run && <Button size="lg" variant="outline" className="mobile-control" onClick={() => { void store.request('run.retry', { id: item.run?.id }) }}><RotateCcw />재실행</Button>}
+    <Button size="lg" variant="outline" className="mobile-control" onClick={() => { void store.request('notice.resolve', { id: item.notice.id }) }}>닫기</Button>
+  </div>
+}
+
+export function NoticeActions({ item, keys, reworking, onReworking }: { item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void }) {
+  if (item.notice.type === 'review') return <ReviewActions item={item} keys={keys} reworking={reworking} onReworking={onReworking} />
+  if (item.notice.type === 'failed') return <FailedActions item={item} />
+  if (inTerminal(item)) return <TerminalNote run={item.run} />
+  return item.run ? <AnswerForm run={item.run} /> : null
+}
+
+// What a run block in the issue offers for its open item; the attach command is already in the block.
+export function RunNoticeActions({ item }: { item: InboxItem }) {
+  return inTerminal(item) ? null : <NoticeActions item={item} />
+}
+
+function NoticeDetail({ item }: { item: InboxItem }) {
+  const summary = noticeSummary(item)
+  const description = item.issue.description
+  return <article className="glass-panel notice-detail" aria-label={item.issue.title}>
+    <NoticeHead item={item} />
+    <h2><IssueLink item={item} className="notice-title" /></h2>
+    {item.notice.type === 'review' ? <>
+      {typeof description === 'string' && description.trim() && <section className="notice-qa"><h3>요청</h3><p>{description}</p></section>}
+      <section className="notice-qa"><h3>결과</h3><p>{summary}</p></section>
+      <p className="notice-facts">
+        {typeof item.run?.branch === 'string' && <span className="run-branch"><GitBranch /><span className="font-mono">{item.run.branch}</span></span>}
+        {reviewFacts(item).map(fact => <span key={fact}>{fact}</span>)}
+      </p>
+    </> : <p className="notice-body">{summary}</p>}
+    <NoticeActions item={item} keys />
+  </article>
+}
+
+function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
+  const row = useRef<HTMLElement>(null)
+  const [reworking, setReworking] = useState(false)
+  const review = item.notice.type === 'review'
+  const swipe = useSwipe(row, review ? {
+    right: { label: '승인', icon: <Check />, tone: 'done', run: () => approve(item) },
+    left: { label: '수정 요청', icon: <RotateCcw />, run: () => setReworking(true) },
+  } : {})
+  const meta = noticeMeta(item, now)
+  return <article ref={row} {...swipe.bind} className="glass-panel notice-card">
+    {swipe.reveal}
+    <div className="swipe-surface notice-card-body">
+      <NoticeHead item={item} />
+      <h2><IssueLink item={item} className="notice-title" /></h2>
+      <p className="notice-body">{noticeSummary(item)}</p>
+      {meta && <p className="issue-key">{meta}</p>}
+      <NoticeActions item={item} reworking={reworking} onReworking={setReworking} />
+    </div>
+  </article>
+}
+
+export function NoticeList() {
+  const items = useInbox()
+  const phone = usePhone()
+  const now = useNow()
+  const [chosen, setChosen] = useState<string>()
+  if (!items.length) return <Inbox />
+  if (phone) return <div className="notice-cards">{items.map(item => <NoticeCard key={item.notice.id} item={item} now={now} />)}</div>
+  const current = items.find(item => item.notice.id === chosen) ?? items[0]
+  return <div className="notice-split">
+    <div className="glass-panel notice-list" role="listbox" aria-label="확인함">
+      {items.map(item => <button key={item.notice.id} type="button" role="option" aria-selected={item === current} className="notice-row" onClick={() => setChosen(item.notice.id)}>
+        <NoticeHead item={item} compact />
+        <span className="notice-row-title">{item.issue.title}</span>
+        <span className="notice-row-summary">{noticeSummary(item)}</span>
+      </button>)}
+    </div>
+    {current && <NoticeDetail key={current.notice.id} item={current} />}
+  </div>
 }

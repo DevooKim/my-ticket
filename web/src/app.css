@@ -351,3 +351,41 @@ select.field option { background: var(--background); }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   .swipe-surface, .swipe-reveal > * { transition: none; }
 }
+
+/* Inbox: list and detail side by side on desktop (mockup 확인함), cards on the phone. */
+.notice-split { display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; }
+.notice-list { display: grid; gap: 2px; padding: 4px; border-radius: var(--radius); }
+.notice-row { display: grid; gap: 4px; min-width: 0; padding: 12px; border-radius: 10px; text-align: left; }
+.notice-row:hover, .notice-row[aria-selected="true"] { background: var(--glass-state); }
+.notice-row[aria-selected="true"] { box-shadow: inset 0 1px 0 var(--glass-state-rim); }
+.notice-row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-row-summary { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
+.notice-head > :not(.notice-bot) { flex: none; }
+.notice-head > span:has(> .project-dot) { flex: 0 1 auto; }
+.notice-head svg:not(.lucide) { width: 16px; height: 16px; }
+.notice-bot { margin-left: auto; min-width: 0; }
+.notice-detail { display: grid; gap: 16px; padding: 20px; border-radius: var(--radius); min-width: 0; }
+.notice-detail h2 { font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }
+.notice-title:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 4px; }
+.notice-qa { display: grid; gap: 4px; }
+.notice-qa h3 { font-size: 13px; line-height: 16px; font-weight: 400; color: var(--faint); }
+.notice-qa p, .notice-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice-body { color: var(--muted-foreground); }
+.notice-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notice-actions .kbd { margin-left: 4px; }
+.notice-kbd { color: inherit; background: oklch(0 0 0 / 14%); box-shadow: none; }
+.notice-answer { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 8px; max-width: 560px; }
+.notice-answer .field { color: var(--foreground); font-size: 14px; }
+.rework-field { height: auto; min-height: 96px; padding: 12px; color: var(--foreground); resize: vertical; }
+.notice-cards { display: grid; gap: 12px; align-content: start; }
+.notice-card { position: relative; overflow: clip; touch-action: pan-y; border-radius: var(--radius); }
+.notice-card-body { display: grid; gap: 8px; padding: 16px; }
+.notice-card h2 { font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
+.notice-card .notice-actions, .notice-card .notice-answer { margin-top: 4px; }
+.notice-card .notice-answer { max-width: none; }
+.tab-count { position: absolute; top: 4px; left: calc(50% + 10px); font: 400 13px/16px var(--font-mono); color: var(--brand); }
+.tabbar a { position: relative; }
+/* Phone cards carry text-only buttons, as in the mockup. */
+.notice-card .notice-actions [data-slot="button"]:not([aria-label]) > svg.lucide { display: none; }

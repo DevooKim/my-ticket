@@ -8,6 +8,7 @@ import { QuickCreate } from './quick-create'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
 import { Shortcuts, type PaletteMode } from './shortcuts'
+import { useInbox } from './inbox'
 import { RunnerStatus } from './run-marks'
 import { isWorkingRun } from './runs'
 import { useIssues, useRows, useStore } from './store/hooks'
@@ -30,7 +31,7 @@ export function App() {
   const [palette, setPalette] = useState<{ mode: PaletteMode; target?: string }>()
   const [help, setHelp] = useState(false)
   const projects = useRows('projects')
-  const notices = useRows('notices')
+  const count = useInbox().length
   const working = useRows('runs').filter(isWorkingRun).length
   const { pathname } = useLocation()
   const issues = useIssues()
@@ -48,7 +49,6 @@ export function App() {
     const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help') }, 1500)
     return () => clearTimeout(timer)
   }, [ready])
-  const count = notices.filter(notice => notice.resolved_at == null).length
 
   if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
@@ -88,7 +88,7 @@ export function App() {
       </div>
     </main>
     <nav aria-label="하단 탭" className="glass-panel tabbar">
-      {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}</Link>)}
+      {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}{to === '/' && count > 0 && <span className="tab-count">{count}</span>}</Link>)}
     </nav>
     <UpdatePrompt />
     <MutationToast />

@@ -49,6 +49,8 @@ export const shortcutList: readonly { keys: readonly string[]; label: string }[]
   { keys: ['S'], label: '상태' },
   { keys: ['A'], label: '담당자' },
   { keys: ['P'], label: '우선순위' },
+  { keys: ['E'], label: '승인' },
+  { keys: ['R'], label: '수정 요청' },
   { keys: ['/'], label: '검색' },
   { keys: ['Esc'], label: '닫기' },
   { keys: ['?'], label: '단축키 목록' },

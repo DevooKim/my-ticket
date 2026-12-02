@@ -117,3 +117,6 @@
 .detail-main { grid-template-columns: minmax(0, 1fr); }
 
 .bots-head { min-height: 32px; color: var(--faint); font-size: 13px; line-height: 16px; }
+.run-notice { padding: 12px 16px; border-top: 1px solid var(--hair); }
+.run-feedback { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; padding: 8px 16px 12px 44px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-feedback > span { color: var(--muted-foreground); }

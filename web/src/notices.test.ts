@@ -1,0 +1,36 @@
+import { expect, test } from 'vitest'
+import { inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts } from './notices'
+import type { Issue } from './store/model'
+
+const issue: Issue = { id: 'i1', project_id: 'p1', title: '목록 이미지 늦게 뜸', number: 41, status: 'in_review', created_at: '2026-12-01T00:00:00Z' }
+const run = { id: 'r1', bot_id: 'b1', attempt: 2, branch: 'mt/web-41', ade: 'claude', model: 'opus', started_at: '2026-12-03T10:00:00Z', ended_at: '2026-12-03T10:06:00Z', summary: '썸네일 320px로 변경' }
+const notice = (id: string, type: string, created: string, extra = {}) => ({ id, type, issue_id: 'i1', run_id: 'r1', body: '', created_at: created, resolved_at: null, ...extra })
+
+test('inbox lists open items of live issues, newest first, with project, run and bot', () => {
+  const items = inboxItems([
+    notice('n1', 'review', '2026-12-03T10:17:00Z'),
+    notice('n2', 'question', '2026-12-03T10:20:00Z', { body: '기본 알림 시간?' }),
+    notice('n3', 'failed', '2026-12-03T10:30:00Z', { resolved_at: '2026-12-03T10:31:00Z' }),
+    notice('n4', 'failed', '2026-12-03T10:40:00Z', { issue_id: 'gone' }),
+    notice('n5', 'other', '2026-12-03T10:50:00Z'),
+  ], [issue], [{ id: 'p1', name: '웹 앱', key: 'WEB' }], [{ id: 'b1', kind: 'bot', name: 'claude-opus' }], [run])
+  expect(items.map(item => item.notice.id)).toEqual(['n2', 'n1'])
+  expect(items[1]?.project?.key).toBe('WEB')
+  expect(items[1]?.bot?.name).toBe('claude-opus')
+  expect(items.map(noticeSummary)).toEqual(['기본 알림 시간?', '썸네일 320px로 변경'])
+})
+
+test('meta lines follow the mockup: branch and time, wait time, attempt and time', () => {
+  const [review, question, failed, dialog] = inboxItems([
+    notice('a', 'review', '2026-12-03T10:17:00Z'),
+    notice('b', 'question', '2026-12-03T10:12:00Z', { body: '?' }),
+    notice('c', 'failed', '2026-12-03T10:06:00Z', { body: '테스트 실패' }),
+    notice('d', 'question', '2026-12-03T10:01:00Z', { body: 'Trust this folder?', in_terminal: true }),
+  ], [issue], [], [], [run])
+  const now = Date.parse('2026-12-03T10:20:00Z')
+  expect(review && noticeMeta(review, now)).toBe('mt/web-41 · 17분')
+  expect(review && reviewFacts(review)).toEqual(['Claude Code · opus', '17분'])
+  expect(question && noticeMeta(question, now)).toBe('8분 대기 중')
+  expect(failed && noticeMeta(failed, now)).toBe('시도 2 · 6분')
+  expect([review, question, failed, dialog].map(item => item !== undefined && inTerminal(item))).toEqual([false, false, false, true])
+})

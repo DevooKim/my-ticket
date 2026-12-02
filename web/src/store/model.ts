@@ -69,11 +69,27 @@ const optimisticTables = new Map<string, Table>([
   ['issue', 'issues'], ['comment', 'comments'], ['project', 'projects'], ['label', 'labels'], ['relation', 'relations'],
 ])
 
+// Inbox items each request settles; the server closes the same ones.
+function settledNotice(name: string, args: Row, notice: Row): boolean {
+  if (notice.resolved_at != null) return false
+  switch (name) {
+    case 'notice.resolve': return notice.id === args.id
+    case 'issue.approve': case 'issue.rework': return notice.type === 'review' && notice.issue_id === args.id
+    case 'run.answer': return notice.type === 'question' && notice.run_id === args.id && !notice.in_terminal
+    case 'run.retry': return notice.type === 'failed' && notice.run_id === args.id
+  }
+  return false
+}
+
 export function replay(base: Rows, pending: Iterable<Pending>): Rows {
   return replace(base, (put, view) => {
     for (const { request: { name, args }, at } of pending) {
       if (name === 'setting.set' && typeof args.key === 'string') {
         put('settings', args.key, { key: args.key, value: args.value })
+        continue
+      }
+      if (name.startsWith('notice.') || name === 'issue.approve' || name === 'issue.rework' || name === 'run.answer' || name === 'run.retry') {
+        for (const [id, notice] of view('notices')) if (settledNotice(name, args, notice)) put('notices', id, { ...notice, resolved_at: at })
         continue
       }
       const [kind = '', ...verb] = name.split('.')
@@ -162,9 +178,14 @@ const rejections = new Map([
   ["a sub-issue must stay in its parent's project", '하위 이슈는 상위 이슈와 같은 프로젝트에 있어야 합니다'],
   ['an issue with sub-issues cannot change its project', '하위 이슈가 있는 이슈는 프로젝트를 바꿀 수 없습니다'],
   ['an issue with sub-issues cannot become a sub-issue', '하위 이슈가 있는 이슈는 하위 이슈가 될 수 없습니다'],
+  ['issue is not waiting for review', '확인 대기 중인 실행이 없습니다'],
+  ['issue cannot start a run', '실행을 시작할 수 없습니다'],
+  ['run is not waiting for an answer', '답변 대기 중이 아닙니다'],
+  ['only the latest failed run can be retried', '마지막 실패한 실행만 재실행할 수 있습니다'],
 ])
 
 export function rejectionText(error: string): string {
+  if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
   return rejections.get(error) ?? error
 }
 

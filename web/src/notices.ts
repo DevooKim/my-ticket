@@ -1,0 +1,67 @@
+import { formatDuration, runSpec } from './runs'
+import type { Issue, Project, Row } from './store/model'
+
+export type NoticeKind = 'review' | 'question' | 'failed'
+
+export type InboxItem = {
+  notice: Row & { readonly id: string; readonly type: NoticeKind }
+  issue: Issue
+  project?: Project
+  run?: Row
+  bot?: Row
+}
+
+const kinds = new Set<string>(['review', 'question', 'failed'])
+const time = (value: unknown) => typeof value === 'string' ? Date.parse(value) : Number.NaN
+const text = (value: unknown) => typeof value === 'string' ? value : ''
+
+// Open items whose issue still exists, newest first.
+export function inboxItems(notices: readonly Row[], issues: readonly Issue[], projects: readonly Project[], actors: readonly Row[], runs: readonly Row[]): InboxItem[] {
+  const issueMap = new Map(issues.map(issue => [issue.id, issue]))
+  const projectMap = new Map(projects.map(project => [project.id, project]))
+  const actorMap = new Map(actors.map(actor => [actor.id, actor]))
+  const runMap = new Map(runs.map(run => [run.id, run]))
+  const items: InboxItem[] = []
+  for (const notice of notices) {
+    const issue = issueMap.get(String(notice.issue_id))
+    if (notice.resolved_at != null || !issue || typeof notice.id !== 'string' || !kinds.has(String(notice.type))) continue
+    const run = runMap.get(notice.run_id)
+    items.push({ notice: notice as InboxItem['notice'], issue, project: projectMap.get(issue.project_id), run, bot: actorMap.get(run?.bot_id) })
+  }
+  return items.sort((a, b) => (time(b.notice.created_at) || 0) - (time(a.notice.created_at) || 0) || String(b.notice.id).localeCompare(String(a.notice.id)))
+}
+
+// The one-line text of an item: the bot's summary, the question, or why it failed.
+export function noticeSummary(item: InboxItem): string {
+  return text(item.notice.body) || text(item.run?.summary) || text(item.run?.error)
+}
+
+// A question the terminal itself asks (a permission or trust dialog) can only be answered there.
+export const inTerminal = (item: InboxItem) => item.notice.type === 'question' && item.notice.in_terminal === true
+
+// Time the bot took until it asked for review: start to the review request.
+export function reviewTime(item: InboxItem): string | undefined {
+  const start = time(item.run?.started_at)
+  const asked = time(item.notice.created_at)
+  return Number.isNaN(start) || Number.isNaN(asked) ? undefined : formatDuration(asked - start)
+}
+
+// The small line under a phone card, as in the mockup: branch and time, wait time, attempt and time.
+export function noticeMeta(item: InboxItem, now: number): string {
+  const { notice, run } = item
+  if (notice.type === 'review') return [text(run?.branch), reviewTime(item)].filter(Boolean).join(' · ')
+  if (notice.type === 'question') {
+    const asked = time(notice.created_at)
+    return Number.isNaN(asked) ? '' : `${formatDuration(now - asked)} 대기 중`
+  }
+  const start = time(run?.started_at)
+  const end = time(run?.ended_at)
+  const took = Number.isNaN(start) || Number.isNaN(end) ? undefined : formatDuration(end - start)
+  return [run ? `시도 ${String(run.attempt)}` : '', took].filter(Boolean).join(' · ')
+}
+
+// Details beside a review: branch, PR, what ran, and how long it took.
+export function reviewFacts(item: InboxItem): string[] {
+  const { run } = item
+  return [run?.pr_number != null ? `PR #${String(run.pr_number)}` : '', run ? runSpec(run) : '', reviewTime(item) ?? ''].filter(Boolean)
+}

@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronRight, CircleCheck, CircleDot, CircleX, Circle, CircleDashed, GitBranch, Terminal } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { copyText } from './clipboard'
@@ -38,7 +38,7 @@ export function RunDots() {
   return <span className="run-dots" role="img" aria-label="실행 중"><i /><i /><i /></span>
 }
 
-function AskGlyph() {
+export function AskGlyph() {
   return <svg className="status-glyph text-status-ask" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" /><path d="M6.4 5.6v4.8M9.6 5.6v4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
 }
 
@@ -52,7 +52,7 @@ export function RunStateIcon({ state }: { state: string }) {
   return state === 'waiting_children' ? <CircleDashed /> : <Circle />
 }
 
-function CopyCommand({ command }: { command: string }) {
+export function CopyCommand({ command }: { command: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   async function copy() {
@@ -116,7 +116,7 @@ function linesOf(run: Row, events: readonly RunEvent[], runner: Row | undefined)
   return lines
 }
 
-export function RunBlock({ run, bot, runner, defaultOpen }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean }) {
+export function RunBlock({ run, bot, runner, defaultOpen, actions }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean; actions?: ReactNode }) {
   const now = useNow()
   const [open, setOpen] = useState(defaultOpen)
   const live = isOpenRun(run)
@@ -145,10 +145,12 @@ export function RunBlock({ run, bot, runner, defaultOpen }: { run: Row; bot?: Ro
     {away && <p className="run-away">러너 연결 끊김</p>}
     {!open && summary && <p className="run-summary" data-failed={state === 'failed' || undefined}>{summary}</p>}
     {open && <>
+      {typeof run.feedback === 'string' && run.feedback && <p className="run-feedback"><span>수정 요청</span>{run.feedback}</p>}
       {!log.loaded && !log.failed && !lines.length && <p className="run-note">불러오는 중</p>}
       {log.failed && <p className="run-note" role="alert">기록을 불러오지 못했습니다</p>}
       {log.loaded && !lines.length && <p className="run-note">기록 없음</p>}
       {lines.length > 0 && <EventList lines={lines} follow={live} />}
+      {actions && <div className="run-notice">{actions}</div>}
       <div className="run-foot">
         {typeof run.branch === 'string' && run.branch && <span className="run-branch"><GitBranch /><span className="font-mono">{run.branch}</span></span>}
         {run.pr_number != null && (typeof run.pr_url === 'string' && run.pr_url
