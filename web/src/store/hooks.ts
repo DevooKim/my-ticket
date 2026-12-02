@@ -1,6 +1,6 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { LocalStore } from './client'
-import { live, type Comment, type Issue, type Project, type Row, type Table } from './model'
+import { findIssue, live, type Comment, type Issue, type Project, type Row, type Table } from './model'
 
 export const store = new LocalStore()
 
@@ -32,4 +32,19 @@ export function useIssues() {
 export function useComments(issueID: string) {
   const comments = useRows('comments')
   return useMemo(() => comments.filter(comment => comment.issue_id === issueID), [comments, issueID])
+}
+
+// A project move changes the key under the open URL, so keep following the issue we already resolved.
+export function useIssueByRef(ref: string) {
+  const issues = useIssues()
+  const projects = useRows('projects')
+  const found = useMemo(() => findIssue(issues, projects, ref), [issues, projects, ref])
+  const [pin, setPin] = useState<{ ref: string; id?: string }>({ ref })
+  if (pin.ref !== ref || (found && pin.id !== found.id)) setPin({ ref, id: found?.id })
+  return found ?? (pin.ref === ref ? issues.find(issue => issue.id === pin.id) : undefined)
+}
+
+export function useActivities(issueID: string) {
+  const activities = useRows('activities')
+  return useMemo(() => activities.filter(activity => activity.issue_id === issueID), [activities, issueID])
 }

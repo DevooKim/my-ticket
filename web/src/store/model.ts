@@ -132,6 +132,38 @@ export function issueNumber(issue: Issue, project?: Project) {
   return `${project?.key ?? 'LIB'}-${issue.number ?? '…'}`
 }
 
+// Issues without a server number (offline creates, project moves) are addressed by id until one arrives.
+export function issueRef(issue: Issue, project?: Project) {
+  return project && issue.number != null ? `${project.key}-${issue.number}` : issue.id
+}
+
+export function findIssue(issues: readonly Issue[], projects: readonly Project[], ref: string): Issue | undefined {
+  const byId = issues.find(issue => issue.id === ref)
+  if (byId) return byId
+  const split = ref.lastIndexOf('-')
+  const number = Number(ref.slice(split + 1))
+  const key = ref.slice(0, split).toUpperCase()
+  const project = projects.find(item => item.key.toUpperCase() === key)
+  if (split < 1 || !project || !Number.isInteger(number)) return undefined
+  return issues.find(issue => issue.project_id === project.id && issue.number === number)
+}
+
+// Short relative time for list rows: 2분, 1시간, 어제, 3일, 1주.
+export function relativeTime(iso: string, now = Date.now()): string {
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return ''
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000)
+  if (minutes < 1) return '방금'
+  if (minutes < 60) return `${minutes}분`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}시간`
+  const days = Math.floor(hours / 24)
+  if (days < 2) return '어제'
+  if (days < 7) return `${days}일`
+  if (days < 30) return `${Math.floor(days / 7)}주`
+  return days < 365 ? `${Math.floor(days / 30)}개월` : `${Math.floor(days / 365)}년`
+}
+
 export function object(value: unknown): value is Row {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

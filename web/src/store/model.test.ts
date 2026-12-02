@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, issueNumber, live, makeRows, replay, settle, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, relativeTime, replay, settle, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -55,4 +55,24 @@ test('generate canonical RFC UUIDv7 IDs', () => {
   const ids = Array.from({ length: 64 }, uuid7)
   expect(new Set(ids).size).toBe(ids.length)
   for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+})
+
+test('resolves issues by key and number or by id, and falls back to the id without a number', () => {
+  const project = { id: 'project', name: '웹 앱', key: 'WEB' }
+  const other = { id: 'other', name: '서버', key: 'API' }
+  const issues = [issue, { ...issue, id: 'unnumbered', number: null }, { ...issue, id: 'api', project_id: 'other', number: 10 }]
+  expect(findIssue(issues, [project, other], 'WEB-10')?.id).toBe('issue')
+  expect(findIssue(issues, [project, other], 'api-10')?.id).toBe('api')
+  expect(findIssue(issues, [project, other], 'unnumbered')?.id).toBe('unnumbered')
+  for (const ref of ['WEB-11', 'WEB-', 'WEB', '-10', 'OPS-10', 'WEB-1.5']) expect(findIssue(issues, [project, other], ref)).toBeUndefined()
+  expect(issueRef(issue, project)).toBe('WEB-10')
+  expect(issueRef({ ...issue, number: null }, project)).toBe('issue')
+})
+
+test('formats list row times like the mockup', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z')
+  const ago = (ms: number) => relativeTime(new Date(now - ms).toISOString(), now)
+  expect([30_000, 2 * 60_000, 59 * 60_000, 3_600_000, 23 * 3_600_000, 30 * 3_600_000, 3 * 86_400_000, 8 * 86_400_000, 45 * 86_400_000]
+    .map(ago)).toEqual(['방금', '2분', '59분', '1시간', '23시간', '어제', '3일', '1주', '1개월'])
+  expect(relativeTime('not a date', now)).toBe('')
 })
