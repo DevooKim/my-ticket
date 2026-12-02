@@ -22,6 +22,16 @@ type RunFile struct {
 	Branch     string `json:"branch"`
 	BaseBranch string `json:"base_branch"`
 	Terminal   string `json:"terminal,omitempty"`
+	// Ended marks a run the server has ended whose file stays until the
+	// server hears of it: a terminal that would not close, or a failed finish.
+	// mt never takes its token.
+	Ended bool `json:"ended,omitempty"`
+	// Failed is the reason a finish failed. A finish sent again after the
+	// report was lost repeats it instead of running steps that already ran.
+	Failed string `json:"failed,omitempty"`
+	// Deploy says this runner is merging the pull request and owes the
+	// deploy, which a retry after a crash must still run.
+	Deploy bool `json:"deploy,omitempty"`
 }
 
 // State is the runner state folder (SPEC §8.4): runs/<id>.json and worktrees/<key>.
@@ -141,6 +151,9 @@ func (s State) FindByDir(dir string) (RunFile, error) {
 		return RunFile{}, err
 	}
 	for _, file := range files {
+		if file.Ended {
+			continue
+		}
 		tree, err := filepath.EvalSymlinks(file.Worktree)
 		if err == nil && (dir == tree || strings.HasPrefix(dir, tree+string(filepath.Separator))) {
 			return file, nil

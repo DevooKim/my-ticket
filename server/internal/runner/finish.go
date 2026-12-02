@@ -38,6 +38,9 @@ func Finish(ctx context.Context, job Job, worktree string, output func(string)) 
 	if b.IntoParent {
 		// A sub-issue goes back into its parent's branch, checked out in the
 		// parent's worktree; the parent's own finish tests, pushes and deploys.
+		if finished(ctx, job.Repo, worktree, job.Branch) {
+			return nil
+		}
 		return Merge(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
 	}
 	if b.PullRequest {
@@ -46,7 +49,7 @@ func Finish(ctx context.Context, job Job, worktree string, output func(string)) 
 		return errors.New("PR은 GitHub에서 머지함")
 	}
 	if b.Scope == "deploy" {
-		return Verify(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
+		return Verify(ctx, job.Repo, worktree, job.Branch, job.BaseBranch, output)
 	}
 	if finished(ctx, job.Repo, worktree, job.Branch) {
 		// A finish sent again after a reconnect: the last one got as far as
@@ -139,7 +142,7 @@ func push(ctx context.Context, dir, base string, output func(string)) error {
 // Verify checks that a scope `deploy` bot merged its branch into the base
 // branch, then removes the run worktree and branch (SPEC §8.6). A branch that
 // did not get there stays, with its worktree, for a retry.
-func Verify(ctx context.Context, repo, worktree, branch, base string) error {
+func Verify(ctx context.Context, repo, worktree, branch, base string, output func(string)) error {
 	if branch == "" || base == "" {
 		return errors.New("브랜치 정보 없음")
 	}
@@ -155,9 +158,37 @@ func Verify(ctx context.Context, repo, worktree, branch, base string) error {
 	if _, err := git(ctx, repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base); err != nil {
 		return errors.New(branch + "이 " + base + "에 머지되지 않음")
 	}
+	if found, err := dirty(ctx, worktree); err != nil {
+		return err
+	} else if found {
+		keep(worktree, output)
+		return nil
+	}
 	return cleanup(ctx, repo, worktree, branch)
 }
 
+// dirty reports whether a run worktree holds work that is not committed.
+// A missing worktree holds none.
+func dirty(ctx context.Context, worktree string) (bool, error) {
+	if _, err := os.Stat(worktree); err != nil {
+		return false, nil
+	}
+	changes, err := git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return false, fmt.Errorf("워크트리 확인 실패: %w", err)
+	}
+	return changes != "", nil
+}
+
+// keep says why a merged run's worktree and branch stay: the merge did not
+// take its uncommitted work, and removing the worktree would lose it.
+func keep(worktree string, output func(string)) {
+	output("워크트리에 커밋하지 않은 변경이 있어 워크트리와 브랜치를 남김: " + worktree)
+}
+
+// cleanup removes a merged run's worktree and branch. Callers check first
+// that the worktree holds no uncommitted work of the agent's; what is left
+// by then came from the finish steps (test output) and may go.
 func cleanup(ctx context.Context, repo, worktree, branch string) error {
 	if _, err := os.Stat(worktree); err == nil {
 		if _, err := git(ctx, repo, "worktree", "remove", "--force", worktree); err != nil {

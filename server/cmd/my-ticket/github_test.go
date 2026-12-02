@@ -23,6 +23,7 @@ import (
 // fakePR is a pull request on the fake GitHub.
 type fakePR struct {
 	head   string
+	base   string
 	state  string
 	rollup []map[string]any
 }
@@ -66,7 +67,7 @@ func (g *fakeGH) add(head string) int {
 	defer g.mu.Unlock()
 	n := g.next
 	g.next++
-	g.prs[n] = &fakePR{head: head, state: "OPEN"}
+	g.prs[n] = &fakePR{head: head, base: "main", state: "OPEN"}
 	return n
 }
 
@@ -98,14 +99,14 @@ func (g *fakeGH) exec(_ context.Context, _, stdin string, args ...string) (strin
 	case "pr list":
 		var list []map[string]any
 		if n, pr := g.byHead(argAfter(args, "--head")); pr != nil {
-			list = append(list, map[string]any{"number": n, "url": prURL(n), "state": "OPEN"})
+			list = append(list, map[string]any{"number": n, "url": prURL(n), "state": "OPEN", "baseRefName": pr.base})
 		}
 		out, err := json.Marshal(list)
 		return string(out), err
 	case "pr create":
 		n := g.next
 		g.next++
-		g.prs[n] = &fakePR{head: argAfter(args, "--head"), state: "OPEN"}
+		g.prs[n] = &fakePR{head: argAfter(args, "--head"), base: argAfter(args, "--base"), state: "OPEN"}
 		g.titles = append(g.titles, argAfter(args, "--title"))
 		g.bodies = append(g.bodies, stdin)
 		return "Creating pull request\n\n" + prURL(n) + "\n", nil

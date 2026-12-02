@@ -25,6 +25,24 @@ type Adapter struct {
 	terminals map[string]*terminal
 	// StartErr, when set, makes Start fail.
 	StartErr error
+	// deliverErr and cancelErr make Deliver and Cancel fail, as a terminal
+	// that refuses input or a tool that does not answer.
+	deliverErr error
+	cancelErr  error
+}
+
+// FailDeliver makes Deliver fail with err until it is called with nil.
+func (a *Adapter) FailDeliver(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.deliverErr = err
+}
+
+// FailCancel makes Cancel fail with err until it is called with nil.
+func (a *Adapter) FailCancel(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelErr = err
 }
 
 func New() *Adapter { return &Adapter{terminals: map[string]*terminal{}} }
@@ -53,6 +71,9 @@ func (a *Adapter) get(address string) (*terminal, error) {
 func (a *Adapter) Deliver(_ context.Context, address, text string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.deliverErr != nil {
+		return a.deliverErr
+	}
 	t, err := a.get(address)
 	if err != nil {
 		return err
@@ -79,6 +100,12 @@ func (a *Adapter) Adopt(_ context.Context, address, run string) error {
 }
 
 func (a *Adapter) Cancel(_ context.Context, address string) error {
+	a.mu.Lock()
+	err := a.cancelErr
+	a.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	a.Exit(address)
 	return nil
 }

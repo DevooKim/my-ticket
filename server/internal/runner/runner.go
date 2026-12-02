@@ -52,6 +52,9 @@ type Runner struct {
 	finishing map[string]bool
 	// publishing is the same for runs whose pull request is being opened.
 	publishing map[string]bool
+	// repos serializes the finish steps of runs that share a repository:
+	// they merge into, push and deploy from the same checkout.
+	repos map[string]*sync.Mutex
 	// PollEvery is how often open pull requests are checked on GitHub (60s);
 	// it grows up to MaxPollEvery while GitHub limits the calls.
 	PollEvery    time.Duration
@@ -193,7 +196,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	}
 	r.Log.Info("runner connected", "server", r.URL, "runs", len(files))
 	for _, file := range files {
-		if file.Terminal != "" {
+		if file.Terminal != "" && !file.Ended {
 			s.watch(file.Run, file.Terminal, false)
 		}
 	}
@@ -511,20 +514,32 @@ func (s *session) unwatch(run string) {
 
 func (s *session) cancel(run string) {
 	s.unwatch(run)
-	file, err := s.r.State.Load(run)
+	s.r.end(s.ctx, run)
+}
+
+// end closes a run's terminal and forgets the run. A terminal that would not
+// close keeps the run file, marked ended: the next hello reports it, and the
+// server's cancel tries again. The worktree stays so the branch can be
+// inspected or reworked.
+func (r *Runner) end(ctx context.Context, run string) {
+	file, err := r.State.Load(run)
 	if err != nil {
 		return
 	}
 	if file.Terminal != "" {
-		if err := s.r.Adapter.Cancel(s.ctx, file.Terminal); err != nil {
-			s.r.Log.Warn("cancel terminal", "run", run, "error", err)
+		if err := r.Adapter.Cancel(ctx, file.Terminal); err != nil {
+			r.Log.Warn("cancel terminal", "run", run, "error", err)
+			file.Ended = true
+			if err := r.State.Save(file); err != nil {
+				r.Log.Warn("save run file", "run", run, "error", err)
+			}
+			return
 		}
 	}
-	// The worktree stays so the branch can be inspected or reworked.
-	if err := s.r.State.Remove(run); err != nil {
-		s.r.Log.Warn("remove run file", "run", run, "error", err)
+	if err := r.State.Remove(run); err != nil {
+		r.Log.Warn("remove run file", "run", run, "error", err)
 	}
-	s.r.Log.Info("run ended", "run", run, "issue", file.Issue)
+	r.Log.Info("run ended", "run", run, "issue", file.Issue)
 }
 
 func (s *session) deliver(run, body, event string) {
@@ -537,7 +552,8 @@ func (s *session) deliver(run, body, event string) {
 	}
 	if err != nil {
 		s.r.Log.Warn("deliver to terminal", "run", run, "error", err)
-		s.report(Message{T: TypeError, Run: run, Error: "전달 실패: " + err.Error()})
+		// The event lets the server hand it over again later.
+		s.report(Message{T: TypeError, Run: run, Error: "전달 실패: " + err.Error(), Event: event})
 		return
 	}
 	if event != "" {
@@ -593,31 +609,89 @@ func (s *session) finish(job Job) {
 			r.mu.Unlock()
 		}()
 		ctx := s.base
-		if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" {
+		if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" && file.Failed == "" {
 			if err := r.Adapter.Cancel(ctx, file.Terminal); err != nil {
 				r.Log.Warn("cancel terminal", "run", job.Run, "error", err)
 			}
 		}
 		output := func(body string) { r.report(Message{T: TypeOutput, Run: job.Run, Body: body}) }
-		finish := r.Finish
-		if job.Brief.PullRequest && !job.Brief.IntoParent {
-			// A pull request is merged with gh, not with git.
-			finish = r.finishPullRequest
-		}
-		if err := finish(ctx, job, r.State.Worktree(job.Issue), output); err != nil {
+		if err := r.runFinish(ctx, job, output); err != nil {
 			r.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
-		} else {
-			// Done issues keep no terminals; a failed or canceled one stays
-			// until then so its screen can be read.
-			if err := r.Adapter.Remove(ctx, job.Issue); err != nil {
-				r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
-			}
-			r.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+			return
 		}
+		// Done issues keep no terminals; a failed or canceled one stays
+		// until then so its screen can be read.
+		if err := r.Adapter.Remove(ctx, job.Issue); err != nil {
+			r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
+		}
+		r.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+	}()
+}
+
+// runFinish runs the finish steps of a run, one run per repository at a
+// time. A failure is kept in the run file until the server confirms it
+// with a cancel, so a finish sent again after a lost report repeats the
+// failure: by then the merge may be in and the branch gone, which would
+// look like success.
+func (r *Runner) runFinish(ctx context.Context, job Job, output func(string)) error {
+	if file, err := r.State.Load(job.Run); err == nil && file.Failed != "" {
+		return errors.New(file.Failed)
+	}
+	unlock := r.lockRepo(ctx, job.Repo)
+	defer unlock()
+	worktree := r.State.Worktree(job.Issue)
+	finish := r.Finish
+	if job.Brief.PullRequest && !job.Brief.IntoParent {
+		// A pull request is merged with gh, not with git.
+		finish = r.finishPullRequest
+	}
+	err := sameRepo(ctx, job.Repo, worktree)
+	if err == nil {
+		err = finish(ctx, job, worktree, output)
+	}
+	if err == nil {
 		if err := r.State.Remove(job.Run); err != nil {
 			r.Log.Warn("remove run file", "run", job.Run, "error", err)
 		}
-	}()
+		return nil
+	}
+	file := r.runFile(job)
+	file.Ended, file.Failed, file.Terminal = true, err.Error(), ""
+	if err := r.State.Save(file); err != nil {
+		r.Log.Warn("save run file", "run", job.Run, "error", err)
+	}
+	return err
+}
+
+// runFile is a run's file, or a new one for a run the runner has no file of.
+func (r *Runner) runFile(job Job) RunFile {
+	if file, err := r.State.Load(job.Run); err == nil {
+		return file
+	}
+	return RunFile{
+		Run: job.Run, Issue: job.Issue, URL: r.URL, Repo: job.Repo,
+		Worktree: r.State.Worktree(job.Issue), Branch: job.Branch, BaseBranch: job.BaseBranch,
+	}
+}
+
+// lockRepo waits until no other finish works in repo's repository.
+func (r *Runner) lockRepo(ctx context.Context, repo string) func() {
+	key := resolved(repo)
+	if dir, err := commonDir(ctx, repo); err == nil {
+		key = dir
+	}
+	r.mu.Lock()
+	if r.repos == nil {
+		r.repos = map[string]*sync.Mutex{}
+	}
+	lock := r.repos[key]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		r.repos[key] = lock
+	}
+	r.mu.Unlock()
+	lock.Lock()
+	return lock.Unlock
 }
 
 // approve hands an approval to a scope `deploy` bot, which merges by itself
@@ -632,8 +706,8 @@ func (s *session) approve(job Job) {
 	}
 	if file.Terminal != "" && r.Adapter.Adopt(s.ctx, file.Terminal, job.Run) == nil {
 		if err := r.Adapter.Deliver(s.ctx, file.Terminal, brief.Approval(job.Brief)); err != nil {
-			// The server sends it again on the next connection.
-			s.report(Message{T: TypeError, Run: job.Run, Error: "전달 실패: " + err.Error()})
+			// The server sends it again a little later.
+			s.report(Message{T: TypeError, Run: job.Run, Error: "전달 실패: " + err.Error(), Event: EventApproval})
 			return
 		}
 		s.report(Message{T: TypeApproved, Run: job.Run, Terminal: file.Terminal})

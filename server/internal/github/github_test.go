@@ -92,24 +92,29 @@ func TestFind(t *testing.T) {
 		fails     bool
 	}{
 		{name: "none", out: "[]"},
-		{name: "one", out: `[{"number":7,"url":"https://github.com/acme/web-app/pull/7","state":"OPEN"}]`,
+		{name: "one", out: `[{"number":7,"url":"https://github.com/acme/web-app/pull/7","state":"OPEN","baseRefName":"main"}]`,
 			want: &PR{Number: 7, URL: "https://github.com/acme/web-app/pull/7", State: "open"}},
-		{name: "foreign address", out: `[{"number":7,"url":"https://evil.example/acme/web-app/pull/7","state":"OPEN"}]`, fails: true},
-		{name: "other repository", out: `[{"number":7,"url":"https://github.com/acme/other/pull/7","state":"OPEN"}]`, fails: true},
+		{name: "fork first", out: `[{"number":6,"url":"https://github.com/acme/web-app/pull/6","state":"OPEN","isCrossRepository":true,"baseRefName":"main"},
+			{"number":7,"url":"https://github.com/acme/web-app/pull/7","state":"OPEN","baseRefName":"main"}]`,
+			want: &PR{Number: 7, URL: "https://github.com/acme/web-app/pull/7", State: "open"}},
+		{name: "only a fork", out: `[{"number":6,"url":"https://github.com/acme/web-app/pull/6","state":"OPEN","isCrossRepository":true,"baseRefName":"main"}]`},
+		{name: "other base", out: `[{"number":7,"url":"https://github.com/acme/web-app/pull/7","state":"OPEN","baseRefName":"release"}]`},
+		{name: "foreign address", out: `[{"number":7,"url":"https://evil.example/acme/web-app/pull/7","state":"OPEN","baseRefName":"main"}]`, fails: true},
+		{name: "other repository", out: `[{"number":7,"url":"https://github.com/acme/other/pull/7","state":"OPEN","baseRefName":"main"}]`, fails: true},
 		{name: "not json", out: "nope", fails: true},
 		{name: "gh fails", err: errors.New("boom"), fails: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fake{reply: func([]string) (string, error) { return tt.out, tt.err }}
-			got, err := (&Client{Exec: f.exec}).Find(t.Context(), "acme/web-app", "mt/web-41")
+			got, err := (&Client{Exec: f.exec}).Find(t.Context(), "acme/web-app", "mt/web-41", "main")
 			if (err != nil) != tt.fails {
 				t.Fatalf("Find err = %v", err)
 			}
 			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
 				t.Fatalf("Find = %+v, want %+v", got, tt.want)
 			}
-			want := []string{"pr", "list", "--repo", "acme/web-app", "--head", "mt/web-41", "--state", "open", "--json", "number,url,state", "--limit", "1"}
+			want := []string{"pr", "list", "--repo", "acme/web-app", "--head", "mt/web-41", "--state", "open", "--json", "number,url,state,isCrossRepository,baseRefName", "--limit", "20"}
 			if !slices.Equal(f.calls[0], want) {
 				t.Errorf("gh called with %v", f.calls[0])
 			}
@@ -223,19 +228,37 @@ func TestSummarize(t *testing.T) {
 func TestMerge(t *testing.T) {
 	for method, flag := range map[string]string{"merge": "--merge", "squash": "--squash", "": "--merge"} {
 		f := &fake{reply: func([]string) (string, error) { return "", nil }}
-		if err := (&Client{Exec: f.exec}).Merge(t.Context(), "acme/web-app", 12, method); err != nil {
+		if err := (&Client{Exec: f.exec}).Merge(t.Context(), "acme/web-app", 12, method, ""); err != nil {
 			t.Fatal(err)
 		}
 		if want := []string{"pr", "merge", "12", "--repo", "acme/web-app", flag}; !slices.Equal(f.calls[0], want) {
 			t.Errorf("%q: gh called with %v", method, f.calls[0])
 		}
 	}
+	pinned := &fake{reply: func([]string) (string, error) { return "", nil }}
+	if err := (&Client{Exec: pinned.exec}).Merge(t.Context(), "acme/web-app", 12, "merge", "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"pr", "merge", "12", "--repo", "acme/web-app", "--merge", "--match-head-commit", "abc123"}; !slices.Equal(pinned.calls[0], want) {
+		t.Errorf("pinned merge: gh called with %v", pinned.calls[0])
+	}
 	refused := &fake{reply: func([]string) (string, error) {
 		return "", &ExecError{Cmd: "pr", Stderr: "X Pull request acme/web-app#12 is not mergeable: the merge commit cannot be cleanly created.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.", Err: errors.New("exit status 1")}
 	}}
-	err := (&Client{Exec: refused.exec}).Merge(t.Context(), "acme/web-app", 12, "merge")
+	err := (&Client{Exec: refused.exec}).Merge(t.Context(), "acme/web-app", 12, "merge", "")
 	if want := "PR 머지 실패: Pull request acme/web-app#12 is not mergeable: the merge commit cannot be cleanly created."; err == nil || err.Error() != want {
 		t.Fatalf("Merge = %v", err)
+	}
+}
+
+func TestPullRepo(t *testing.T) {
+	if repo, n, ok := PullRepo("https://github.com/acme/web-app/pull/12"); !ok || repo != "acme/web-app" || n != 12 {
+		t.Fatalf("PullRepo = %q %d %v", repo, n, ok)
+	}
+	for _, bad := range []string{"", "https://evil.example/acme/web-app/pull/12", "https://github.com/acme/web-app/issues/12", "https://github.com/acme/web-app/pull/0"} {
+		if _, _, ok := PullRepo(bad); ok {
+			t.Errorf("PullRepo(%q) accepted", bad)
+		}
 	}
 }
 

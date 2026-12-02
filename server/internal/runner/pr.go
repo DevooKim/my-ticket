@@ -57,7 +57,7 @@ func (r *Runner) pullRequest(ctx context.Context, job Job, worktree, summary str
 		return nil, "", err
 	}
 	if b.Scope == "deploy" {
-		pr, err := r.GitHub.Find(ctx, b.GithubRepo, job.Branch)
+		pr, err := r.GitHub.Find(ctx, b.GithubRepo, job.Branch, job.BaseBranch)
 		if err != nil {
 			return nil, "", err
 		}
@@ -71,7 +71,7 @@ func (r *Runner) pullRequest(ctx context.Context, job Job, worktree, summary str
 	if _, err := git(ctx, worktree, "push", remote, "refs/heads/"+job.Branch+":refs/heads/"+job.Branch); err != nil {
 		return nil, "", fmt.Errorf("push 실패: %w", err)
 	}
-	pr, err := r.GitHub.Find(ctx, b.GithubRepo, job.Branch)
+	pr, err := r.GitHub.Find(ctx, b.GithubRepo, job.Branch, job.BaseBranch)
 	if err != nil {
 		return nil, "", err
 	}
@@ -94,13 +94,20 @@ var methodNames = map[string]string{"merge": "머지 커밋", "squash": "스쿼�
 // (SPEC §8.8). It is safe to run again after a lost report: a pull request
 // that is already merged only needs the cleanup, so a missing worktree or
 // branch says nothing about whether it was merged. A project that merges by
-// itself tests the branch first, and `deploy` deploys what the merge brought in.
+// itself tests the branch first, and `deploy` deploys what the merge brought
+// in. A pull request merged on GitHub by a person is not deployed; one this
+// runner merged is, even when the runner stopped in between.
 func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string, output func(string)) error {
 	b := job.Brief
 	if job.PR == nil || job.PR.Number <= 0 || b.GithubRepo == "" {
 		return errors.New("PR 정보 없음")
 	}
 	repo, number := b.GithubRepo, int(job.PR.Number)
+	if !github.ValidURL(job.PR.URL, repo, number) {
+		// The project's repository changed after the pull request was opened;
+		// the same number there is someone else's pull request.
+		return fmt.Errorf("PR이 프로젝트의 GitHub 저장소 %s에 없음: %s", repo, job.PR.URL)
+	}
 	if err := r.GitHub.Check(ctx); err != nil {
 		return err
 	}
@@ -108,25 +115,49 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 	if err != nil {
 		return err
 	}
-	merged := false
+	file := r.runFile(job)
+	owed := file.Deploy
+	// Checked before the test command, whose output may land in the worktree.
+	held, err := dirty(ctx, worktree)
+	if err != nil {
+		return err
+	}
 	switch status.State {
 	case "closed":
 		return fmt.Errorf("PR #%d이 머지되지 않고 닫힘", number)
 	case "open":
+		if held {
+			// As for a local merge (SPEC §8.6): the work would not be in it.
+			return errors.New("워크트리에 커밋하지 않은 변경 있음")
+		}
 		if b.Finish == "merge" || b.Finish == "deploy" {
 			if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
 				return err
 			}
 		}
-		if err := r.GitHub.Merge(ctx, repo, number, job.MergeMethod); err != nil {
+		// Only the commit pushed from here, and tested here, may be merged.
+		// Without the branch (cleaned up by hand) GitHub's head is taken as is.
+		head, _ := git(ctx, job.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+job.Branch)
+		if b.Finish == "deploy" {
+			// A crash between the merge and the deploy must not lose the deploy.
+			file.Deploy = true
+			if err := r.State.Save(file); err != nil {
+				return fmt.Errorf("상태 파일 쓰기 실패: %w", err)
+			}
+			owed = true
+		}
+		if err := r.GitHub.Merge(ctx, repo, number, job.MergeMethod, head); err != nil {
 			return err
 		}
 		output(fmt.Sprintf("PR #%d 머지: %s", number, methodNames[job.MergeMethod]))
-		merged = true
 	}
 	var failed error
-	if merged && b.Finish == "deploy" {
+	if owed && b.Finish == "deploy" {
 		failed = r.deployMerged(ctx, job, worktree, repo, output)
+	}
+	if held {
+		keep(worktree, output)
+		return failed
 	}
 	if err := cleanup(ctx, job.Repo, worktree, job.Branch); err != nil {
 		return errors.Join(failed, err)
@@ -141,6 +172,11 @@ func (r *Runner) deployMerged(ctx context.Context, job Job, worktree, repo strin
 	if _, err := git(ctx, job.Repo, "fetch", remote, job.BaseBranch); err != nil {
 		return fmt.Errorf("배포 준비 실패: 기준 브랜치를 받지 못함: %w", err)
 	}
+	// FETCH_HEAD is shared by the whole repository; pin what was fetched.
+	fetched, err := git(ctx, job.Repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	if err != nil {
+		return fmt.Errorf("배포 준비 실패: 받은 커밋을 읽지 못함: %w", err)
+	}
 	target, temporary, err := baseCheckout(ctx, job.Repo, worktree, job.BaseBranch)
 	if err != nil {
 		return err
@@ -153,7 +189,7 @@ func (r *Runner) deployMerged(ctx context.Context, job Job, worktree, repo strin
 	} else if changes != "" {
 		return errors.New("기준 브랜치 " + job.BaseBranch + "에 커밋하지 않은 변경 있음: " + target)
 	}
-	if _, err := git(ctx, target, "merge", "--ff-only", "FETCH_HEAD"); err != nil {
+	if _, err := git(ctx, target, "merge", "--ff-only", fetched); err != nil {
 		return fmt.Errorf("배포 준비 실패: 기준 브랜치를 갱신하지 못함: %w", err)
 	}
 	return step(ctx, target, "배포", job.Brief.DeployCmd, output)
@@ -206,18 +242,7 @@ func (s *session) openPR(job Job, summary string) {
 // forgets it; the worktree stays for a retry.
 func (s *session) drop(ctx context.Context, run string) {
 	s.unwatch(run)
-	file, err := s.r.State.Load(run)
-	if err != nil {
-		return
-	}
-	if file.Terminal != "" {
-		if err := s.r.Adapter.Cancel(ctx, file.Terminal); err != nil {
-			s.r.Log.Warn("cancel terminal", "run", run, "error", err)
-		}
-	}
-	if err := s.r.State.Remove(run); err != nil {
-		s.r.Log.Warn("remove run file", "run", run, "error", err)
-	}
+	s.r.end(ctx, run)
 }
 
 // remote answers which GitHub repository a path's origin points at.

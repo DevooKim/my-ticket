@@ -21,6 +21,7 @@ import (
 
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/github"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/runner"
 	mtsync "my-ticket/server/internal/sync"
@@ -37,7 +38,12 @@ type Hub struct {
 	// SeenEvery throttles last_seen_at writes from 30s heartbeats to one a
 	// minute, which keeps it fresher than the 90s disconnect threshold.
 	SeenEvery time.Duration
-	Log       *slog.Logger
+	// RetryAfter is how long an answer, news or approval a terminal refused
+	// waits before it is handed to the runner again (30s), at most
+	// RetryLimit times per connection (5); the next connection starts over.
+	RetryAfter time.Duration
+	RetryLimit int
+	Log        *slog.Logger
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -49,7 +55,7 @@ type Hub struct {
 func New(conn *sql.DB, store *mtsync.Store, hash func(string) []byte) *Hub {
 	return &Hub{
 		conn: conn, store: store, service: mutate.New(store), hash: hash,
-		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, Log: slog.Default(),
+		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, RetryAfter: 30 * time.Second, RetryLimit: 5, Log: slog.Default(),
 		sessions: map[string]*session{}, remotes: map[string]remoteQuery{}, kick: make(chan struct{}, 1),
 	}
 }
@@ -77,6 +83,8 @@ type session struct {
 	// of changes only; a new connection starts without one.
 	watching string
 	seen     time.Time
+	// retries counts the refused deliveries handed over again, by event.
+	retries map[string]int
 }
 
 func (s *session) send(msg runner.Message) error {
@@ -245,6 +253,15 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 	}
 	follows := make([]runner.WatchedPR, 0, len(watched))
 	for _, w := range watched {
+		// The pull request stays in the repository it was opened in, even
+		// when the project's GitHub repository changed since.
+		var url sql.NullString
+		if err := h.conn.QueryRowContext(ctx, `SELECT pr_url FROM runs WHERE id = ?`, w.Run).Scan(&url); err != nil {
+			return fmt.Errorf("read pull request address: %w", err)
+		}
+		if repo, number, ok := github.PullRepo(url.String); ok && int64(number) == w.Number {
+			w.Repo = repo
+		}
 		follows = append(follows, runner.WatchedPR{Run: w.Run, Repo: w.Repo, Number: w.Number})
 	}
 	key := mustJSON2(follows)
@@ -463,7 +480,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -536,6 +553,12 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		if state == "failed" || state == "succeeded" {
 			// The runner already cleaned up its side.
 			s.holds(msg.Run, false)
+			if state == "failed" {
+				// A runner keeps a failed finish until it hears it arrived.
+				if err := s.send(runner.Message{T: runner.TypeCancel, Run: msg.Run}); err != nil {
+					h.Log.WarnContext(ctx, "confirm failed run to runner", "run", msg.Run, "error", err)
+				}
+			}
 		} else {
 			// follow sends cancel if the run ended meanwhile, e.g. canceled before it started.
 			s.holds(msg.Run, true)
@@ -617,6 +640,9 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)
+		if msg.Event != "" {
+			h.retry(s, msg.Run, msg.Event)
+		}
 		if msg.Run != "" && msg.Error != "" {
 			// Shown in the run's history, e.g. an answer the terminal refused.
 			if err := h.service.RunnerError(ctx, s.runner, msg.Run, msg.Error); err != nil && !mutate.IsRejected(err) {
@@ -626,6 +652,33 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	}
 	return s.send(runner.Message{T: runner.TypeError, Error: "unknown message type"})
+}
+
+// retry hands a delivery the terminal refused to the runner again after
+// RetryAfter. Waiting keeps a blocked terminal from turning every refusal
+// into an immediate resend.
+func (h *Hub) retry(s *session, run, event string) {
+	key := event
+	if event == runner.EventApproval {
+		key += ":" + run
+	}
+	s.mu.Lock()
+	s.retries[key]++
+	n := s.retries[key]
+	s.mu.Unlock()
+	if n > h.RetryLimit {
+		return
+	}
+	time.AfterFunc(h.RetryAfter, func() {
+		s.mu.Lock()
+		if event == runner.EventApproval {
+			delete(s.approved, run)
+		} else {
+			delete(s.answered, event)
+		}
+		s.mu.Unlock()
+		h.wake()
+	})
 }
 
 // hello records what the runner offers and reconciles the runs it holds.

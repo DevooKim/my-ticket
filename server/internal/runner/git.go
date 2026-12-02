@@ -51,6 +51,32 @@ func within(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
 }
 
+// commonDir is the git directory a repository and all its worktrees share.
+func commonDir(ctx context.Context, dir string) (string, error) {
+	out, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return resolved(out), nil
+}
+
+// sameRepo fails when an existing run worktree belongs to another repository
+// than repo: the project's repository changed after the run started, and
+// its branch name may stand for other work there.
+func sameRepo(ctx context.Context, repo, worktree string) error {
+	if _, err := os.Stat(worktree); err != nil {
+		return nil
+	}
+	want, err := commonDir(ctx, repo)
+	if err != nil {
+		return fmt.Errorf("저장소 확인 실패: %w", err)
+	}
+	if got, err := commonDir(ctx, worktree); err != nil || got != want {
+		return errors.New("저장소가 바뀜: 워크트리 " + worktree + "가 " + repo + "의 것이 아님")
+	}
+	return nil
+}
+
 // checkRepo returns a failure reason when path is not the top of a git work tree.
 func checkRepo(ctx context.Context, path, worktree string) string {
 	if path == "" {
@@ -83,6 +109,9 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 		// A rework reuses the same branch and worktree (SPEC §8.4).
 		head, err := git(ctx, worktree, "rev-parse", "--abbrev-ref", "HEAD")
 		if err == nil && head == branch {
+			if err := sameRepo(ctx, repo, worktree); err != nil {
+				return err.Error()
+			}
 			return ""
 		}
 		return "워크트리 폴더가 이미 있음: " + worktree

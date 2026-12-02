@@ -127,29 +127,35 @@ func (c *Client) Check(ctx context.Context) error {
 	return nil
 }
 
-// Find returns the open pull request whose head is branch, or nil.
-func (c *Client) Find(ctx context.Context, repo, branch string) (*PR, error) {
+// Find returns the open pull request from branch of repo itself into base,
+// or nil. A fork's pull request may use the same branch name; it is not ours.
+func (c *Client) Find(ctx context.Context, repo, branch, base string) (*PR, error) {
 	out, err := c.run(ctx, "", "", "pr", "list", "--repo", repo, "--head", branch, "--state", "open",
-		"--json", "number,url,state", "--limit", "1")
+		"--json", "number,url,state,isCrossRepository,baseRefName", "--limit", "20")
 	if err != nil {
 		return nil, fmt.Errorf("PR 찾기 실패: %w", err)
 	}
 	var list []struct {
-		Number int    `json:"number"`
-		URL    string `json:"url"`
-		State  string `json:"state"`
+		Number      int    `json:"number"`
+		URL         string `json:"url"`
+		State       string `json:"state"`
+		CrossRepo   bool   `json:"isCrossRepository"`
+		BaseRefName string `json:"baseRefName"`
 	}
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		return nil, fmt.Errorf("PR 목록 읽기 실패: %w", err)
 	}
-	if len(list) == 0 {
-		return nil, nil
+	for _, item := range list {
+		if item.CrossRepo || item.BaseRefName != base {
+			continue
+		}
+		pr := &PR{Number: item.Number, URL: item.URL, State: strings.ToLower(item.State)}
+		if !ValidURL(pr.URL, repo, pr.Number) {
+			return nil, fmt.Errorf("PR 주소가 올바르지 않음: %s", pr.URL)
+		}
+		return pr, nil
 	}
-	pr := &PR{Number: list[0].Number, URL: list[0].URL, State: strings.ToLower(list[0].State)}
-	if !ValidURL(pr.URL, repo, pr.Number) {
-		return nil, fmt.Errorf("PR 주소가 올바르지 않음: %s", pr.URL)
-	}
-	return pr, nil
+	return nil, nil
 }
 
 // Checks of a pull request as the runner reports them. Empty means not known
@@ -253,13 +259,19 @@ func Summarize(rollup []Check) string {
 }
 
 // Merge merges the pull request the way the project asks (merge commit or
-// squash). The branch on GitHub is left alone. A refusal carries GitHub's reason.
-func (c *Client) Merge(ctx context.Context, repo string, number int, method string) error {
+// squash). With head set, GitHub refuses when the pull request's head moved
+// on from that commit. The branch on GitHub is left alone. A refusal carries
+// GitHub's reason.
+func (c *Client) Merge(ctx context.Context, repo string, number int, method, head string) error {
 	flag := "--merge"
 	if method == "squash" {
 		flag = "--squash"
 	}
-	if _, err := c.run(ctx, "", "", "pr", "merge", strconv.Itoa(number), "--repo", repo, flag); err != nil {
+	args := []string{"pr", "merge", strconv.Itoa(number), "--repo", repo, flag}
+	if head != "" {
+		args = append(args, "--match-head-commit", head)
+	}
+	if _, err := c.run(ctx, "", "", args...); err != nil {
 		if e, ok := errors.AsType[*ExecError](err); ok && e.Reason() != "" {
 			return fmt.Errorf("PR 머지 실패: %s", e.Reason())
 		}
@@ -286,6 +298,16 @@ func (c *Client) Create(ctx context.Context, repo, branch, base, title, body str
 	}
 	number, _ := strconv.Atoi(m[2])
 	return &PR{Number: number, URL: url, State: "open"}, nil
+}
+
+// PullRepo reads `owner/name` and the number out of a pull request address.
+func PullRepo(url string) (string, int, bool) {
+	m := pullPath.FindStringSubmatch(url)
+	if m == nil || !ValidRepo(m[1]) {
+		return "", 0, false
+	}
+	number, err := strconv.Atoi(m[2])
+	return m[1], number, err == nil
 }
 
 // ValidURL reports whether url is the address of pull request number in repo.

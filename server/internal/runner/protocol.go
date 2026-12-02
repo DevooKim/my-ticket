@@ -56,6 +56,9 @@ const (
 	TypeRemote = "remote"
 )
 
+// EventApproval marks an error about an approval the terminal refused.
+const EventApproval = "approval"
+
 // Message is one WebSocket frame in either direction. Only the fields that
 // belong to its type are set.
 type Message struct {
@@ -72,7 +75,8 @@ type Message struct {
 	State    string     `json:"state,omitempty"`
 	Terminal string     `json:"terminal,omitempty"`
 	Error    string     `json:"error,omitempty"`
-	// Event is the run event a deliver carries, echoed back in delivered.
+	// Event is the run event a deliver carries, echoed back in delivered, or
+	// in an error when the terminal refused it (EventApproval for an approval).
 	Event string `json:"event,omitempty"`
 	// ID pairs a remote answer with its question.
 	ID string `json:"id,omitempty"`
