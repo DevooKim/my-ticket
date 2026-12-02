@@ -10,30 +10,79 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"my-ticket/server/internal/github"
+	"my-ticket/server/internal/mutate"
 )
 
+// fakePR is a pull request on the fake GitHub.
+type fakePR struct {
+	head   string
+	state  string
+	rollup []map[string]any
+}
+
 // fakeGH is the runner machine's gh with a GitHub behind it that holds pull
-// requests by head branch.
+// requests by number.
 type fakeGH struct {
 	mu      sync.Mutex
 	authErr error
-	prs     map[string]int
+	prs     map[int]*fakePR
 	next    int
 	calls   [][]string
 	titles  []string
 	bodies  []string
+	merged  []string
+	// mergeErr makes `gh pr merge` refuse with this text on stderr; viewErr does the same for `gh pr view`.
+	mergeErr string
+	viewErr  string
+	// onMerge runs when a pull request is merged, with its head branch.
+	onMerge func(head string)
 }
 
-func newFakeGH() *fakeGH { return &fakeGH{prs: map[string]int{}, next: 1} }
+func newFakeGH() *fakeGH { return &fakeGH{prs: map[int]*fakePR{}, next: 1} }
 
 const ghRepo = "acme/web-app"
 
 func (g *fakeGH) client() *github.Client { return &github.Client{Exec: g.exec} }
+
+func (g *fakeGH) byHead(head string) (int, *fakePR) {
+	for n, pr := range g.prs {
+		if pr.head == head && pr.state == "OPEN" {
+			return n, pr
+		}
+	}
+	return 0, nil
+}
+
+// add puts a pull request for head on GitHub, as if a bot had opened it.
+func (g *fakeGH) add(head string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := g.next
+	g.next++
+	g.prs[n] = &fakePR{head: head, state: "OPEN"}
+	return n
+}
+
+// set changes a pull request on GitHub: its state, and the checks it shows.
+func (g *fakeGH) set(n int, state string, rollup ...map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if state != "" {
+		g.prs[n].state = state
+	}
+	g.prs[n].rollup = rollup
+}
+
+func checkRun(status, conclusion string) map[string]any {
+	return map[string]any{"__typename": "CheckRun", "status": status, "conclusion": conclusion}
+}
 
 func (g *fakeGH) exec(_ context.Context, _, stdin string, args ...string) (string, error) {
 	g.mu.Lock()
@@ -44,7 +93,7 @@ func (g *fakeGH) exec(_ context.Context, _, stdin string, args ...string) (strin
 		return "", g.authErr
 	case "pr list":
 		var list []map[string]any
-		if n, ok := g.prs[argAfter(args, "--head")]; ok {
+		if n, pr := g.byHead(argAfter(args, "--head")); pr != nil {
 			list = append(list, map[string]any{"number": n, "url": prURL(n), "state": "OPEN"})
 		}
 		out, err := json.Marshal(list)
@@ -52,12 +101,55 @@ func (g *fakeGH) exec(_ context.Context, _, stdin string, args ...string) (strin
 	case "pr create":
 		n := g.next
 		g.next++
-		g.prs[argAfter(args, "--head")] = n
+		g.prs[n] = &fakePR{head: argAfter(args, "--head"), state: "OPEN"}
 		g.titles = append(g.titles, argAfter(args, "--title"))
 		g.bodies = append(g.bodies, stdin)
 		return "Creating pull request\n\n" + prURL(n) + "\n", nil
+	case "pr view":
+		if g.viewErr != "" {
+			return "", &github.ExecError{Cmd: "pr", Stderr: g.viewErr, Err: errors.New("exit status 1")}
+		}
+		n, _ := strconv.Atoi(args[2])
+		pr := g.prs[n]
+		if pr == nil {
+			return "", errors.New("no such pull request")
+		}
+		out, err := json.Marshal(map[string]any{"state": pr.state, "statusCheckRollup": pr.rollup})
+		return string(out), err
+	case "pr merge":
+		n, _ := strconv.Atoi(args[2])
+		pr := g.prs[n]
+		if pr == nil || pr.state != "OPEN" {
+			return "", errors.New("pull request is not open")
+		}
+		if g.mergeErr != "" {
+			return "", &github.ExecError{Cmd: "pr", Stderr: g.mergeErr + "\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.", Err: errors.New("exit status 1")}
+		}
+		pr.state = "MERGED"
+		for _, flag := range []string{"--merge", "--squash"} {
+			if slices.Contains(args, flag) {
+				g.merged = append(g.merged, strings.TrimPrefix(flag, "--"))
+			}
+		}
+		if g.onMerge != nil {
+			g.onMerge(pr.head)
+		}
+		return "", nil
 	}
 	return "", errors.New("unexpected gh call: " + strings.Join(args, " "))
+}
+
+// viewCalls counts the pull request reads so far.
+func (g *fakeGH) viewCalls() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, call := range g.calls {
+		if call[0] == "pr" && call[1] == "view" {
+			n++
+		}
+	}
+	return n
 }
 
 func (g *fakeGH) created() int {
@@ -150,21 +242,11 @@ func TestPullRequestOpensAndAReworkAddsCommits(t *testing.T) {
 	if _, err := os.Stat(worktree); err != nil {
 		t.Fatalf("worktree: %v", err)
 	}
-	// The pull request is merged on GitHub, so approving does not merge here.
-	var out struct {
-		Results []struct {
-			OK    bool
-			Error string
-		}
-	}
-	f.call(http.MethodPost, "/api/mutations", f.human, map[string]any{"mutations": []any{
-		map[string]any{"id": newID(t), "name": "issue.approve", "args": map[string]any{"id": issue}},
-	}}, &out)
-	if len(out.Results) != 1 || out.Results[0].OK || !strings.Contains(out.Results[0].Error, "merged on GitHub") {
-		t.Fatalf("approve: %+v", out.Results)
-	}
-	if got := f.run(issue).State; got != "reviewing" {
-		t.Fatalf("state after approve %s", got)
+	// The runner follows its checks.
+	gh.set(1, "", checkRun("IN_PROGRESS", ""))
+	f.waitChecks(started.ID, "pending")
+	if !hasEvent(f.events(started.ID), "action: ", "PR #1 CI 실행 중") {
+		t.Errorf("events %q", f.events(started.ID))
 	}
 
 	// A rework adds commits to the same pull request.
@@ -184,6 +266,310 @@ func TestPullRequestOpensAndAReworkAddsCommits(t *testing.T) {
 	if !hasEvent(f.events(second.ID), "action: ", "PR #1에 커밋 추가: "+prURL(1)) {
 		t.Errorf("events %q", f.events(second.ID))
 	}
+}
+
+// prChecks reads what the server keeps of a pull request's checks.
+func (f *runnerFixture) prChecks(run string) string {
+	f.t.Helper()
+	var checks sql.NullString
+	if err := f.conn.QueryRow(`SELECT checks FROM runs WHERE id = ?`, run).Scan(&checks); err != nil {
+		f.t.Fatal(err)
+	}
+	return checks.String
+}
+
+func (f *runnerFixture) waitChecks(run, want string) {
+	f.t.Helper()
+	eventually(f.t, func() bool { return f.prChecks(run) == want }, func() string { return "checks " + f.prChecks(run) + ", want " + want })
+}
+
+// pullReady brings an issue to review with its pull request open.
+func (f *runnerFixture) pullReady() (issue, run, worktree string, number int) {
+	f.t.Helper()
+	issue, run, _, worktree = f.toReview("a.txt", "a\n")
+	n, _, _ := f.waitPull(run)
+	return issue, run, worktree, int(n)
+}
+
+func (f *runnerFixture) noWorktree(worktree, branch, repo string) {
+	f.t.Helper()
+	eventually(f.t, func() bool { _, err := os.Stat(worktree); return errors.Is(err, os.ErrNotExist) }, func() string { return "worktree kept" })
+	if got := gitIn(f.t, repo, "branch", "--list", branch); got != "" {
+		f.t.Fatalf("branch kept: %q", got)
+	}
+}
+
+func TestApprovingAPullRequestMergesItOnGitHub(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, worktree, n := f.pullReady()
+
+	// Approving works whatever the checks say; the runner merges the way the project asks.
+	gh.set(n, "", checkRun("IN_PROGRESS", ""))
+	f.waitChecks(run, "pending")
+	f.mutate("issue.approve", map[string]any{"id": issue})
+	f.waitState(issue, "succeeded")
+	if gh.merged == nil || gh.merged[0] != "squash" {
+		t.Fatalf("merged %v", gh.merged)
+	}
+	f.noWorktree(worktree, "mt/test-1", repo)
+	if got := f.issueStatus(issue); got != "done" {
+		t.Fatalf("issue status %s", got)
+	}
+	if !hasEvent(f.events(run), "action: ", "PR #1 머지: 스쿼시") {
+		t.Errorf("events %q", f.events(run))
+	}
+	for _, n := range f.notices(issue) {
+		if !n.Resolved {
+			t.Errorf("open notice %+v", n)
+		}
+	}
+	// GitHub merged it; nothing was merged locally.
+	if _, err := os.Stat(repo + "/a.txt"); err == nil {
+		t.Error("merged locally too")
+	}
+	// Nothing is left to follow.
+	before := gh.viewCalls()
+	time.Sleep(100 * time.Millisecond)
+	if gh.viewCalls() != before {
+		t.Error("still checking a merged pull request")
+	}
+}
+
+func TestPullRequestMergedOnGitHubCompletesTheIssue(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, worktree, n := f.pullReady()
+	if len(f.notices(issue)) != 1 || f.notices(issue)[0].Resolved {
+		t.Fatalf("notices %+v", f.notices(issue))
+	}
+	gh.set(n, "MERGED")
+	f.waitState(issue, "succeeded")
+	f.noWorktree(worktree, "mt/test-1", repo)
+	if got := f.issueStatus(issue); got != "done" {
+		t.Fatalf("issue status %s", got)
+	}
+	if len(gh.merged) != 0 {
+		t.Fatalf("the runner merged a merged pull request: %v", gh.merged)
+	}
+	if !hasEvent(f.events(run), "action: ", "PR #1 머지됨") {
+		t.Errorf("events %q", f.events(run))
+	}
+	if notices := f.notices(issue); !notices[0].Resolved {
+		t.Errorf("review item still open: %+v", notices)
+	}
+	if _, _, state := f.pull(run); state != "merged" {
+		t.Errorf("pr state %s", state)
+	}
+}
+
+func TestPullRequestMergedWhileTheRunnerWasAway(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	stop := f.startRunner([]string{"claude"}, nil)
+	issue, _, worktree, n := f.pullReady()
+	stop()
+	gh.set(n, "MERGED")
+	time.Sleep(100 * time.Millisecond)
+	if got := f.run(issue).State; got != "reviewing" {
+		t.Fatalf("state %s while the runner is away", got)
+	}
+	f.startRunner([]string{"claude"}, nil)
+	f.waitState(issue, "succeeded")
+	f.noWorktree(worktree, "mt/test-1", repo)
+	if got := f.issueStatus(issue); got != "done" {
+		t.Fatalf("issue status %s", got)
+	}
+}
+
+func TestPullRequestClosedWithoutAMergeFails(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, _, worktree, n := f.pullReady()
+	gh.set(n, "CLOSED")
+	failed := f.waitState(issue, "failed")
+	if failed.Error.String != mutate.ReasonPRClosed {
+		t.Fatalf("error %q", failed.Error.String)
+	}
+	notices := f.notices(issue)
+	if len(notices) != 2 || !notices[0].Resolved || notices[1].Type != "failed" || notices[1].Body != mutate.ReasonPRClosed || notices[1].Resolved {
+		t.Fatalf("notices %+v", notices)
+	}
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if got := f.issueStatus(issue); got == "done" {
+		t.Fatal("a closed pull request completed the issue")
+	}
+}
+
+func TestPullRequestMergeRefusedFailsWithGitHubsReason(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, _, worktree, n := f.pullReady()
+	gh.mu.Lock()
+	gh.mergeErr = "X Pull request acme/web-app#1 is not mergeable: the merge commit cannot be cleanly created."
+	gh.mu.Unlock()
+	f.mutate("issue.approve", map[string]any{"id": issue})
+	failed := f.waitState(issue, "failed")
+	if want := "완료 단계 실패: PR 머지 실패: Pull request acme/web-app#1 is not mergeable: the merge commit cannot be cleanly created."; failed.Error.String != want {
+		t.Fatalf("error %q", failed.Error.String)
+	}
+	notices := f.notices(issue)
+	if last := notices[len(notices)-1]; last.Type != "failed" || last.Body != failed.Error.String {
+		t.Fatalf("notices %+v", notices)
+	}
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if gh.prs[n].state != "OPEN" {
+		t.Fatal("pull request changed")
+	}
+}
+
+func TestProjectsThatMergeByThemselvesWaitForTheChecks(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.setProject(map[string]any{"test_cmd": "touch tested.txt"})
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, worktree, n := f.pullReady()
+
+	// Nobody is asked while the checks run.
+	gh.set(n, "", checkRun("IN_PROGRESS", ""))
+	f.waitChecks(run, "pending")
+	if got := f.run(issue).State; got != "reviewing" || len(f.notices(issue)) != 0 {
+		t.Fatalf("state %s, notices %+v", got, f.notices(issue))
+	}
+	gh.set(n, "", checkRun("COMPLETED", "SUCCESS"), map[string]any{"__typename": "StatusContext", "state": "SUCCESS"})
+	f.waitState(issue, "succeeded")
+	if len(gh.merged) != 1 || gh.merged[0] != "squash" {
+		t.Fatalf("merged %v", gh.merged)
+	}
+	// The test command ran in the worktree before the merge.
+	if !hasEvent(f.events(run), "action: ", "테스트 통과: touch tested.txt") {
+		t.Errorf("events %q", f.events(run))
+	}
+	f.noWorktree(worktree, "mt/test-1", repo)
+	if got := f.issueStatus(issue); got != "done" {
+		t.Fatalf("issue status %s", got)
+	}
+	for _, n := range f.notices(issue) {
+		t.Errorf("a review item for a merge project: %+v", n)
+	}
+}
+
+func TestPullRequestIsNotMergedWhenTheTestCommandFails(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.setProject(map[string]any{"test_cmd": "echo broken; exit 3"})
+	f.startRunner([]string{"claude"}, nil)
+	issue, _, _, n := f.pullReady()
+	gh.set(n, "", checkRun("COMPLETED", "SUCCESS"))
+	failed := f.waitState(issue, "failed")
+	if !strings.Contains(failed.Error.String, "테스트 실패: echo broken; exit 3 (종료 코드 3)") || !strings.Contains(failed.Error.String, "broken") {
+		t.Fatalf("error %q", failed.Error.String)
+	}
+	if len(gh.merged) != 0 || gh.prs[n].state != "OPEN" {
+		t.Fatalf("merged %v", gh.merged)
+	}
+}
+
+func TestFailingChecksAskThePersonInAMergeProject(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, _, n := f.pullReady()
+	gh.set(n, "", checkRun("COMPLETED", "FAILURE"), checkRun("IN_PROGRESS", ""))
+	f.waitChecks(run, "failing")
+	eventually(t, func() bool { return len(f.notices(issue)) == 1 }, func() string { return "no review item" })
+	if got := f.notices(issue)[0]; got.Type != "review" || got.Resolved {
+		t.Fatalf("notice %+v", got)
+	}
+	if got := f.run(issue).State; got != "reviewing" {
+		t.Fatalf("state %s", got)
+	}
+	// The person decides: approving merges anyway.
+	f.mutate("issue.approve", map[string]any{"id": issue})
+	f.waitState(issue, "succeeded")
+	if len(gh.merged) != 1 {
+		t.Fatalf("merged %v", gh.merged)
+	}
+}
+
+func TestPullRequestWithoutChecksAsksThePersonInAMergeProject(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, _, _ := f.pullReady()
+	f.waitChecks(run, "none")
+	eventually(t, func() bool { return len(f.notices(issue)) == 1 }, func() string { return "no review item" })
+}
+
+func TestDeployProjectDeploysWhatGitHubMerged(t *testing.T) {
+	f := newRunnerFixture(t, "deploy")
+	repo, origin := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	gh.onMerge = func(head string) { gitIn(t, origin, "update-ref", "refs/heads/main", "refs/heads/"+head) }
+	f.setProject(map[string]any{"deploy_cmd": "cp a.txt deployed.txt"})
+	f.startRunner([]string{"claude"}, nil)
+	issue, run, _, n := f.pullReady()
+	gh.set(n, "", checkRun("COMPLETED", "SUCCESS"))
+	f.waitState(issue, "succeeded")
+	got, err := os.ReadFile(repo + "/deployed.txt")
+	if err != nil || string(got) != "a\n" {
+		t.Fatalf("deployed %q %v", got, err)
+	}
+	if !hasEvent(f.events(run), "action: ", "배포 통과: cp a.txt deployed.txt") {
+		t.Errorf("events %q", f.events(run))
+	}
+}
+
+func TestGitHubRateLimitSlowsTheChecks(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.maxPoll = 400 * time.Millisecond
+	f.startRunner([]string{"claude"}, nil)
+	_, run, _, n := f.pullReady()
+	gh.mu.Lock()
+	gh.viewErr = "GraphQL: API rate limit already exceeded for user ID 1."
+	gh.mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	before := gh.viewCalls()
+	time.Sleep(600 * time.Millisecond)
+	// Every 20ms would be thirty calls; backing off to 400ms leaves a handful.
+	if got := gh.viewCalls() - before; got > 10 {
+		t.Fatalf("%d checks while limited", got)
+	}
+	gh.mu.Lock()
+	gh.viewErr = ""
+	gh.mu.Unlock()
+	gh.set(n, "", checkRun("COMPLETED", "SUCCESS"))
+	f.waitChecks(run, "passing")
 }
 
 func TestPullRequestFailsWhenGHIsNotReady(t *testing.T) {
@@ -271,17 +657,15 @@ func TestDeployBotOpensItsOwnPullRequest(t *testing.T) {
 	// With one, the runner records it and does not push or open another.
 	f.mutate("run.retry", map[string]any{"id": started.ID})
 	second := f.waitState(issue, "running")
-	gh.mu.Lock()
-	gh.prs["mt/test-1"] = 9
-	gh.mu.Unlock()
+	existing := gh.add("mt/test-1")
 	refs := gitIn(t, origin, "for-each-ref")
 	f.call(http.MethodPost, "/api/agent/done", f.runToken(second.ID), map[string]string{"summary": "PR 열었음"}, nil)
 	f.waitState(issue, "reviewing")
 	number, url, _ := f.waitPull(second.ID)
-	if number != 9 || url != prURL(9) || gh.created() != 0 || gitIn(t, origin, "for-each-ref") != refs {
+	if number != int64(existing) || url != prURL(existing) || gh.created() != 0 || gitIn(t, origin, "for-each-ref") != refs {
 		t.Fatalf("pull request %d %q, created %d", number, url, gh.created())
 	}
-	if !hasEvent(f.events(second.ID), "action: ", "PR #9 찾음: "+prURL(9)) {
+	if !hasEvent(f.events(second.ID), "action: ", fmt.Sprintf("PR #%d 찾음: %s", existing, prURL(existing))) {
 		t.Errorf("events %q", f.events(second.ID))
 	}
 }

@@ -151,12 +151,20 @@ func (m *mutation) review(action string, args object) error {
 	}
 	if action == "approve" {
 		var pull bool
-		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+pullRequestIssue+` FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?`, id).Scan(&pull); err != nil {
+		var number sql.NullInt64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+pullRequestIssue+`, r.pr_number FROM runs r JOIN issues i ON i.id = r.issue_id
+			JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run.ID).Scan(&pull, &number); err != nil {
 			return fmt.Errorf("read issue merge mode: %w", err)
 		}
 		if pull {
-			// The pull request is merged on GitHub (SPEC §8.8).
-			return rejected("pull request must be merged on GitHub")
+			// The runner merges the pull request with gh, whatever the bot's
+			// scope is (SPEC §8.8). Approving works whatever the checks say.
+			if !number.Valid {
+				return rejected("pull request is not open yet")
+			}
+			m.skipSlots = true
+			defer func() { m.skipSlots = false }()
+			return m.changeRunState(run.ID, "finishing")
 		}
 		if err := m.reviewSteps(issue, who, "child_approve", "", brief.NewsApproved); err != nil {
 			return err
@@ -327,6 +335,148 @@ func PendingPullRequests(ctx context.Context, q rowsQuerier, runner string) ([]P
 		return nil, fmt.Errorf("iterate pending pull requests: %w", err)
 	}
 	return out, nil
+}
+
+// ReasonPRClosed fails a run whose pull request was closed without a merge.
+const ReasonPRClosed = "PR을 머지하지 않고 닫음"
+
+// Checks as the runner reports them, and how they read in the run history.
+var checkEvents = map[string]string{"pending": "CI 실행 중", "passing": "CI 통과", "failing": "CI 실패"}
+
+// WatchedPullRequest is an open pull request a runner checks on GitHub.
+type WatchedPullRequest struct {
+	Run    string
+	Repo   string
+	Number int64
+}
+
+// WatchedPullRequests lists the open pull requests of runs that wait in
+// review on a runner. Nothing else needs checking (SPEC §8.8).
+func WatchedPullRequests(ctx context.Context, q rowsQuerier, runner string) ([]WatchedPullRequest, error) {
+	rows, err := q.QueryContext(ctx, `SELECT r.id, p.github_repo, r.pr_number FROM runs r JOIN issues i ON i.id = r.issue_id
+		JOIN projects p ON p.id = i.project_id
+		WHERE r.runner_id = ? AND r.state = 'reviewing' AND r.pr_number IS NOT NULL AND COALESCE(r.pr_state, 'open') = 'open'
+		AND r.deleted_at IS NULL AND `+pullRequestIssue+` ORDER BY r.created_at, r.id`, runner)
+	if err != nil {
+		return nil, fmt.Errorf("read watched pull requests: %w", err)
+	}
+	defer rows.Close()
+	var out []WatchedPullRequest
+	for rows.Next() {
+		var w WatchedPullRequest
+		if err := rows.Scan(&w.Run, &w.Repo, &w.Number); err != nil {
+			return nil, fmt.Errorf("scan watched pull request: %w", err)
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate watched pull requests: %w", err)
+	}
+	return out, nil
+}
+
+// autoMerge reports whether a run's pull request is merged by the runner once
+// its checks pass: the project's finish mode is `merge` or `deploy` (SPEC §8.8).
+func (m *mutation) autoMerge(run string) (bool, error) {
+	var auto bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish != 'review' AND `+pullRequestIssue+` FROM runs r JOIN issues i ON i.id = r.issue_id
+		JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&auto); err != nil {
+		return false, fmt.Errorf("read pull request finish mode: %w", err)
+	}
+	return auto, nil
+}
+
+// RunnerPullRequestStatus applies what the runner read from GitHub about the
+// pull request of a run waiting in review, and returns the run's state:
+//   - merged there: the run finishes, which cleans up and completes the issue;
+//   - closed without a merge: the run fails;
+//   - open: the state and checks are kept, and in a project that merges by
+//     itself the passing checks finish the run. When those projects cannot
+//     merge by themselves (failing checks, or no checks at all) the run asks
+//     the person like a review project does.
+func (s *Service) RunnerPullRequestStatus(ctx context.Context, runner, run string, number int64, state, checks string) (string, error) {
+	var result string
+	err := s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		result = current.State
+		if current.State != "reviewing" || !current.PrNumber.Valid || current.PrNumber.Int64 != number {
+			return nil
+		}
+		if state != "open" && state != "merged" && state != "closed" {
+			return rejected("invalid pull request state")
+		}
+		switch checks {
+		case "", "none", "pending", "passing", "failing":
+		default:
+			return rejected("invalid pull request checks")
+		}
+		values := map[string]any{}
+		if state != current.PrState.String {
+			values["pr_state"] = state
+		}
+		if checks != "" && checks != current.Checks.String {
+			values["checks"] = checks
+		}
+		if len(values) > 0 {
+			if err := m.update("runs", run, values); err != nil {
+				return err
+			}
+			if err := m.record("runs", run, "put"); err != nil {
+				return err
+			}
+		}
+		if text, ok := checkEvents[checks]; ok && checks != current.Checks.String {
+			if err := m.appendRunEvent(run, "action", fmt.Sprintf("PR #%d %s", number, text)); err != nil {
+				return err
+			}
+		}
+		switch state {
+		case "merged":
+			if err := m.appendRunEvent(run, "action", fmt.Sprintf("PR #%d 머지됨", number)); err != nil {
+				return err
+			}
+			m.skipSlots = true
+			defer func() { m.skipSlots = false }()
+			result = "finishing"
+			return m.changeRunState(run, "finishing")
+		case "closed":
+			if err := m.appendRunEvent(run, "error", ReasonPRClosed); err != nil {
+				return err
+			}
+			if err := m.fail(run, ReasonPRClosed); err != nil {
+				return err
+			}
+			if err := m.promote(); err != nil {
+				return err
+			}
+			result = "failed"
+			return nil
+		}
+		auto, err := m.autoMerge(run)
+		if err != nil || !auto {
+			return err
+		}
+		switch checks {
+		case "passing":
+			m.skipSlots = true
+			defer func() { m.skipSlots = false }()
+			result = "finishing"
+			return m.changeRunState(run, "finishing")
+		case "failing", "none":
+			if checks == current.Checks.String {
+				return nil
+			}
+			return m.openNotice("review", run, current.Summary.String, false, false)
+		}
+		return nil
+	})
+	return result, err
 }
 
 // RunnerPullRequest records the pull request a runner opened or found for a

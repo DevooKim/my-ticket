@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
@@ -138,6 +139,93 @@ func TestCreate(t *testing.T) {
 		if _, err := (&Client{Exec: bad.exec}).Create(t.Context(), "acme/web-app", "b", "main", "t", "b"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestView(t *testing.T) {
+	tests := []struct {
+		name, out string
+		err       error
+		want      *Status
+		fails     bool
+	}{
+		{name: "open without checks", out: `{"state":"OPEN","statusCheckRollup":[]}`, want: &Status{State: "open", Checks: ChecksNone}},
+		{name: "merged", out: `{"state":"MERGED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}`, want: &Status{State: "merged", Checks: ChecksPassing}},
+		{name: "closed", out: `{"state":"CLOSED"}`, want: &Status{State: "closed", Checks: ChecksNone}},
+		{name: "unknown state", out: `{"state":"DRAFT"}`, fails: true},
+		{name: "not json", out: "nope", fails: true},
+		{name: "gh fails", err: errors.New("boom"), fails: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fake{reply: func([]string) (string, error) { return tt.out, tt.err }}
+			got, err := (&Client{Exec: f.exec}).View(t.Context(), "acme/web-app", 12)
+			if (err != nil) != tt.fails || (got == nil) != tt.fails || (got != nil && *got != *tt.want) {
+				t.Fatalf("View = %+v, %v, want %+v", got, err, tt.want)
+			}
+			want := []string{"pr", "view", "12", "--repo", "acme/web-app", "--json", "state,statusCheckRollup"}
+			if !slices.Equal(f.calls[0], want) {
+				t.Errorf("gh called with %v", f.calls[0])
+			}
+		})
+	}
+}
+
+func TestSummarize(t *testing.T) {
+	run := func(status, conclusion string) Check { return Check{Status: status, Conclusion: conclusion} }
+	status := func(state string) Check { return Check{State: state} }
+	tests := []struct {
+		name   string
+		rollup []Check
+		want   string
+	}{
+		{"none", nil, ChecksNone},
+		{"all passed", []Check{run("COMPLETED", "SUCCESS"), status("SUCCESS")}, ChecksPassing},
+		{"neutral and skipped pass", []Check{run("COMPLETED", "NEUTRAL"), run("COMPLETED", "SKIPPED")}, ChecksPassing},
+		{"queued", []Check{run("COMPLETED", "SUCCESS"), run("QUEUED", "")}, ChecksPending},
+		{"in progress", []Check{run("IN_PROGRESS", "")}, ChecksPending},
+		{"commit status pending", []Check{status("PENDING")}, ChecksPending},
+		{"commit status expected", []Check{status("EXPECTED")}, ChecksPending},
+		{"failure", []Check{run("COMPLETED", "FAILURE")}, ChecksFailing},
+		{"failure wins over unfinished", []Check{run("IN_PROGRESS", ""), run("COMPLETED", "FAILURE")}, ChecksFailing},
+		{"cancelled", []Check{run("COMPLETED", "CANCELLED")}, ChecksFailing},
+		{"timed out", []Check{run("COMPLETED", "TIMED_OUT")}, ChecksFailing},
+		{"commit status error", []Check{status("ERROR")}, ChecksFailing},
+		{"commit status failure", []Check{status("FAILURE")}, ChecksFailing},
+	}
+	for _, tt := range tests {
+		if got := Summarize(tt.rollup); got != tt.want {
+			t.Errorf("%s: Summarize = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestMerge(t *testing.T) {
+	for method, flag := range map[string]string{"merge": "--merge", "squash": "--squash", "": "--merge"} {
+		f := &fake{reply: func([]string) (string, error) { return "", nil }}
+		if err := (&Client{Exec: f.exec}).Merge(t.Context(), "acme/web-app", 12, method); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"pr", "merge", "12", "--repo", "acme/web-app", flag}; !slices.Equal(f.calls[0], want) {
+			t.Errorf("%q: gh called with %v", method, f.calls[0])
+		}
+	}
+	refused := &fake{reply: func([]string) (string, error) {
+		return "", &ExecError{Cmd: "pr", Stderr: "X Pull request acme/web-app#12 is not mergeable: the merge commit cannot be cleanly created.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.", Err: errors.New("exit status 1")}
+	}}
+	err := (&Client{Exec: refused.exec}).Merge(t.Context(), "acme/web-app", 12, "merge")
+	if want := "PR 머지 실패: Pull request acme/web-app#12 is not mergeable: the merge commit cannot be cleanly created."; err == nil || err.Error() != want {
+		t.Fatalf("Merge = %v", err)
+	}
+}
+
+func TestRateLimited(t *testing.T) {
+	limited := &ExecError{Cmd: "pr", Stderr: "GraphQL: API rate limit already exceeded for user ID 1.\nretry later", Err: errors.New("exit status 1")}
+	if !RateLimited(limited) || !RateLimited(fmt.Errorf("PR 읽기 실패: %w", limited)) {
+		t.Error("rate limit not recognized")
+	}
+	if RateLimited(errors.New("boom")) || RateLimited(&ExecError{Cmd: "pr", Stderr: "not found", Err: errors.New("exit status 1")}) {
+		t.Error("another failure taken for a rate limit")
 	}
 }
 

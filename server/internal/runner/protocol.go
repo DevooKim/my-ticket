@@ -30,6 +30,9 @@ const (
 	// TypePR reports the pull request opened or found for a run (SPEC §8.8);
 	// Body is the line for the run history.
 	TypePR = "pr"
+	// TypePRStatus reports where a followed pull request stands on GitHub:
+	// its state and its checks (SPEC §8.8).
+	TypePRStatus = "pr_status"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
@@ -43,6 +46,9 @@ const (
 	// request (or, for a scope `deploy` bot, to find it). Body is the run's
 	// summary, which becomes the pull request text.
 	TypeOpenPR = "open_pr"
+	// TypeWatchPRs tells the runner which open pull requests to check, a
+	// whole list each time. Empty means none, so the runner makes no gh calls.
+	TypeWatchPRs = "watch_prs"
 	// Either way: a problem that does not change a run's state.
 	TypeError = "error"
 	// TypeRemote asks which GitHub repository a path's origin points at
@@ -72,6 +78,15 @@ type Message struct {
 	ID string `json:"id,omitempty"`
 	// PR is set on a pr report.
 	PR *PullRequest `json:"pr,omitempty"`
+	// PRs is the list of a watch_prs message.
+	PRs []WatchedPR `json:"prs,omitempty"`
+}
+
+// WatchedPR is an open pull request the runner checks on GitHub.
+type WatchedPR struct {
+	Run    string `json:"run"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number"`
 }
 
 // PullRequest is a pull request as it is reported to the server.
@@ -79,6 +94,8 @@ type PullRequest struct {
 	Number int64  `json:"number"`
 	URL    string `json:"url"`
 	State  string `json:"state"`
+	// Checks is one of the github.Checks* words, or empty when not read.
+	Checks string `json:"checks,omitempty"`
 }
 
 // LocalRun is a run the runner still holds, sent in hello to reconcile.
@@ -102,6 +119,10 @@ type Job struct {
 	Repo        string `json:"repo"`
 	// Brief is what the runner assembles the first message from.
 	Brief brief.Brief `json:"brief"`
+	// PR is the pull request a finish step merges (SPEC §8.8).
+	PR *PullRequest `json:"pr,omitempty"`
+	// MergeMethod is the project's `merge` or `squash`.
+	MergeMethod string `json:"merge_method,omitempty"`
 	// Resume is set for a rework that continues in the previous attempt's terminal.
 	Resume *Resume `json:"resume,omitempty"`
 }

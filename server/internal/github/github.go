@@ -68,12 +68,46 @@ func execGH(ctx context.Context, dir, stdin string, args ...string) (string, err
 		if errors.Is(err, exec.ErrNotFound) {
 			return "", err
 		}
-		if msg := lastLine(errout.String()); msg != "" {
-			return "", fmt.Errorf("gh %s: %s: %w", args[0], msg, err)
-		}
-		return "", fmt.Errorf("gh %s: %w", args[0], err)
+		return "", &ExecError{Cmd: args[0], Stderr: strings.TrimSpace(errout.String()), Err: err}
 	}
 	return out.String(), nil
+}
+
+// ExecError is a gh call that failed. Stderr keeps everything gh said, which
+// carries GitHub's reason (a merge conflict, a rate limit).
+type ExecError struct {
+	Cmd    string
+	Stderr string
+	Err    error
+}
+
+func (e *ExecError) Error() string {
+	if msg := lastLine(e.Stderr); msg != "" {
+		return fmt.Sprintf("gh %s: %s: %v", e.Cmd, msg, e.Err)
+	}
+	return fmt.Sprintf("gh %s: %v", e.Cmd, e.Err)
+}
+
+func (e *ExecError) Unwrap() error { return e.Err }
+
+// Reason is what GitHub said, on one line: the first line of gh's message
+// without its leading mark.
+func (e *ExecError) Reason() string {
+	for line := range strings.SplitSeq(e.Stderr, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "X!")); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// RateLimited reports whether err is GitHub refusing calls for a while.
+func RateLimited(err error) bool {
+	text := strings.ToLower(err.Error())
+	if e, ok := errors.AsType[*ExecError](err); ok {
+		text += strings.ToLower(e.Stderr)
+	}
+	return strings.Contains(text, "rate limit") || strings.Contains(text, "abuse detection")
 }
 
 func lastLine(s string) string {
@@ -116,6 +150,92 @@ func (c *Client) Find(ctx context.Context, repo, branch string) (*PR, error) {
 		return nil, fmt.Errorf("PR 주소가 올바르지 않음: %s", pr.URL)
 	}
 	return pr, nil
+}
+
+// Checks of a pull request as the runner reports them. Empty means not known
+// yet; None means the pull request has no checks at all.
+const (
+	ChecksNone    = "none"
+	ChecksPending = "pending"
+	ChecksPassing = "passing"
+	ChecksFailing = "failing"
+)
+
+// Status is where a pull request stands on GitHub.
+type Status struct {
+	State  string
+	Checks string
+}
+
+// View reads the state and the checks of one pull request.
+func (c *Client) View(ctx context.Context, repo string, number int) (*Status, error) {
+	out, err := c.run(ctx, "", "", "pr", "view", strconv.Itoa(number), "--repo", repo, "--json", "state,statusCheckRollup")
+	if err != nil {
+		return nil, fmt.Errorf("PR 읽기 실패: %w", err)
+	}
+	var view struct {
+		State  string  `json:"state"`
+		Rollup []Check `json:"statusCheckRollup"`
+	}
+	if err := json.Unmarshal([]byte(out), &view); err != nil {
+		return nil, fmt.Errorf("PR 상태 읽기 실패: %w", err)
+	}
+	state := strings.ToLower(view.State)
+	if state != "open" && state != "merged" && state != "closed" {
+		return nil, fmt.Errorf("PR 상태를 알 수 없음: %q", view.State)
+	}
+	return &Status{State: state, Checks: Summarize(view.Rollup)}, nil
+}
+
+// Check is one entry of GitHub's status check rollup: a check run (status and
+// conclusion) or a commit status (state).
+type Check struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"`
+}
+
+// Summarize folds the rollup into one word. A failure wins over unfinished
+// checks, so a red pull request shows at once.
+func Summarize(rollup []Check) string {
+	if len(rollup) == 0 {
+		return ChecksNone
+	}
+	pending := false
+	for _, c := range rollup {
+		result := c.Conclusion
+		if result == "" {
+			result = c.State
+		}
+		switch strings.ToUpper(result) {
+		case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE":
+			return ChecksFailing
+		case "SUCCESS", "NEUTRAL", "SKIPPED":
+		default:
+			// No conclusion yet (queued, in progress), or a status that is pending or expected.
+			pending = true
+		}
+	}
+	if pending {
+		return ChecksPending
+	}
+	return ChecksPassing
+}
+
+// Merge merges the pull request the way the project asks (merge commit or
+// squash). The branch on GitHub is left alone. A refusal carries GitHub's reason.
+func (c *Client) Merge(ctx context.Context, repo string, number int, method string) error {
+	flag := "--merge"
+	if method == "squash" {
+		flag = "--squash"
+	}
+	if _, err := c.run(ctx, "", "", "pr", "merge", strconv.Itoa(number), "--repo", repo, flag); err != nil {
+		if e, ok := errors.AsType[*ExecError](err); ok && e.Reason() != "" {
+			return fmt.Errorf("PR 머지 실패: %s", e.Reason())
+		}
+		return fmt.Errorf("PR 머지 실패: %w", err)
+	}
+	return nil
 }
 
 var pullPath = regexp.MustCompile(`^https://` + regexp.QuoteMeta(Host) + `/([^/]+/[^/]+)/pull/([1-9][0-9]*)$`)

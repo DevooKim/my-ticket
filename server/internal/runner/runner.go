@@ -52,6 +52,10 @@ type Runner struct {
 	finishing map[string]bool
 	// publishing is the same for runs whose pull request is being opened.
 	publishing map[string]bool
+	// PollEvery is how often open pull requests are checked on GitHub (60s);
+	// it grows up to MaxPollEvery while GitHub limits the calls.
+	PollEvery    time.Duration
+	MaxPollEvery time.Duration
 }
 
 func (r *Runner) defaults() {
@@ -69,6 +73,12 @@ func (r *Runner) defaults() {
 	}
 	if r.IdleAfter == 0 {
 		r.IdleAfter = 30 * time.Second
+	}
+	if r.PollEvery == 0 {
+		r.PollEvery = time.Minute
+	}
+	if r.MaxPollEvery == 0 {
+		r.MaxPollEvery = 15 * time.Minute
 	}
 	if r.Log == nil {
 		r.Log = slog.Default()
@@ -132,6 +142,10 @@ type session struct {
 	// reach the server after it, or it undoes the run's resume.
 	inputMu sync.Mutex
 	inputs  map[string]uint64
+	// pulls are the pull requests the server asked to check; pullKick says the
+	// list changed, so the next check need not wait for the timer.
+	pulls    []WatchedPR
+	pullKick chan struct{}
 }
 
 func (r *Runner) session(ctx context.Context) (bool, error) {
@@ -154,7 +168,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	ws.SetReadLimit(1 << 20)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &session{r: r, ws: ws, base: ctx, ctx: sctx, watches: map[string]context.CancelFunc{}, inputs: map[string]uint64{}}
+	s := &session{r: r, ws: ws, base: ctx, ctx: sctx, watches: map[string]context.CancelFunc{}, inputs: map[string]uint64{}, pullKick: make(chan struct{}, 1)}
 	r.mu.Lock()
 	r.live = s
 	r.mu.Unlock()
@@ -183,6 +197,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 			s.watch(file.Run, file.Terminal, false)
 		}
 	}
+	go s.pollPullRequests()
 	go func() {
 		ticker := time.NewTicker(r.PingEvery)
 		defer ticker.Stop()
@@ -269,6 +284,8 @@ func (s *session) handle(msg Message) {
 			return
 		}
 		s.openPR(*msg.Job, msg.Body)
+	case TypeWatchPRs:
+		s.watchPullRequests(msg.PRs)
 	case TypeRemote:
 		go s.remote(msg)
 	case TypeError:
@@ -582,7 +599,12 @@ func (s *session) finish(job Job) {
 			}
 		}
 		output := func(body string) { r.report(Message{T: TypeOutput, Run: job.Run, Body: body}) }
-		if err := r.Finish(ctx, job, r.State.Worktree(job.Issue), output); err != nil {
+		finish := r.Finish
+		if job.Brief.PullRequest && !job.Brief.IntoParent {
+			// A pull request is merged with gh, not with git.
+			finish = r.finishPullRequest
+		}
+		if err := finish(ctx, job, r.State.Worktree(job.Issue), output); err != nil {
 			r.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
 		} else {
 			// Done issues keep no terminals; a failed or canceled one stays

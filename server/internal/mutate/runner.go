@@ -40,6 +40,11 @@ type Job struct {
 	Runner      string
 	// Brief is what the first message is assembled from.
 	Brief brief.Brief
+	// PRNumber and PRURL are the run's pull request, when it has one; a
+	// finish step merges it with MergeMethod.
+	PRNumber    int64
+	PRURL       string
+	MergeMethod string
 	// Resume is the live terminal of the previous attempt that this rework takes over.
 	Resume *Resume
 }
@@ -75,13 +80,16 @@ func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 	var job Job
 	var number sql.NullInt64
 	var key string
-	var model, effort, branch, base, runner, repo sql.NullString
+	var model, effort, branch, base, runner, repo, prURL, method sql.NullString
+	var prNumber sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT r.id, r.issue_id, r.bot_id, r.ade, r.model, r.effort, r.attempt, r.branch,
 		r.base_branch, r.runner_id, i.number, i.title, i.description, i.project_id, p.key,
-		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL)
+		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
+		r.pr_number, r.pr_url, p.merge_method
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&job.Run, &job.IssueID, &job.BotID, &job.ADE, &model, &effort,
-		&job.Attempt, &branch, &base, &runner, &number, &job.Title, &job.Description, &job.ProjectID, &key, &repo)
+		&job.Attempt, &branch, &base, &runner, &number, &job.Title, &job.Description, &job.ProjectID, &key, &repo,
+		&prNumber, &prURL, &method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return job, rejected("run not found")
 	}
@@ -94,6 +102,7 @@ func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 	job.Issue = fmt.Sprintf("%s-%d", key, number.Int64)
 	job.Model, job.Effort, job.Branch, job.BaseBranch = model.String, effort.String, branch.String, base.String
 	job.Runner, job.Repo = runner.String, repo.String
+	job.PRNumber, job.PRURL, job.MergeMethod = prNumber.Int64, prURL.String, method.String
 	job.Brief, err = LoadBrief(ctx, q, run)
 	if err != nil || job.Brief.Feedback == "" {
 		return job, err

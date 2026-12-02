@@ -60,6 +60,8 @@ type runnerFixture struct {
 	gh *github.Client
 	// idleAfter overrides the package idleAfter when set.
 	idleAfter time.Duration
+	// maxPoll caps the pull request check interval; zero keeps the default.
+	maxPoll time.Duration
 }
 
 func newID(t testing.TB) string {
@@ -236,7 +238,7 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		URL: f.server.URL, Token: f.token, Name: "test-runner", Tool: "fake", ADEs: ades,
 		State: f.state, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
-		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh,
+		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
 	}
 	if finished != nil {
 		r.Finish = func(_ context.Context, job runner.Job, worktree string, _ func(string)) error {

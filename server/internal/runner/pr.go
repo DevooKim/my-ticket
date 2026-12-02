@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"my-ticket/server/internal/github"
 )
@@ -86,6 +87,80 @@ func (r *Runner) pullRequest(ctx context.Context, job Job, worktree, summary str
 	return pr, fmt.Sprintf("PR #%d 열림: %s", pr.Number, pr.URL), nil
 }
 
+// methodNames are the merge methods as the settings screen calls them.
+var methodNames = map[string]string{"merge": "머지 커밋", "squash": "스쿼시"}
+
+// finishPullRequest merges the pull request of a run on GitHub and cleans up
+// (SPEC §8.8). It is safe to run again after a lost report: a pull request
+// that is already merged only needs the cleanup. A project that merges by
+// itself tests the branch first, and `deploy` deploys what the merge brought in.
+func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string, output func(string)) error {
+	b := job.Brief
+	if job.PR == nil || job.PR.Number <= 0 || b.GithubRepo == "" {
+		return errors.New("PR 정보 없음")
+	}
+	if finished(ctx, job.Repo, worktree, job.Branch) {
+		return nil
+	}
+	repo, number := b.GithubRepo, int(job.PR.Number)
+	if err := r.GitHub.Check(ctx); err != nil {
+		return err
+	}
+	status, err := r.GitHub.View(ctx, repo, number)
+	if err != nil {
+		return err
+	}
+	merged := false
+	switch status.State {
+	case "closed":
+		return fmt.Errorf("PR #%d이 머지되지 않고 닫힘", number)
+	case "open":
+		if b.Finish == "merge" || b.Finish == "deploy" {
+			if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
+				return err
+			}
+		}
+		if err := r.GitHub.Merge(ctx, repo, number, job.MergeMethod); err != nil {
+			return err
+		}
+		output(fmt.Sprintf("PR #%d 머지: %s", number, methodNames[job.MergeMethod]))
+		merged = true
+	}
+	var failed error
+	if merged && b.Finish == "deploy" {
+		failed = r.deployMerged(ctx, job, worktree, repo, output)
+	}
+	if err := cleanup(ctx, job.Repo, worktree, job.Branch); err != nil {
+		return errors.Join(failed, err)
+	}
+	return failed
+}
+
+// deployMerged brings the base branch up to what GitHub merged and runs the
+// deploy command where it is checked out.
+func (r *Runner) deployMerged(ctx context.Context, job Job, worktree, repo string, output func(string)) error {
+	remote := repoRemote(ctx, worktree, repo)
+	if _, err := git(ctx, job.Repo, "fetch", remote, job.BaseBranch); err != nil {
+		return fmt.Errorf("배포 준비 실패: 기준 브랜치를 받지 못함: %w", err)
+	}
+	target, temporary, err := baseCheckout(ctx, job.Repo, worktree, job.BaseBranch)
+	if err != nil {
+		return err
+	}
+	if temporary {
+		defer func() { _, _ = git(context.WithoutCancel(ctx), job.Repo, "worktree", "remove", "--force", target) }()
+	}
+	if changes, err := git(ctx, target, "status", "--porcelain", "--untracked-files=no"); err != nil {
+		return fmt.Errorf("기준 브랜치 확인 실패: %w", err)
+	} else if changes != "" {
+		return errors.New("기준 브랜치 " + job.BaseBranch + "에 커밋하지 않은 변경 있음: " + target)
+	}
+	if _, err := git(ctx, target, "merge", "--ff-only", "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("배포 준비 실패: 기준 브랜치를 갱신하지 못함: %w", err)
+	}
+	return step(ctx, target, "배포", job.Brief.DeployCmd, output)
+}
+
 // hidden lists what must not appear in a pull request: the server address and
 // the paths on this machine.
 func (r *Runner) hidden(job Job, worktree string) []string {
@@ -150,4 +225,85 @@ func (s *session) drop(ctx context.Context, run string) {
 // remote answers which GitHub repository a path's origin points at.
 func (s *session) remote(msg Message) {
 	s.report(Message{T: TypeRemote, ID: msg.ID, Body: originRepo(s.ctx, msg.Body)})
+}
+
+// watchPullRequests takes the list of pull requests to check and checks them now.
+func (s *session) watchPullRequests(list []WatchedPR) {
+	s.mu.Lock()
+	s.pulls = list
+	s.mu.Unlock()
+	select {
+	case s.pullKick <- struct{}{}:
+	default:
+	}
+}
+
+// pollPullRequests checks the open pull requests on GitHub every PollEvery
+// (SPEC §8.8): the server cannot receive webhooks. A new list, which also
+// arrives after a reconnect, is checked at once, so a pull request merged
+// while the runner was away shows up as soon as it is back. With no open
+// pull request nothing is called, and GitHub's rate limit stretches the wait.
+func (s *session) pollPullRequests() {
+	r := s.r
+	delay := r.PollEvery
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	// Checks GitHub has not registered yet look like no checks at all; one
+	// poll of that is not an answer.
+	empty := map[string]int{}
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.pullKick:
+		case <-timer.C:
+		}
+		s.mu.Lock()
+		list := s.pulls
+		s.mu.Unlock()
+		if len(list) == 0 {
+			delay = r.PollEvery
+			timer.Reset(delay)
+			continue
+		}
+		if s.checkPullRequests(list, empty) {
+			delay = min(delay*2, r.MaxPollEvery)
+			r.Log.Warn("GitHub rate limit; checking pull requests less often", "every", delay)
+		} else {
+			delay = r.PollEvery
+		}
+		timer.Reset(delay)
+	}
+}
+
+// checkPullRequests reads each pull request and reports it. It stops early
+// and returns true when GitHub limits the calls.
+func (s *session) checkPullRequests(list []WatchedPR, empty map[string]int) (limited bool) {
+	for _, w := range list {
+		if s.ctx.Err() != nil {
+			return false
+		}
+		if !github.ValidRepo(w.Repo) || w.Number <= 0 {
+			continue
+		}
+		status, err := s.r.GitHub.View(s.ctx, w.Repo, int(w.Number))
+		if err != nil {
+			s.r.Log.Warn("check pull request", "run", w.Run, "error", err)
+			if github.RateLimited(err) {
+				return true
+			}
+			continue
+		}
+		checks := status.Checks
+		if checks == github.ChecksNone {
+			empty[w.Run]++
+			if empty[w.Run] < 2 {
+				checks = ""
+			}
+		} else {
+			delete(empty, w.Run)
+		}
+		s.report(Message{T: TypePRStatus, Run: w.Run, PR: &PullRequest{Number: w.Number, State: status.State, Checks: checks}})
+	}
+	return false
 }

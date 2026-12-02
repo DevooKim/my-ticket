@@ -186,6 +186,11 @@ func (m *mutation) runNotices(run db.Run, state string) error {
 	}
 	switch state {
 	case "reviewing":
+		// A project that merges pull requests by itself asks the person only
+		// when the checks cannot decide (RunnerPullRequestStatus).
+		if auto, err := m.autoMerge(run.ID); err != nil || auto {
+			return err
+		}
 		return m.openNotice("review", run.ID, run.Summary.String, false, false)
 	case "failed":
 		return m.openNotice("failed", run.ID, run.Error.String, false, false)

@@ -73,7 +73,10 @@ type session struct {
 	// opened holds runs whose pull request was asked for on this connection;
 	// a new connection asks again until the pr report arrives.
 	opened map[string]bool
-	seen   time.Time
+	// watching is the pull request list the runner was last sent, so it hears
+	// of changes only; a new connection starts without one.
+	watching string
+	seen     time.Time
 }
 
 func (s *session) send(msg runner.Message) error {
@@ -234,6 +237,26 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		}
 		if err := s.send(runner.Message{T: runner.TypeOpenPR, Run: w.Run, Job: wireJob(job), Body: w.Summary}); err != nil {
 			h.Log.WarnContext(ctx, "ask runner for pull request", "run", w.Run, "error", err)
+		}
+	}
+	watched, err := mutate.WatchedPullRequests(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	follows := make([]runner.WatchedPR, 0, len(watched))
+	for _, w := range watched {
+		follows = append(follows, runner.WatchedPR{Run: w.Run, Repo: w.Repo, Number: w.Number})
+	}
+	key := mustJSON2(follows)
+	s.mu.Lock()
+	changed := key != s.watching && (s.watching != "" || len(follows) > 0)
+	if changed {
+		s.watching = key
+	}
+	s.mu.Unlock()
+	if changed {
+		if err := s.send(runner.Message{T: runner.TypeWatchPRs, PRs: follows}); err != nil {
+			h.Log.WarnContext(ctx, "send watched pull requests", "runner", s.runner, "error", err)
 		}
 	}
 	rows, err := h.conn.QueryContext(ctx, `SELECT id, state FROM runs WHERE runner_id = ? AND deleted_at IS NULL
@@ -398,11 +421,15 @@ func wireJob(job mutate.Job) *runner.Job {
 	if job.Resume != nil {
 		resume = &runner.Resume{Run: job.Resume.Run, Terminal: job.Resume.Terminal}
 	}
+	var pr *runner.PullRequest
+	if job.PRNumber != 0 {
+		pr = &runner.PullRequest{Number: job.PRNumber, URL: job.PRURL}
+	}
 	return &runner.Job{
 		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
 		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt,
 		Branch: job.Branch, BaseBranch: job.BaseBranch, Repo: job.Repo, Brief: job.Brief,
-		Resume: resume,
+		PR: pr, MergeMethod: job.MergeMethod, Resume: resume,
 	}
 }
 
@@ -568,6 +595,23 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}
 		return err
+	case runner.TypePRStatus:
+		if msg.PR == nil {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: "pr_status needs a pull request"})
+		}
+		result, err := h.service.RunnerPullRequestStatus(ctx, s.runner, msg.Run, msg.PR.Number, msg.PR.State, msg.PR.Checks)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		if err != nil {
+			return err
+		}
+		if result == "finishing" || result == "failed" {
+			// Finishing is for the runner to carry out, failing for it to clean up after.
+			s.holds(msg.Run, true)
+			h.wake()
+		}
+		return nil
 	case runner.TypeRemote:
 		h.answerRemote(s, msg)
 		return nil
@@ -682,6 +726,11 @@ func (h *Hub) hello(ctx context.Context, s *session, msg runner.Message) error {
 	s.mu.Unlock()
 	h.wake()
 	return nil
+}
+
+func mustJSON2(v []runner.WatchedPR) string {
+	data, _ := json.Marshal(v)
+	return string(data)
 }
 
 func mustJSON(v []string) string {
