@@ -38,7 +38,7 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatalf("missing config: %v", err)
 	}
 	want := Config{URL: "https://fake.example", Token: `to"ken`, ID: "id", Name: "runner", Tool: "fake", ADEs: []string{"claude", "pi"},
-		Commands: map[string][]string{"pi": {"env", "PATH=/opt/node/bin:/usr/bin", "/opt/node/bin/pi"}}}
+		Commands: map[string][]string{"pi": {"env", "PATH=/opt/node/bin:/usr/bin", "/opt/node/bin/pi", "--flag=a,b", `say "hi", ok`}}}
 	if err := SaveConfig(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	if got, err := LoadConfig(path); err != nil || got.Tool != "herdr" || got.ADEs != nil {
 		t.Fatalf("defaults: %+v %v", got, err)
 	}
-	for _, bad := range []string{"url https", "url = bare", "ades = claude", `command.vim = ["vim"]`, "command.pi = []", `command.pi = "pi"`} {
+	for _, bad := range []string{"url https", "url = bare", "ades = claude", `command.vim = ["vim"]`, "command.pi = []", `command.pi = "pi"`, `command.pi = ["a" "b"]`, `command.pi = ["a", b]`} {
 		if err := os.WriteFile(path, []byte(bad+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}

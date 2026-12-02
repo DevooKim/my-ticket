@@ -113,15 +113,25 @@ func parseList(raw string) ([]string, error) {
 		return nil, errors.New(`list must look like ["a", "b"]`)
 	}
 	list := []string{}
-	for _, item := range strings.Split(inner, ",") {
-		if item = strings.TrimSpace(item); item == "" {
-			continue
+	// Items are read one quoted string at a time: a comma inside one is text.
+	for rest := strings.TrimSpace(inner); rest != ""; {
+		quoted, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return nil, errors.New("list items must be quoted strings")
 		}
-		value, err := strconv.Unquote(item)
+		value, err := strconv.Unquote(quoted)
 		if err != nil {
 			return nil, errors.New("list items must be quoted strings")
 		}
 		list = append(list, value)
+		rest = strings.TrimSpace(rest[len(quoted):])
+		if rest == "" {
+			break
+		}
+		if rest, ok = strings.CutPrefix(rest, ","); !ok {
+			return nil, errors.New("list items must be separated by commas")
+		}
+		rest = strings.TrimSpace(rest)
 	}
 	return list, nil
 }
