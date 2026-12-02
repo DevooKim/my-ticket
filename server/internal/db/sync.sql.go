@@ -86,3 +86,55 @@ func (q *Queries) GetMutation(ctx context.Context, id string) (Mutation, error) 
 	err := row.Scan(&i.ID, &i.Result)
 	return i, err
 }
+
+const latestSeq = `-- name: LatestSeq :one
+SELECT CAST(COALESCE(MAX(seq), 0) AS INTEGER) FROM changes
+`
+
+func (q *Queries) LatestSeq(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, latestSeq)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const listChanges = `-- name: ListChanges :many
+SELECT seq, entity, entity_id, op, "row", mutation_id, actor_id, at FROM changes WHERE seq > ?1 ORDER BY seq LIMIT ?2
+`
+
+type ListChangesParams struct {
+	Since    int64
+	PageSize int64
+}
+
+func (q *Queries) ListChanges(ctx context.Context, arg ListChangesParams) ([]Change, error) {
+	rows, err := q.db.QueryContext(ctx, listChanges, arg.Since, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Change
+	for rows.Next() {
+		var i Change
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Entity,
+			&i.EntityID,
+			&i.Op,
+			&i.Row,
+			&i.MutationID,
+			&i.ActorID,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

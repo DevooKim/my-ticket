@@ -1,0 +1,213 @@
+package mutate
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func editable(kind string) map[string]field {
+	switch kind {
+	case "project":
+		return map[string]field{
+			"name": nonempty, "key": nonempty, "color": nonempty, "default_branch": nonempty,
+			"finish": nonempty, "test_cmd": optionalText, "deploy_cmd": optionalText,
+			"push_after_merge": boolean, "github_repo": optionalText, "merge_via": nonempty, "merge_method": nonempty,
+		}
+	case "issue":
+		return map[string]field{
+			"project_id": idField, "title": nonempty, "description": text, "status": nonempty,
+			"priority": integer, "assignee_id": optionalID, "assign_model": optionalText,
+			"assign_effort": optionalText, "reviewer_id": idField, "parent_id": optionalID,
+		}
+	case "label":
+		return map[string]field{"name": nonempty, "color": nonempty}
+	case "comment":
+		return map[string]field{"body": nonempty}
+	}
+	return nil
+}
+
+func (m *mutation) entity(kind, action string, args object) error {
+	if kind == "label" && (action == "attach" || action == "detach") {
+		return m.issueLabel(action, args)
+	}
+	if kind == "project" && (action == "repo.set" || action == "repo.remove") {
+		return m.projectRepo(action, args)
+	}
+	id, err := args.takeID("id")
+	if err != nil {
+		return err
+	}
+	table := kind + "s"
+	switch action {
+	case "create":
+		return m.create(kind, table, id, args)
+	case "update":
+		var patch object
+		if len(args) != 1 || json.Unmarshal(args["patch"], &patch) != nil || len(patch) == 0 {
+			return rejected("patch must be a nonempty object")
+		}
+		return m.patch(kind, table, id, patch)
+	case "delete":
+		return m.delete(table, id, args)
+	case "archive", "unarchive":
+		if kind == "project" && len(args) == 0 {
+			var archivedAt any
+			if action == "archive" {
+				archivedAt = m.now
+			}
+			if err := m.update(table, id, map[string]any{"archived_at": archivedAt}); err != nil {
+				return err
+			}
+			return m.record(table, id, "put")
+		}
+	}
+	return rejected("unknown mutation or unexpected arguments")
+}
+
+func (m *mutation) create(kind, table, id string, args object) error {
+	allowed := editable(kind)
+	if kind == "comment" {
+		allowed["issue_id"] = idField
+	}
+	values, err := args.fields(allowed)
+	if err != nil {
+		return err
+	}
+	values["id"] = id
+	switch kind {
+	case "issue":
+		if err := m.prepareIssue(id, values, nil); err != nil {
+			return err
+		}
+	case "project":
+		if err := requireFields(values, "name", "key", "color"); err != nil {
+			return err
+		}
+	case "label":
+		if err := requireFields(values, "name", "color"); err != nil {
+			return err
+		}
+	case "comment":
+		if err := requireFields(values, "issue_id", "body"); err != nil {
+			return err
+		}
+		if err := m.live("issues", values["issue_id"]); err != nil {
+			return err
+		}
+		values["author_id"] = m.actor
+	}
+	if err := m.insert(table, values); err != nil {
+		return err
+	}
+	return m.record(table, id, "put")
+}
+
+func (m *mutation) patch(kind, table, id string, patch object) error {
+	values, err := patch.fields(editable(kind))
+	if err != nil {
+		return err
+	}
+	if kind == "issue" {
+		return m.patchIssue(id, values)
+	}
+	if kind == "comment" {
+		values["edited_at"] = m.now
+	}
+	if err := m.update(table, id, values); err != nil {
+		return err
+	}
+	return m.record(table, id, "put")
+}
+
+func (m *mutation) delete(table, id string, args object) error {
+	if len(args) != 0 {
+		return rejected("unexpected delete arguments")
+	}
+	if err := m.update(table, id, map[string]any{"deleted_at": m.now}); err != nil {
+		return err
+	}
+	return m.record(table, id, "delete")
+}
+
+func (m *mutation) setting(args object) error {
+	key, err := fieldValue("key", args["key"], nonempty)
+	if err != nil {
+		return err
+	}
+	value := args["value"]
+	if len(args) != 2 || len(value) == 0 {
+		return rejected("setting requires key and value")
+	}
+	if key == "max_running" {
+		var n int
+		if json.Unmarshal(value, &n) != nil || n < 1 {
+			return rejected("max_running must be a positive integer")
+		}
+	}
+	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, deleted_at = NULL`, key, string(value))
+	if err != nil {
+		return fmt.Errorf("set setting: %w", err)
+	}
+	return m.record("settings", key.(string), "put")
+}
+
+func (m *mutation) issueLabel(action string, args object) error {
+	id, err := args.takeID("id")
+	if err != nil {
+		return err
+	}
+	if action == "detach" {
+		return m.delete("issue_labels", id, args)
+	}
+	values, err := args.fields(map[string]field{"issue_id": idField, "label_id": idField})
+	if err != nil {
+		return err
+	}
+	if err := requireFields(values, "issue_id", "label_id"); err != nil {
+		return err
+	}
+	if err := m.live("issues", values["issue_id"]); err != nil {
+		return err
+	}
+	if err := m.live("labels", values["label_id"]); err != nil {
+		return err
+	}
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO issue_labels (id, issue_id, label_id) VALUES (?, ?, ?)
+		ON CONFLICT(issue_id, label_id) DO UPDATE SET deleted_at = NULL RETURNING id`, id, values["issue_id"], values["label_id"]).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("attach label: %w", err)
+	}
+	return m.record("issue_labels", id, "put")
+}
+
+func (m *mutation) projectRepo(action string, args object) error {
+	id, err := args.takeID("id")
+	if err != nil {
+		return err
+	}
+	if action == "repo.remove" {
+		return m.delete("project_repos", id, args)
+	}
+	values, err := args.fields(map[string]field{"project_id": idField, "runner_id": idField, "path": nonempty})
+	if err != nil {
+		return err
+	}
+	if err := requireFields(values, "project_id", "runner_id", "path"); err != nil {
+		return err
+	}
+	if err := m.live("projects", values["project_id"]); err != nil {
+		return err
+	}
+	if err := m.live("runners", values["runner_id"]); err != nil {
+		return err
+	}
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO project_repos (id, project_id, runner_id, path) VALUES (?, ?, ?, ?)
+		ON CONFLICT(project_id, runner_id) DO UPDATE SET path = excluded.path, deleted_at = NULL RETURNING id`,
+		id, values["project_id"], values["runner_id"], values["path"]).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("set project repository: %w", err)
+	}
+	return m.record("project_repos", id, "put")
+}

@@ -1,0 +1,164 @@
+package mutate
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"my-ticket/server/internal/db"
+	mtsync "my-ticket/server/internal/sync"
+)
+
+const SeedActorID = "01938240-6c00-7000-8000-000000000001"
+
+type actorKey struct{}
+
+func WithActor(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, actorKey{}, id)
+}
+
+func actorID(ctx context.Context) string {
+	if id, ok := ctx.Value(actorKey{}).(string); ok && id != "" {
+		return id
+	}
+	return SeedActorID
+}
+
+type Request struct {
+	ID   string          `json:"id"`
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+type Result struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Seq   int64  `json:"seq,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+type Service struct {
+	store *mtsync.Store
+}
+
+func New(store *mtsync.Store) *Service {
+	return &Service{store: store}
+}
+
+type rejected string
+
+func (r rejected) Error() string { return string(r) }
+
+func isID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id && parsed.Version() == 7 && parsed.Variant() == uuid.RFC4122
+}
+
+func (s *Service) Apply(ctx context.Context, req Request) (Result, error) {
+	result := Result{ID: req.ID}
+	if !isID(req.ID) {
+		result.Error = "id must be a canonical UUIDv7"
+		return result, nil
+	}
+	err := s.store.Write(ctx, func(tx *sql.Tx) (bool, error) {
+		q := db.New(tx)
+		prior, err := q.GetMutation(ctx, req.ID)
+		if err == nil {
+			if err := json.Unmarshal([]byte(prior.Result), &result); err != nil {
+				return false, fmt.Errorf("decode saved mutation: %w", err)
+			}
+			return false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("read saved mutation: %w", err)
+		}
+
+		// Keep a permanent rejection without committing any writes made before it.
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT mutation_apply"); err != nil {
+			return false, fmt.Errorf("open mutation savepoint: %w", err)
+		}
+		m := mutation{ctx: ctx, tx: tx, q: q, id: req.ID, actor: actorID(ctx), now: time.Now().UTC().Format(db.TimestampLayout)}
+		err = m.apply(req.Name, req.Args)
+		message, permanent := rejection(err)
+		if err != nil {
+			if !permanent {
+				return false, fmt.Errorf("apply mutation: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, "ROLLBACK TO mutation_apply"); err != nil {
+				return false, fmt.Errorf("roll back rejected mutation: %w", err)
+			}
+			result.Error = message
+		} else {
+			result.OK, result.Seq = true, m.seq
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE mutation_apply"); err != nil {
+			return false, fmt.Errorf("release mutation savepoint: %w", err)
+		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			return false, fmt.Errorf("encode mutation result: %w", err)
+		}
+		if err := q.CreateMutation(ctx, db.CreateMutationParams{ID: req.ID, Result: string(data)}); err != nil {
+			return false, fmt.Errorf("save mutation result: %w", err)
+		}
+		return result.OK, nil
+	})
+	return result, err
+}
+
+func rejection(err error) (string, bool) {
+	if r, ok := errors.AsType[rejected](err); ok {
+		return r.Error(), true
+	}
+	if e, ok := errors.AsType[*sqlite.Error](err); ok {
+		switch e.Code() {
+		case sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY, sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+			return "id or unique field is already in use", true
+		case sqlite3.SQLITE_CONSTRAINT_CHECK, sqlite3.SQLITE_CONSTRAINT_NOTNULL, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+			return "invalid field value or reference", true
+		}
+	}
+	return "", false
+}
+
+type mutation struct {
+	ctx            context.Context
+	tx             *sql.Tx
+	q              *db.Queries
+	id, actor, now string
+	seq            int64
+}
+
+func (m *mutation) record(entity, id, op string) error {
+	seq, err := mtsync.Record(m.ctx, m.tx, entity, id, op, m.id, m.actor)
+	if err != nil {
+		return err
+	}
+	m.seq = seq
+	return nil
+}
+
+func (m *mutation) apply(name string, data json.RawMessage) error {
+	var args object
+	if err := json.Unmarshal(data, &args); err != nil || args == nil {
+		return rejected("args must be an object")
+	}
+	entity, action, _ := strings.Cut(name, ".")
+	switch entity {
+	case "project", "issue", "label", "comment":
+		return m.entity(entity, action, args)
+	case "setting":
+		if action == "set" {
+			return m.setting(args)
+		}
+	}
+	return rejected("unknown mutation name")
+}

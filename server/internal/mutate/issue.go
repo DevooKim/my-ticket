@@ -1,0 +1,172 @@
+package mutate
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/db"
+)
+
+func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue) error {
+	if old == nil {
+		if err := requireFields(values, "project_id", "title"); err != nil {
+			return err
+		}
+		values["created_by"] = m.actor
+		if _, ok := values["reviewer_id"]; !ok {
+			values["reviewer_id"] = SeedActorID
+			if values["parent_id"] != nil {
+				actor, err := m.q.GetActor(m.ctx, m.actor)
+				if err != nil {
+					return fmt.Errorf("read issue creator: %w", err)
+				}
+				if actor.Kind == "bot" {
+					values["reviewer_id"] = m.actor
+				}
+			}
+		}
+	}
+	for _, ref := range []struct{ field, table string }{
+		{"project_id", "projects"}, {"assignee_id", "actors"}, {"reviewer_id", "actors"}, {"parent_id", "issues"},
+	} {
+		if err := m.live(ref.table, values[ref.field]); err != nil {
+			return err
+		}
+	}
+	if parent := values["parent_id"]; parent != nil {
+		var cycle bool
+		err := m.tx.QueryRowContext(m.ctx, `WITH RECURSIVE ancestors(id) AS (
+			SELECT ? UNION SELECT issues.parent_id FROM issues JOIN ancestors ON issues.id = ancestors.id
+			WHERE issues.parent_id IS NOT NULL
+		) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`, parent, id).Scan(&cycle)
+		if err != nil {
+			return fmt.Errorf("check issue ancestry: %w", err)
+		}
+		if cycle {
+			return rejected("parent would create a cycle")
+		}
+	}
+	if err := m.validateAssignment(values, old); err != nil {
+		return err
+	}
+	if status, ok := values["status"]; ok && (old == nil || status != old.Status) {
+		if status == "done" {
+			values["completed_at"] = m.now
+		} else if old != nil && old.Status == "done" {
+			values["completed_at"] = nil
+		}
+	}
+	if project, ok := values["project_id"].(string); ok && (old == nil || project != old.ProjectID) {
+		var number int64
+		err := m.tx.QueryRowContext(m.ctx, `UPDATE projects SET next_number = next_number + 1
+			WHERE id = ? RETURNING next_number - 1`, project).Scan(&number)
+		if err != nil {
+			return fmt.Errorf("allocate issue number: %w", err)
+		}
+		values["number"] = number
+		return m.record("projects", project, "put")
+	}
+	return nil
+}
+
+func patchedString(values map[string]any, field string, old sql.NullString) sql.NullString {
+	if value, ok := values[field]; ok {
+		text, valid := value.(string)
+		return sql.NullString{String: text, Valid: valid}
+	}
+	return old
+}
+
+func (m *mutation) validateAssignment(values map[string]any, old *db.Issue) error {
+	_, assign := values["assignee_id"]
+	_, model := values["assign_model"]
+	_, effort := values["assign_effort"]
+	if !assign && !model && !effort {
+		return nil
+	}
+	if old == nil {
+		old = &db.Issue{}
+	}
+	assignee := patchedString(values, "assignee_id", old.AssigneeID)
+	assignModel := patchedString(values, "assign_model", old.AssignModel)
+	assignEffort := patchedString(values, "assign_effort", old.AssignEffort)
+	if !assignModel.Valid && !assignEffort.Valid {
+		return nil
+	}
+	if !assignee.Valid {
+		return rejected("assignment overrides require a bot")
+	}
+	bot, err := m.q.GetBot(m.ctx, assignee.String)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && bot.DeletedAt.Valid) {
+		return rejected("assignment overrides require a bot")
+	}
+	if err != nil {
+		return fmt.Errorf("read assigned bot: %w", err)
+	}
+	if (assignModel.Valid && bot.Model.String != "") || (assignEffort.Valid && bot.Effort.String != "") {
+		return rejected("cannot override a fixed bot model or effort")
+	}
+	return nil
+}
+
+func (m *mutation) patchIssue(id string, values map[string]any) error {
+	old, err := m.q.GetIssue(m.ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && old.DeletedAt.Valid) {
+		return rejected("row not found in issues")
+	}
+	if err != nil {
+		return fmt.Errorf("read issue before patch: %w", err)
+	}
+	if err := m.prepareIssue(id, values, &old); err != nil {
+		return err
+	}
+	if err := m.update("issues", id, values); err != nil {
+		return err
+	}
+	if err := m.record("issues", id, "put"); err != nil {
+		return err
+	}
+	for _, diff := range []struct {
+		field  string
+		before sql.NullString
+	}{
+		{"status", stringValue(old.Status)},
+		{"assignee_id", old.AssigneeID},
+		{"priority", stringValue(strconv.FormatInt(old.Priority, 10))},
+		{"title", stringValue(old.Title)},
+	} {
+		value, ok := values[diff.field]
+		if !ok {
+			continue
+		}
+		var after sql.NullString
+		if value != nil {
+			after = stringValue(fmt.Sprint(value))
+		}
+		if after == diff.before {
+			continue
+		}
+		activityID, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate activity id: %w", err)
+		}
+		if err := m.q.CreateActivity(m.ctx, db.CreateActivityParams{
+			ID: activityID.String(), IssueID: id, ActorID: m.actor, Type: diff.field,
+			FromValue: diff.before, ToValue: after,
+		}); err != nil {
+			return fmt.Errorf("write issue activity: %w", err)
+		}
+		if err := m.record("activities", activityID.String(), "put"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func stringValue(value string) sql.NullString {
+	return sql.NullString{String: value, Valid: true}
+}
