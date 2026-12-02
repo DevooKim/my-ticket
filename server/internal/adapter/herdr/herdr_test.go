@@ -142,6 +142,7 @@ func TestStartFailures(t *testing.T) {
 
 func TestDeliverAndCancel(t *testing.T) {
 	hc, a := newFake(t)
+	hc.set("get.out", `{"address":"t42","state":"live","status":{"app":"claude-code","state":"working"}}`)
 	if err := a.Deliver(t.Context(), "t42", "-looks like a flag"); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +152,7 @@ func TestDeliverAndCancel(t *testing.T) {
 	calls := hc.calls()
 	want := [][]string{
 		{"send", "--json", "--", "t42", "-looks like a flag"},
+		{"get", "--json", "--", "t42"},
 		{"interrupt", "--json", "--timeout", "3", "--", "t42"},
 		{"kill", "--json", "--", "t42"},
 	}
@@ -158,12 +160,26 @@ func TestDeliverAndCancel(t *testing.T) {
 		t.Fatalf("calls %q", calls)
 	}
 
-	// A terminal that already ended counts as cancelled.
+	// No key goes into a dialog that waits for a person; the terminal just ends.
 	hc, a = newFake(t)
-	for _, command := range []string{"interrupt", "kill"} {
-		hc.set(command+".err", `{"error":{"kind":"not_found","message":"no terminal \"t42\""}}`)
-		hc.set(command+".code", "3")
+	hc.set("get.out", `{"address":"t42","state":"live","status":{"app":"claude-code","kind":"permission","msg":"trust this folder","state":"blocked"}}`)
+	if err := a.Cancel(t.Context(), "t42"); err != nil {
+		t.Fatal(err)
 	}
+	if got := hc.commands(); !slices.Equal(got, []string{"get", "kill"}) {
+		t.Fatalf("cancel of a blocked terminal: %q", got)
+	}
+
+	// A terminal that is already gone counts as cancelled.
+	hc, a = newFake(t)
+	hc.set("get.err", `{"error":{"kind":"not_found","message":"no terminal \"t42\""}}`)
+	hc.set("get.code", "3")
+	if err := a.Cancel(t.Context(), "t42"); err != nil || !slices.Equal(hc.commands(), []string{"get"}) {
+		t.Fatalf("cancel of a gone terminal: %v %q", err, hc.commands())
+	}
+	hc, a = newFake(t)
+	hc.set("kill.err", `{"error":{"kind":"not_found","message":"no terminal \"t42\""}}`)
+	hc.set("kill.code", "3")
 	if err := a.Cancel(t.Context(), "t42"); err != nil {
 		t.Fatal(err)
 	}

@@ -159,10 +159,19 @@ func (a *Adapter) Deliver(ctx context.Context, terminal, text string) error {
 // Cancel stops the agent's turn, then ends the terminal. The finished
 // terminal stays so its screen can still be read.
 func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
-	if _, err := a.call(ctx, "interrupt", "--json", "--timeout", "3", "--", terminal); err != nil && !gone(err) {
-		a.log().Warn("interrupt terminal", "terminal", terminal, "error", err)
-	}
 	a.takePending(terminal)
+	// A blocked terminal shows a dialog only a person may answer, and it has
+	// no turn to stop, so no key is pressed into it.
+	var info terminalInfo
+	out, err := a.call(ctx, "get", "--json", "--", terminal)
+	if gone(err) {
+		return nil
+	}
+	if err != nil || json.Unmarshal(out, &info) != nil || info.Status == nil || info.Status.State != "blocked" {
+		if _, err := a.call(ctx, "interrupt", "--json", "--timeout", "3", "--", terminal); err != nil && !gone(err) {
+			a.log().Warn("interrupt terminal", "terminal", terminal, "error", err)
+		}
+	}
 	if _, err := a.call(ctx, "kill", "--json", "--", terminal); err != nil && !gone(err) {
 		return err
 	}
