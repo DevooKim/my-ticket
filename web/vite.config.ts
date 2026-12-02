@@ -2,9 +2,46 @@ import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      // The app asks before swapping versions; a silent reload could drop what the user is typing.
+      registerType: 'prompt',
+      injectRegister: false,
+      includeAssets: ['icons/apple-touch-icon.png', 'icons/icon.svg'],
+      manifest: {
+        name: 'my-ticket',
+        short_name: 'my-ticket',
+        description: '내 이슈와 봇 실행을 한곳에서 본다',
+        lang: 'ko',
+        id: '/',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        // Same value as --background (oklch 0.16) so the status bar and splash screen match the app.
+        background_color: '#0e0e0e',
+        theme_color: '#0e0e0e',
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,woff2,png,svg,webmanifest}'],
+        // Fall back to the app shell for any route except the API (which also carries the sync socket).
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api(?:\/|$)/],
+        // Cyrillic and Vietnamese ranges are never used by this Korean/English UI, so they stay out of the install download.
+        globIgnores: ['**/*-{cyrillic,cyrillic-ext,vietnamese}-*.woff2'],
+        cleanupOutdatedCaches: true,
+      },
+    }),
+  ],
   build: {
     rolldownOptions: {
       output: {
