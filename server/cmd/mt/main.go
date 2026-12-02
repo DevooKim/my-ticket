@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"my-ticket/server/internal/push"
 )
 
 func main() {
@@ -25,8 +27,17 @@ func main() {
 		fmt.Println(string(hash))
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "vapid-keys" {
+		public, private, err := push.GenerateKeys()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("MT_VAPID_PUBLIC=%s\nMT_VAPID_PRIVATE=%s\n", public, private)
+		return
+	}
 	if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | project repo set|remove | runner register|start|status|install | password-hash\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT | skill")
+		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | project repo set|remove | runner register|start|status|install | password-hash | vapid-keys\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT | skill")
 		return
 	}
 	c, err := newCLI()

@@ -158,7 +158,10 @@ type ProjectRepo struct {
 type PushSubscription struct {
 	ID        string
 	Hash      []byte
-	DeletedAt sql.NullString
+	Endpoint  string
+	P256dh    string
+	Auth      string
+	CreatedAt string
 }
 
 type Relation struct {

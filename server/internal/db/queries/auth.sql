@@ -25,15 +25,14 @@ SET expires_at = ?,
     deleted_at = ?
 WHERE id = ?;
 
--- name: GetPushSubscription :one
-SELECT * FROM push_subscriptions WHERE id = ?;
-
--- name: CreatePushSubscription :exec
+-- name: UpsertPushSubscription :exec
 INSERT INTO push_subscriptions (
-    id, hash
-) VALUES (?, ?);
+    id, hash, endpoint, p256dh, auth, created_at
+) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(hash) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth;
 
--- name: UpdatePushSubscription :exec
-UPDATE push_subscriptions
-SET deleted_at = ?
-WHERE id = ?;
+-- name: ListPushSubscriptions :many
+SELECT * FROM push_subscriptions ORDER BY id;
+
+-- name: DeletePushSubscription :exec
+DELETE FROM push_subscriptions WHERE hash = ?;

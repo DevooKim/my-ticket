@@ -13,6 +13,8 @@ make dev
 
 비밀번호 해시는 `stty -echo; ./bin/mt password-hash; stty echo`로 만들고 `MT_PASSWORD_HASH`에 설정한다. `MT_SESSION_KEY`에는 별도로 생성한 32바이트 이상의 비밀값을 설정한다.
 
+웹 푸시 키는 `./bin/mt vapid-keys`로 만들어 나온 두 줄(`MT_VAPID_PUBLIC`, `MT_VAPID_PRIVATE`)을 `.env`에 넣는다. 두 값이 없으면 푸시만 꺼지고 서버는 그대로 동작한다. 푸시 서비스에 알리는 연락처는 `MT_VAPID_SUBJECT`(`mailto:` 주소 또는 https 주소)로 바꿀 수 있다.
+
 웹은 <http://localhost:5173>, API는 <http://localhost:8080/api/health>에서 확인한다. Vite가 `/api` 요청을 Go로 보낸다. 병렬로 개발할 때는 `PORT=18023 WEB_PORT=15023 make dev`처럼 포트를 지정한다. Go를 수정했으면 `make dev`를 다시 실행한다.
 
 ```sh

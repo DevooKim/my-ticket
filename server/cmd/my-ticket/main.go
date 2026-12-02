@@ -25,6 +25,7 @@ import (
 	"my-ticket/server/internal/backup"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/mutate"
+	"my-ticket/server/internal/push"
 	"my-ticket/server/internal/runner/hub"
 	mtsync "my-ticket/server/internal/sync"
 	"my-ticket/server/web"
@@ -48,6 +49,7 @@ func main() {
 func run(ctx context.Context, openAPI bool) error {
 	if openAPI {
 		_, schema, _ := newRouter(nil, nil, nil, "")
+		api.RegisterPush(schema, nil)
 		if err := json.NewEncoder(os.Stdout).Encode(schema.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
 		}
@@ -72,8 +74,18 @@ func run(ctx context.Context, openAPI bool) error {
 	if err := mutate.New(store).ResumeQueue(ctx); err != nil {
 		return fmt.Errorf("resume run queue: %w", err)
 	}
-	router, _, runners := newRouter(conn, store, authenticator, filepath.Join(dataDir, "files"))
+	pusher := push.New(conn, push.ConfigFromEnv(), nil)
+	if !pusher.Enabled() {
+		log.Print("Web push is off: set MT_VAPID_PUBLIC and MT_VAPID_PRIVATE to turn it on")
+	}
+	router, schema, runners := newRouter(conn, store, authenticator, filepath.Join(dataDir, "files"))
+	api.RegisterPush(schema, pusher)
 	go runners.Run(ctx)
+	if watcher, err := pusher.Watch(ctx, store); err != nil {
+		log.Printf("Web push watcher not started: %v", err)
+	} else {
+		go watcher.Run(ctx)
+	}
 	go attach.New(store, conn, filepath.Join(dataDir, "files")).Run(ctx)
 	go backup.Daily(ctx, conn, filepath.Join(dataDir, "backups"))
 	spa, err := web.Handler()

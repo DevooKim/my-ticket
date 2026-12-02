@@ -42,6 +42,7 @@ services:
       MT_SESSION_KEY: ${MT_SESSION_KEY:?set MT_SESSION_KEY}
       MT_VAPID_PUBLIC: ${MT_VAPID_PUBLIC:-}
       MT_VAPID_PRIVATE: ${MT_VAPID_PRIVATE:-}
+      MT_VAPID_SUBJECT: ${MT_VAPID_SUBJECT:-}
       MT_DATA_DIR: /data
       MT_ADDR: ":8080"
     volumes:

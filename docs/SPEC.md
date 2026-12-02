@@ -195,7 +195,8 @@ my-ticket/
 | `notices` | id, type(`review`\|`question`\|`failed`), issue_id, run_id, body(요약, 질문, 실패 이유), in_terminal(터미널 창의 질문이라 터미널에서만 답할 수 있음), created_at, read_at, resolved_at | 예 |
 | `runners` | id, name, tool, ades, version, last_seen_at | 예 (토큰 제외) |
 | `settings` | key, value | 예 |
-| `api_tokens`, `sessions`, `push_subscriptions` | 해시만 저장 | 아니오 |
+| `api_tokens`, `sessions` | 해시만 저장 | 아니오 |
+| `push_subscriptions` | id, hash(endpoint의 SHA-256), endpoint, p256dh, auth, created_at. 푸시를 보내려면 endpoint와 키가 있어야 하므로 그대로 저장한다. 동기화하지 않고 API 응답에도 싣지 않는다. 만료되면 지운다 | 아니오 |
 | `changes`, `mutations` | §7 | 아니오 |
 
 ### 6.2 고정 값
@@ -599,13 +600,22 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `max_running` | 동시 실행 |
 | 담당자가 없음 | 담당자 없음 |
 | 속성 이름 | 프로젝트, 담당자, 상태, 우선순위, 라벨, 모델, Effort |
+| 설정의 알림 켜기 | 이 기기에서 알림 받기 (종류: 리뷰 요청, 질문, 실패) |
+| 알림을 쓸 수 없는 기기 | 이 기기에서는 알림을 쓸 수 없습니다. iPhone은 홈 화면에 추가한 앱에서 켤 수 있습니다. |
+| 권한을 거절한 경우 | 알림이 차단되어 있습니다. 브라우저 설정에서 허용해 주세요. |
+| 서버에 VAPID 키가 없는 경우 | 서버에 알림이 설정되어 있지 않습니다. |
 
 ## 11. 알림
 
-- 웹 푸시(VAPID). 설치한 PWA에서 권한을 받는다.
-- 보내는 일: 리뷰 요청, 질문, 실패. 설정에서 종류별로 끈다.
-- 알림을 누르면 그 이슈가 열린다.
+- 웹 푸시(VAPID). 설치한 PWA에서 권한을 받는다. 앱을 열자마자 묻지 않고, 설정에서 "이 기기에서 알림 받기"를 켤 때 묻는다. 거절해도 앱은 그대로 쓴다.
+- VAPID 키는 환경 변수 `MT_VAPID_PUBLIC`, `MT_VAPID_PRIVATE`로만 받고(`mt vapid-keys`로 만든다), 푸시 서비스에 알리는 연락처는 `MT_VAPID_SUBJECT`다. 키가 없으면 푸시만 꺼지고 서버는 정상 동작한다.
+- 보내는 일: 리뷰 요청, 질문, 실패. 설정에서 종류별로 끈다. 켜고 끄는 값은 `settings`의 `push_review`, `push_question`, `push_failed`(true/false, 없으면 켜짐)다.
+- 알림 글은 종류와 이슈 번호(제목줄), 이슈 제목과 한 줄 요약(본문)이다. 알림을 누르면 그 이슈가 열린다.
+- 서버는 확인함 항목(`notices`)이 새로 생기거나 내용이 바뀔 때 보낸다. 변경 기록을 읽어서 보내므로 항목을 만드는 코드는 푸시를 몰라도 된다. 서버를 켜기 전의 항목은 다시 보내지 않는다.
 - 오케스트레이터가 확인하는 하위 이슈의 소식은 나에게 보내지 않는다.
+- 푸시 서비스가 404나 410으로 답하면 그 구독을 지운다. 메시지 수명(TTL)은 하루이고 긴급도는 높음이다.
+- 앱 아이콘에는 열린 확인함 항목 수를 띄운다(`navigator.setAppBadge`가 되는 기기에서만). 푸시 메시지에 그 수를 실어 앱이 닫혀 있어도 갱신한다.
+- iPhone은 홈 화면에 추가한 PWA에서만 웹 푸시가 된다.
 
 ## 12. Mac 앱 (GPUI)
 

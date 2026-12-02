@@ -1,0 +1,352 @@
+// Package push sends Web Push messages for inbox notices (SPEC §11).
+package push
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/db"
+)
+
+// defaultSubject is the VAPID contact claim when MT_VAPID_SUBJECT is unset.
+// Push services insist on a mailto: or https: contact, and a real email must
+// never be committed.
+const defaultSubject = "https://github.com/DevooKim/my-ticket"
+
+const (
+	// A day: a phone that is off or asleep still gets the push when it wakes.
+	ttlSeconds  = 24 * 60 * 60
+	sendTimeout = 10 * time.Second
+)
+
+// Config holds the VAPID keys. Without both keys push is off and everything else works.
+type Config struct {
+	Public  string
+	Private string
+	Subject string
+}
+
+func ConfigFromEnv() Config {
+	return Config{
+		Public:  strings.TrimSpace(os.Getenv("MT_VAPID_PUBLIC")),
+		Private: strings.TrimSpace(os.Getenv("MT_VAPID_PRIVATE")),
+		Subject: strings.TrimSpace(os.Getenv("MT_VAPID_SUBJECT")),
+	}
+}
+
+func (c Config) Enabled() bool { return c.Public != "" && c.Private != "" }
+
+// GenerateKeys makes a VAPID key pair for MT_VAPID_PUBLIC and MT_VAPID_PRIVATE.
+func GenerateKeys() (public, private string, err error) {
+	private, public, err = webpush.GenerateVAPIDKeys()
+	if err != nil {
+		return "", "", fmt.Errorf("generate VAPID keys: %w", err)
+	}
+	return public, private, nil
+}
+
+type Service struct {
+	conn   *sql.DB
+	cfg    Config
+	client webpush.HTTPClient
+}
+
+// New returns a service that is safe to use even when push is off.
+// client may be nil.
+func New(conn *sql.DB, cfg Config, client *http.Client) *Service {
+	if client == nil {
+		client = &http.Client{Timeout: sendTimeout}
+	}
+	if cfg.Subject == "" {
+		cfg.Subject = defaultSubject
+	}
+	return &Service{conn: conn, cfg: cfg, client: client}
+}
+
+func (s *Service) Enabled() bool { return s != nil && s.cfg.Enabled() }
+
+// PublicKey is the application server key the browser subscribes with.
+func (s *Service) PublicKey() string {
+	if !s.Enabled() {
+		return ""
+	}
+	return s.cfg.Public
+}
+
+// Subscription is what the browser's PushSubscription holds. It stays on the
+// server: no response and no synced table carries it.
+type Subscription struct {
+	Endpoint string
+	P256dh   string
+	Auth     string
+}
+
+// ErrInvalid marks a subscription the browser could not have produced.
+var ErrInvalid = errors.New("invalid push subscription")
+
+func hash(endpoint string) []byte {
+	sum := sha256.Sum256([]byte(endpoint))
+	return sum[:]
+}
+
+func (sub Subscription) validate() error {
+	u, err := url.Parse(sub.Endpoint)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || sub.P256dh == "" || sub.Auth == "" {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// Save stores a subscription, or refreshes its keys when the endpoint is known.
+func (s *Service) Save(ctx context.Context, sub Subscription) error {
+	if err := sub.validate(); err != nil {
+		return err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate subscription ID: %w", err)
+	}
+	err = db.New(s.conn).UpsertPushSubscription(ctx, db.UpsertPushSubscriptionParams{
+		ID: id.String(), Hash: hash(sub.Endpoint), Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth,
+		CreatedAt: time.Now().UTC().Format(db.TimestampLayout),
+	})
+	if err != nil {
+		return fmt.Errorf("save push subscription: %w", err)
+	}
+	return nil
+}
+
+// IsPerson reports whether an actor is the human. Only the person's devices may
+// subscribe: a bot must not be able to point notifications somewhere else.
+func (s *Service) IsPerson(ctx context.Context, actor string) (bool, error) {
+	var kind string
+	err := s.conn.QueryRowContext(ctx, `SELECT kind FROM actors WHERE id = ? AND deleted_at IS NULL`, actor).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read actor kind: %w", err)
+	}
+	return kind == "human", nil
+}
+
+// Has reports whether this endpoint is subscribed. The endpoint is a
+// capability URL, so callers send it in a body, never in a URL.
+func (s *Service) Has(ctx context.Context, endpoint string) (bool, error) {
+	var one int
+	err := s.conn.QueryRowContext(ctx, `SELECT 1 FROM push_subscriptions WHERE hash = ?`, hash(endpoint)).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read push subscription: %w", err)
+	}
+	return true, nil
+}
+
+func (s *Service) Remove(ctx context.Context, endpoint string) error {
+	if err := db.New(s.conn).DeletePushSubscription(ctx, hash(endpoint)); err != nil {
+		return fmt.Errorf("delete push subscription: %w", err)
+	}
+	return nil
+}
+
+// KindOn reports whether a notice kind is switched on. Unset means on.
+func (s *Service) KindOn(ctx context.Context, kind string) (bool, error) {
+	var value string
+	err := s.conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ? AND deleted_at IS NULL`, "push_"+kind).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read push setting: %w", err)
+	}
+	var on bool
+	if json.Unmarshal([]byte(value), &on) != nil {
+		return true, nil
+	}
+	return on, nil
+}
+
+// Notice is the part of an inbox notice a push needs.
+type Notice struct {
+	ID      string
+	Kind    string
+	IssueID string
+	RunID   string
+	// Body is the one-line summary; empty falls back to the run's own text.
+	Body string
+}
+
+// Payload is the JSON the service worker receives.
+type Payload struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// URL is the in-app path the notification opens.
+	URL string `json:"url"`
+	Tag string `json:"tag"`
+	// Count is the number of open notices, for the app icon badge.
+	Count int `json:"count"`
+}
+
+func kindLabel(kind string) (string, bool) {
+	switch kind {
+	case "review":
+		return "리뷰 요청", true
+	case "question":
+		return "질문", true
+	case "failed":
+		return "실패", true
+	}
+	return "", false
+}
+
+// Notify pushes one notice to every subscribed device. It sends nothing when
+// push is off, the kind is switched off, or a bot reviews the issue (SPEC §11:
+// an orchestrator's sub-issues are not news for the person).
+func (s *Service) Notify(ctx context.Context, n Notice) error {
+	if !s.Enabled() {
+		return nil
+	}
+	label, ok := kindLabel(n.Kind)
+	if !ok {
+		return fmt.Errorf("unknown notice kind %q", n.Kind)
+	}
+	on, err := s.KindOn(ctx, n.Kind)
+	if err != nil || !on {
+		return err
+	}
+	var title, key, reviewer string
+	var number sql.NullInt64
+	err = s.conn.QueryRowContext(ctx, `SELECT i.title, i.number, p.key, COALESCE(a.kind, '') FROM issues i
+		JOIN projects p ON p.id = i.project_id LEFT JOIN actors a ON a.id = i.reviewer_id WHERE i.id = ?`, n.IssueID).Scan(&title, &number, &key, &reviewer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read notice issue: %w", err)
+	}
+	if reviewer != "human" {
+		return nil
+	}
+	// Same address the app's own links use; an issue without a number is addressed by id.
+	ref := n.IssueID
+	name := ""
+	if number.Valid {
+		ref = fmt.Sprintf("%s-%d", key, number.Int64)
+		name = ref
+	}
+	summary := oneLine(n.Body)
+	if summary == "" {
+		summary = s.runText(ctx, n)
+	}
+	heading := label
+	if name != "" {
+		heading += " · " + name
+	}
+	body := title
+	if summary != "" {
+		body += "\n" + summary
+	}
+	var count int
+	err = s.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE resolved_at IS NULL AND deleted_at IS NULL`).Scan(&count)
+	if err != nil {
+		return fmt.Errorf("count open notices: %w", err)
+	}
+	message, err := json.Marshal(Payload{Title: heading, Body: body, URL: "/issue/" + url.PathEscape(ref), Tag: "notice-" + n.ID, Count: count})
+	if err != nil {
+		return fmt.Errorf("encode push payload: %w", err)
+	}
+	return s.send(ctx, message)
+}
+
+// runText is the fallback summary: what the run reported, or why it failed.
+func (s *Service) runText(ctx context.Context, n Notice) string {
+	if n.RunID == "" {
+		return ""
+	}
+	column := "summary"
+	if n.Kind == "failed" {
+		column = "error"
+	}
+	var text sql.NullString
+	if err := s.conn.QueryRowContext(ctx, `SELECT `+column+` FROM runs WHERE id = ?`, n.RunID).Scan(&text); err != nil {
+		return ""
+	}
+	return oneLine(text.String)
+}
+
+func oneLine(text string) string {
+	text = strings.TrimSpace(text)
+	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
+		text = strings.TrimSpace(text[:i])
+	}
+	if runes := []rune(text); len(runes) > 120 {
+		text = string(runes[:119]) + "…"
+	}
+	return text
+}
+
+func (s *Service) send(ctx context.Context, message []byte) error {
+	subs, err := db.New(s.conn).ListPushSubscriptions(ctx)
+	if err != nil {
+		return fmt.Errorf("list push subscriptions: %w", err)
+	}
+	var wg sync.WaitGroup
+	for _, sub := range subs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// The library appends padding into the message's spare capacity, so each send needs its own copy.
+			s.sendOne(ctx, sub, slices.Clone(message))
+		}()
+	}
+	wg.Wait()
+	return nil
+}
+
+// sendOne never returns an error: one dead device must not stop the others.
+// Only the status is logged because the endpoint is a secret URL.
+func (s *Service) sendOne(ctx context.Context, sub db.PushSubscription, message []byte) {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	response, err := webpush.SendNotificationWithContext(ctx, message, &webpush.Subscription{
+		Endpoint: sub.Endpoint, Keys: webpush.Keys{Auth: sub.Auth, P256dh: sub.P256dh},
+	}, &webpush.Options{
+		HTTPClient: s.client, Subscriber: s.cfg.Subject, VAPIDPublicKey: s.cfg.Public, VAPIDPrivateKey: s.cfg.Private,
+		TTL: ttlSeconds, Urgency: webpush.UrgencyHigh,
+	})
+	if err != nil {
+		slog.Warn("push send failed", "subscription", sub.ID, "error", err)
+		return
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	switch {
+	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
+		// The browser dropped the subscription; it will never work again.
+		if err := db.New(s.conn).DeletePushSubscription(context.WithoutCancel(ctx), sub.Hash); err != nil {
+			slog.Warn("delete expired push subscription failed", "subscription", sub.ID, "error", err)
+		}
+	case response.StatusCode >= 300:
+		slog.Warn("push rejected", "subscription", sub.ID, "status", response.StatusCode)
+	default:
+		slog.Info("push sent", "subscription", sub.ID, "status", response.StatusCode)
+	}
+}

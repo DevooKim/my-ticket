@@ -26,22 +26,6 @@ func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) 
 	return err
 }
 
-const createPushSubscription = `-- name: CreatePushSubscription :exec
-INSERT INTO push_subscriptions (
-    id, hash
-) VALUES (?, ?)
-`
-
-type CreatePushSubscriptionParams struct {
-	ID   string
-	Hash []byte
-}
-
-func (q *Queries) CreatePushSubscription(ctx context.Context, arg CreatePushSubscriptionParams) error {
-	_, err := q.db.ExecContext(ctx, createPushSubscription, arg.ID, arg.Hash)
-	return err
-}
-
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (
     id, hash, expires_at
@@ -56,6 +40,15 @@ type CreateSessionParams struct {
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
 	_, err := q.db.ExecContext(ctx, createSession, arg.ID, arg.Hash, arg.ExpiresAt)
+	return err
+}
+
+const deletePushSubscription = `-- name: DeletePushSubscription :exec
+DELETE FROM push_subscriptions WHERE hash = ?
+`
+
+func (q *Queries) DeletePushSubscription(ctx context.Context, hash []byte) error {
+	_, err := q.db.ExecContext(ctx, deletePushSubscription, hash)
 	return err
 }
 
@@ -76,17 +69,6 @@ func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) 
 	return i, err
 }
 
-const getPushSubscription = `-- name: GetPushSubscription :one
-SELECT id, hash, deleted_at FROM push_subscriptions WHERE id = ?
-`
-
-func (q *Queries) GetPushSubscription(ctx context.Context, id string) (PushSubscription, error) {
-	row := q.db.QueryRowContext(ctx, getPushSubscription, id)
-	var i PushSubscription
-	err := row.Scan(&i.ID, &i.Hash, &i.DeletedAt)
-	return i, err
-}
-
 const getSession = `-- name: GetSession :one
 SELECT id, hash, expires_at, deleted_at FROM sessions WHERE id = ?
 `
@@ -101,6 +83,40 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const listPushSubscriptions = `-- name: ListPushSubscriptions :many
+SELECT id, hash, endpoint, p256dh, auth, created_at FROM push_subscriptions ORDER BY id
+`
+
+func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription, error) {
+	rows, err := q.db.QueryContext(ctx, listPushSubscriptions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PushSubscription
+	for rows.Next() {
+		var i PushSubscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.Hash,
+			&i.Endpoint,
+			&i.P256dh,
+			&i.Auth,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateAPIToken = `-- name: UpdateAPIToken :exec
@@ -119,22 +135,6 @@ func (q *Queries) UpdateAPIToken(ctx context.Context, arg UpdateAPITokenParams) 
 	return err
 }
 
-const updatePushSubscription = `-- name: UpdatePushSubscription :exec
-UPDATE push_subscriptions
-SET deleted_at = ?
-WHERE id = ?
-`
-
-type UpdatePushSubscriptionParams struct {
-	DeletedAt sql.NullString
-	ID        string
-}
-
-func (q *Queries) UpdatePushSubscription(ctx context.Context, arg UpdatePushSubscriptionParams) error {
-	_, err := q.db.ExecContext(ctx, updatePushSubscription, arg.DeletedAt, arg.ID)
-	return err
-}
-
 const updateSession = `-- name: UpdateSession :exec
 UPDATE sessions
 SET expires_at = ?,
@@ -150,5 +150,33 @@ type UpdateSessionParams struct {
 
 func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) error {
 	_, err := q.db.ExecContext(ctx, updateSession, arg.ExpiresAt, arg.DeletedAt, arg.ID)
+	return err
+}
+
+const upsertPushSubscription = `-- name: UpsertPushSubscription :exec
+INSERT INTO push_subscriptions (
+    id, hash, endpoint, p256dh, auth, created_at
+) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(hash) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
+`
+
+type UpsertPushSubscriptionParams struct {
+	ID        string
+	Hash      []byte
+	Endpoint  string
+	P256dh    string
+	Auth      string
+	CreatedAt string
+}
+
+func (q *Queries) UpsertPushSubscription(ctx context.Context, arg UpsertPushSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, upsertPushSubscription,
+		arg.ID,
+		arg.Hash,
+		arg.Endpoint,
+		arg.P256dh,
+		arg.Auth,
+		arg.CreatedAt,
+	)
 	return err
 }

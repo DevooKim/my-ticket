@@ -241,6 +241,13 @@ func (m *mutation) setting(args object) error {
 			return rejected("max_running must be a positive integer")
 		}
 	}
+	// Per-kind push switches (SPEC §11) are on/off.
+	if strings.HasPrefix(key.(string), "push_") {
+		var on bool
+		if json.Unmarshal(value, &on) != nil {
+			return rejected("push settings must be true or false")
+		}
+	}
 	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, deleted_at = NULL`, key, string(value))
 	if err != nil {
