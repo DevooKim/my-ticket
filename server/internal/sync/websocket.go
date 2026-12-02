@@ -13,6 +13,13 @@ import (
 	"github.com/google/uuid"
 )
 
+// PingInterval and the web's silence limit (45s) keep a quiet connection inside a one-minute detection window.
+const (
+	PingInterval = 20 * time.Second
+	// pongTimeout bounds how long a protocol ping may wait for its pong before the peer is treated as gone.
+	pongTimeout = 10 * time.Second
+)
+
 type changeMessage struct {
 	Type       string          `json:"t"`
 	Seq        int64           `json:"seq"`
@@ -44,6 +51,10 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(4096)
 	go readWatches(ctx, cancel, conn, commands)
 	watching := make(map[string]int64)
+	// Browsers cannot see protocol pings, so the app-level message below is what the web client's silence check hears.
+	// The protocol ping is for the server side: it detects a peer that vanished without closing.
+	ticker := time.NewTicker(s.pingEvery)
+	defer ticker.Stop()
 	for {
 		select {
 		case command := <-commands:
@@ -85,12 +96,28 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-wake:
+		case <-ticker.C:
+			if err := writeMessage(ctx, conn, pingMessage{Type: "ping"}); err != nil {
+				return
+			}
+			// Waiting here would stall the reader, which has to run for the pong to arrive.
+			go func() {
+				pingCtx, stop := context.WithTimeout(ctx, pongTimeout)
+				defer stop()
+				if conn.Ping(pingCtx) != nil && ctx.Err() == nil {
+					cancel()
+				}
+			}()
 		case command := <-commands:
 			if !s.updateWatch(ctx, conn, watching, command) {
 				return
 			}
 		}
 	}
+}
+
+type pingMessage struct {
+	Type string `json:"t"`
 }
 
 type watchCommand struct {

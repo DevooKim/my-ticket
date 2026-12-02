@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"my-ticket/server/internal/db"
 )
@@ -16,11 +17,16 @@ type Store struct {
 	conn *sql.DB
 	mu   sync.Mutex
 	wake chan struct{}
+	// pingEvery is how often an idle WebSocket hears from the server (SPEC §7.2).
+	pingEvery time.Duration
 }
 
 func New(conn *sql.DB) *Store {
-	return &Store{conn: conn, wake: make(chan struct{})}
+	return &Store{conn: conn, wake: make(chan struct{}), pingEvery: PingInterval}
 }
+
+// SetPingInterval changes the idle WebSocket ping. Call it before serving.
+func (s *Store) SetPingInterval(d time.Duration) { s.pingEvery = d }
 
 func (s *Store) Write(ctx context.Context, apply func(*sql.Tx) (bool, error)) error {
 	tx, err := s.conn.BeginTx(ctx, nil)
