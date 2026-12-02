@@ -40,6 +40,17 @@ type Brief struct {
 	Previous *Attempt `json:"previous,omitempty"`
 	// Feedback is the reviewer's change request that started this attempt.
 	Feedback string `json:"feedback,omitempty"`
+	// The project's commands and push rule (SPEC §8.6). The runner runs them
+	// for a scope `commit` bot; a scope `deploy` bot runs them itself.
+	TestCmd   string `json:"test_cmd,omitempty"`
+	DeployCmd string `json:"deploy_cmd,omitempty"`
+	Push      bool   `json:"push_after_merge"`
+	// Where a scope `deploy` bot merges: its branch into Base, in Repo.
+	Branch string `json:"branch,omitempty"`
+	Base   string `json:"base_branch,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	// Approved is set once the reviewer approved a scope `deploy` bot's run.
+	Approved bool `json:"approved,omitempty"`
 }
 
 // Attempt is how an earlier run of the same issue ended.
@@ -55,6 +66,11 @@ const Nudge = "끝났으면 `mt done`, 막혔으면 `mt ask`"
 
 // Answer is how a person's answer is typed into the agent's terminal.
 func Answer(body string) string { return "답: " + strings.TrimSpace(body) }
+
+// Approval is how an approval is typed into a scope `deploy` bot's terminal.
+func Approval(b Brief) string {
+	return "승인됨. " + steps(b) + " `mt done --summary`를 다시 부른다."
+}
 
 // Rework is how a change request is typed into a terminal that is still open.
 func Rework(feedback string) string {
@@ -130,18 +146,33 @@ func (b Brief) render(full bool) string {
 	if text := strings.TrimSpace(b.Instructions); text != "" {
 		out.WriteString("\n## 봇 지시문\n" + text + "\n")
 	}
-	out.WriteString("\n## 어디까지\n" + reach(b.Finish) + "\n")
+	out.WriteString("\n## 어디까지\n" + reach(b) + "\n")
+	if b.Scope == "deploy" {
+		out.WriteString("\n## 머지와 명령\n")
+		for _, item := range commands(b) {
+			out.WriteString("- " + item + "\n")
+		}
+	}
 	out.WriteString("\n## 규칙\n")
-	for _, rule := range Rules(b.Role) {
+	for _, rule := range Rules(b) {
 		out.WriteString("- " + rule + "\n")
 	}
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// reach says where the agent's part ends. Only scope `commit` is covered here;
-// a `deploy` bot gets its own steps with the finish stage (MY-46).
-func reach(finish string) string {
-	switch finish {
+// reach says where the agent's part ends (SPEC §8.6).
+func reach(b Brief) string {
+	if b.Scope == "deploy" {
+		switch {
+		case b.Finish == "merge" || b.Finish == "deploy":
+			return "구현하고 커밋한 뒤 " + steps(b) + " `mt done`을 부른다."
+		case b.Approved:
+			return "확인자가 승인했다. " + steps(b) + " `mt done`을 부른다."
+		}
+		return "구현하고 커밋한 뒤 `mt done`을 부른다. 확인자가 승인하면 이 터미널에 \"승인됨\"이 들어온다. 그때 " +
+			steps(b) + " `mt done`을 다시 부른다."
+	}
+	switch b.Finish {
 	case "merge":
 		return "구현하고 커밋한 뒤 `mt done`을 부른다. 테스트와 머지는 러너가 한다."
 	case "deploy":
@@ -150,16 +181,74 @@ func reach(finish string) string {
 	return "구현하고 커밋한 뒤 `mt done`을 부른다. 사람이 확인하고 승인하면 러너가 머지한다."
 }
 
-// Rules are the fixed rules of SPEC §8.7 for scope `commit`.
-func Rules(role string) []string {
+// Deploys reports whether a scope `deploy` bot deploys: always in a deploy
+// project, never in a merge project, and in a review project only when the
+// project has a deploy command.
+func Deploys(b Brief) bool {
+	return b.Finish == "deploy" || (b.Finish == "review" && strings.TrimSpace(b.DeployCmd) != "")
+}
+
+// steps are what a scope `deploy` bot does after its implementation, in the
+// order the runner would do them for a scope `commit` bot.
+func steps(b Brief) string {
+	parts := []string{"테스트하고", "머지하고"}
+	if b.Push {
+		parts = append(parts, "push하고")
+	}
+	if Deploys(b) {
+		parts = append(parts, "배포하고")
+	}
+	parts[len(parts)-1] = strings.TrimSuffix(parts[len(parts)-1], "하고") + "한 뒤"
+	return strings.Join(parts, " ")
+}
+
+// commands tell a scope `deploy` bot how to merge and which commands to run.
+func commands(b Brief) []string {
+	base := orDefault(b.Base, "기준")
+	merge := "머지: `" + base + "` 브랜치가 체크아웃된 곳에서 `git merge --no-ff " + orDefault(b.Branch, "<이 브랜치>") + "`."
+	if b.Repo != "" {
+		merge += " 저장소는 `" + b.Repo + "`."
+	}
+	items := []string{merge}
+	if cmd := strings.TrimSpace(b.TestCmd); cmd != "" {
+		items = append(items, "테스트 명령: `"+cmd+"`. 머지하기 전에 이 워크트리에서 돌린다. 실패하면 머지하지 않는다.")
+	}
+	switch {
+	case !Deploys(b):
+		items = append(items, "배포하지 않는다.")
+	case strings.TrimSpace(b.DeployCmd) != "":
+		items = append(items, "배포 명령: `"+strings.TrimSpace(b.DeployCmd)+"`. 머지한 곳에서 돌린다.")
+	}
+	if b.Push {
+		items = append(items, "머지한 뒤 `"+base+"` 브랜치를 push한다.")
+	} else {
+		items = append(items, "push하지 않는다.")
+	}
+	return append(items, "워크트리와 브랜치는 지우지 않는다. 머지를 확인한 뒤 러너가 지운다.")
+}
+
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+// Rules are the fixed rules of SPEC §8.7.
+func Rules(b Brief) []string {
+	first := "이 워크트리 안에서만 작업한다. push하지 않는다."
+	if b.Scope == "deploy" {
+		// The merge and the push are spelled out under 머지와 명령.
+		first = "구현은 이 워크트리 안에서 한다."
+	}
 	rules := []string{
-		"이 워크트리 안에서만 작업한다. push하지 않는다.",
+		first,
 		"먼저 `mt skill`을 읽는다. 진행은 `mt log`로 남긴다.",
 		"정해야 할 것이 있으면 추측하지 말고 `mt ask`로 묻고 턴을 끝낸다.",
 		"끝나면 커밋하고 `mt done --summary`를 부른다.",
 		"요약, 질문, 기록은 짧게 쓴다. \"썸네일 320px로 변경. 테스트 통과\"처럼 쓰고 설명조 문장을 늘어놓지 않는다.",
 	}
-	if role != "orchestrator" {
+	if b.Role != "orchestrator" {
 		rules = append(rules, "다른 에이전트를 띄우지 않는다.")
 	}
 	return rules
@@ -217,6 +306,8 @@ mt skill
 4. 끝나면 커밋하고 mt done --summary를 부른다.
 5. 확인자가 수정 요청을 하면 이 터미널에 "수정 요청: …"으로 들어온다. 같은 브랜치에서
    고치고 커밋한 뒤 mt done --summary를 다시 부른다.
+6. 배포까지 수행하는 봇은 첫 메시지의 "어디까지"와 "머지와 명령"대로 테스트, 머지, 배포를
+   직접 한다. 승인이 필요한 프로젝트에서는 "승인됨"이 들어온 뒤에 한다.
 
 mt done도 질문도 없이 멈추면 러너가 한 번 "` + Nudge + `"라고 알려 준다.
 그 뒤에도 그대로 멈추면 실행은 실패로 끝난다.
