@@ -32,6 +32,11 @@ func rowQuery(entity string) (query, key string, err error) {
 	return "", "", fmt.Errorf("not a synchronized entity: %q", entity)
 }
 
+// Querier is the read side shared by *sql.DB and *sql.Tx.
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]json.RawMessage, error) {
 	query, key, err := rowQuery(entity)
 	if err != nil {
@@ -42,7 +47,26 @@ func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]jso
 		query += " WHERE " + key + " = ?"
 		args = append(args, *id)
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := queryRows(ctx, tx, entity, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]json.RawMessage, 0, len(rows))
+	for _, row := range rows {
+		data, err := json.Marshal(row)
+		if err != nil {
+			return nil, fmt.Errorf("encode %s: %w", entity, err)
+		}
+		result = append(result, data)
+	}
+	return result, nil
+}
+
+// queryRows runs query and returns each row as a column map, with the same value
+// conversions as the rows written to the change log, so a row read here encodes
+// exactly like its sync counterpart.
+func queryRows(ctx context.Context, q Querier, entity, query string, args ...any) ([]map[string]any, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", entity, err)
 	}
@@ -56,12 +80,12 @@ func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]jso
 	for i := range values {
 		dest[i] = &values[i]
 	}
-	result := []json.RawMessage{}
-	row := make(map[string]any, len(columns))
+	result := []map[string]any{}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan %s: %w", entity, err)
 		}
+		row := make(map[string]any, len(columns))
 		for i, col := range columns {
 			value := values[i]
 			if entity == "settings" && col.Name() == "value" {
@@ -73,11 +97,7 @@ func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]jso
 			}
 			row[col.Name()] = value
 		}
-		data, err := json.Marshal(row)
-		if err != nil {
-			return nil, fmt.Errorf("encode %s: %w", entity, err)
-		}
-		result = append(result, data)
+		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate %s: %w", entity, err)
