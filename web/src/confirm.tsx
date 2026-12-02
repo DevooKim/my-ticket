@@ -10,7 +10,7 @@ export function Confirm({ title, trigger, confirmLabel, onConfirm, children }: {
   return <Sheet title={title} open={open} onOpenChange={setOpen} trigger={trigger}>
     {children}
     <div className="flex justify-end gap-2 pt-2">
-      <Button variant="outline" className="mobile-control" onClick={() => setOpen(false)}>닫기</Button>
+      <Button variant="outline" className="mobile-control" onClick={() => setOpen(false)}>취소</Button>
       <Button variant="destructive" className="mobile-control" onClick={() => {
         setOpen(false)
         onConfirm()

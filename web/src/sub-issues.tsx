@@ -42,7 +42,7 @@ function AddSubIssue({ parent }: { parent: Issue }) {
       onChange={event => setTitle(event.target.value)}
       onKeyDown={event => { if (event.key === 'Escape') { setTitle(''); setOpen(false) } }} />
     <Button type="submit" className="mobile-control" disabled={!title.trim()}>등록</Button>
-    <Button type="button" variant="ghost" className="mobile-control" onClick={() => { setTitle(''); setOpen(false) }}>닫기</Button>
+    <Button type="button" variant="ghost" className="mobile-control" onClick={() => { setTitle(''); setOpen(false) }}>취소</Button>
   </form>
 }
 

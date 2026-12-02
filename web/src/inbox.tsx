@@ -63,7 +63,7 @@ function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; o
       <textarea className="field rework-field" aria-label="의견" autoFocus value={body} onChange={event => setBody(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit(event) }} />
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" className="mobile-control" onClick={() => onOpenChange(false)}>닫기</Button>
+        <Button type="button" variant="outline" className="mobile-control" onClick={() => onOpenChange(false)}>취소</Button>
         <Button type="submit" className="mobile-control" disabled={!body.trim()}>수정 요청</Button>
       </div>
     </form>

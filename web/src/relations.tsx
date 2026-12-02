@@ -46,7 +46,7 @@ function AddRelation({ issue, linked, onDone }: { issue: Issue; linked: readonly
       {kinds.map(item => <button key={item.id} type="button" aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{item.label}</button>)}
     </div>
     <Picker label="이슈 선택" choices={choices} selected="" onSelect={add} trigger={<><Plus />이슈 선택</>} />
-    <button type="button" className="property-badge" onClick={onDone}>닫기</button>
+    <button type="button" className="property-badge" onClick={onDone}>취소</button>
   </div>
 }
 
