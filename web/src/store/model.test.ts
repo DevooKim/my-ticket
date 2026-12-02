@@ -106,6 +106,7 @@ test('replay applies relations and removes sub-issues together with their parent
 
 test('server rejection reasons read in Korean and unknown ones never show their English text', () => {
   expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
+  expect(rejectionText('notice not found')).toBe('확인함 항목이 없습니다')
   expect(rejectionText('relation not found')).toBe('대상을 찾을 수 없습니다')
   expect(rejectionText('run not found')).toBe('대상을 찾을 수 없습니다')
   expect(rejectionText('bot not found')).toBe('대상을 찾을 수 없습니다')
