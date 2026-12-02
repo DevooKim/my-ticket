@@ -1,0 +1,16 @@
+[package]
+name = "my-ticket-mac"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+async-channel = "2.5.0"
+global-hotkey = "0.10.0"
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+mac-notification-sys = "0.6.15"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde_json = "1.0.154"
+tray-icon = "0.27.0"
+tungstenite = "0.30.0"
+ureq = { version = "2", features = ["json"] }

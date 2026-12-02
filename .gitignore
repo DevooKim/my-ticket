@@ -11,3 +11,4 @@ node_modules/
 /web/dist/
 *.tsbuildinfo
 .DS_Store
+__pycache__/
