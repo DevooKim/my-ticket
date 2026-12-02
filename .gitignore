@@ -6,6 +6,7 @@
 /bin/
 /data/
 /mac/target/
+/mac/*.db*
 /server/web/static/dist/
 node_modules/
 /web/dist/

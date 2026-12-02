@@ -110,12 +110,17 @@ fn build_tray(tx: async_channel::Sender<Event>, count: i64) -> Option<TrayIcon> 
 }
 
 /// Posts a system notification off the main thread; the crate can block on AppKit.
+/// Needs the bundle id of the app that owns the notification. A bare binary has none,
+/// and borrowing another app's id changes that app's notification settings, so without
+/// `MT_NOTIFY_BUNDLE` (set by the packaged .app) nothing is sent.
 pub fn notify(title: &str, body: &str) {
+    let Ok(bundle) = std::env::var("MT_NOTIFY_BUNDLE") else {
+        eprintln!("[mt] notification skipped: MT_NOTIFY_BUNDLE is not set");
+        return;
+    };
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
         // Without this the crate looks the app up through AppleScript, which can block on a dialog.
-        let bundle =
-            std::env::var("MT_NOTIFY_BUNDLE").unwrap_or_else(|_| "com.apple.Terminal".into());
         if let Err(err) = mac_notification_sys::set_application(&bundle) {
             eprintln!("[mt] notification set_application failed: {err}");
         }

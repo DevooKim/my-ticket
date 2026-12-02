@@ -32,16 +32,17 @@ SPEC에 없던 결정과 검증 결과를 티켓별로 남긴다.
 | 창과 이슈 목록 | **됨** | `uniform_list`로 이슈 2,001개. 창이 뜨고 목록을 그리는 코드가 돈다. 창 위치와 크기는 시스템 창 목록으로 확인했다. 글자 모양은 눈으로 못 봤다 |
 | 토큰 로그인 | **됨** | 비밀번호로 한 번 로그인 → 사람 계정으로 토큰 발급 → 이후 Bearer 토큰만 쓴다. 토큰은 기기 안 SQLite에 저장했다(본 구현은 Keychain) |
 | bootstrap과 이어 받기 | **됨** | 처음 `seq=4001`로 받음 → 앱을 껐다 켜면 `since=4001`로 WebSocket이 이어짐. 끊기면 1, 2, 4… 최대 30초로 다시 붙는다 |
-| 웹에서 바꾸면 1초 안에 | **됨(조건 있음)** | 서버에 `issue.update`를 보내고 그 시각부터 목록에 새 제목을 그리는 코드가 돈 시각까지 20회 측정: 릴리스 9~21ms(평균 16), 디버그 13~41ms. 조건은 아래 "확인 못 함"의 첫 항목 |
+| 웹에서 바꾸면 1초 안에 | **그리기까지 됨, 화면 표시는 확인 못 함** | 웹이 쓰는 `POST /api/mutations`로 `issue.update`를 보내고(웹 화면에서 바꾼 것은 아니다), 그 시각부터 GPUI가 새 제목으로 목록을 레이아웃하고 그리는 단계가 끝난 시각까지 20회 측정: 릴리스 9~21ms(평균 16), 디버그 13~41ms. 화면이 잠겨 있어 GPU에 올려 표시하는 단계는 못 쟀다(아래 "확인 못 함"의 첫 항목) |
 | 메뉴 막대 아이콘과 숫자 | **이렇게 하면 됨** | GPUI에는 없다. `tray-icon`(NSStatusItem)을 GPUI의 `run` 안에서 만들면 된다. 숫자는 `set_title`. 숫자가 0일 때 폭 98, 12일 때 108로 바뀌는 것을 AppKit에서 읽어 확인했다. 숫자는 기기 안 `notices`(읽지 않고 처리하지 않은 것)에서 센다. 서버에 알림을 만드는 길이 아직 없어서, 임시 기기 DB에 가짜 12건을 직접 넣어 시험했다 |
-| 전역 단축키 | **이렇게 하면 됨** | GPUI에는 없다. `global-hotkey`가 Carbon `RegisterEventHotKey`로 등록하고(접근성 권한 불필요) 등록은 성공했다. 이벤트를 받으면 GPUI 팝업 창이 열리는 것까지 확인했다. 실제 키 입력은 못 봤다 |
+| 전역 단축키 | **이렇게 하면 됨** | GPUI에는 없다. `global-hotkey`가 Carbon `RegisterEventHotKey`로 등록하고(접근성 권한 불필요) 등록은 성공했다. 등록 성공까지가 확인한 것이다. 키를 눌러 `global-hotkey`가 발화하는 것은 못 봤다(Carbon 콜백이 한 번도 돌지 않았다). 다만 앱 안에서 같은 신호(`Event::Hotkey`)를 직접 넣으면 GPUI 팝업 창이 열리는 것은 확인했다 |
 | 작은 입력 창 | **창은 됨, 입력은 확인 못 함** | `WindowKind::PopUp` 창이 열렸다. 텍스트 입력은 GPUI에 부품이 없다. `EntityInputHandler`를 구현해야 하고(한글 조합도 이 경로), 공식 예제가 746줄이다. 최소 구현을 컴파일까지만 했다 |
-| 시스템 알림 | **권한 필요** | 아래 설명 |
+| 시스템 알림 | **이렇게 하면 된다** (`.app` + 고유 번들 ID + `UNUserNotificationCenter`). 권한 필요로 화면 표시는 확인 못 함 | 아래 설명 |
 
-**알림.** `mac-notification-sys`는 호출이 성공으로 끝났고 `usernoted`가 접수했다. 하지만 사용자가 허용하기 전이라 화면에는 나오지 않았고, 시스템이 "알림 허용" 요청을 따로 띄웠다. 그 창은 승인하지 않았다. 이 시험에서 두 가지를 알았다.
+**알림.** `mac-notification-sys`는 호출이 성공으로 끝났고 `usernoted`가 접수했다. 하지만 사용자가 허용하기 전이라 화면에는 나오지 않았고, 시스템이 "알림 허용" 요청을 따로 띄웠다. 그 요청은 승인하지 않았다. 이 시험에서 알게 된 것:
 
-- 이 크레이트는 앱 이름으로 번들 ID를 찾으려고 AppleScript를 부르다가 멈춘다(실행 중 스택으로 확인). `set_application`으로 번들 ID를 먼저 주면 멈추지 않는다.
-- 번들이 없는 바이너리라서 시험은 `com.apple.Terminal` 이름으로 보냈다. 그래서 허용 요청도 터미널 이름으로 떴다. 본 구현은 고유 번들 ID를 가진 `.app`으로 만들고 `UNUserNotificationCenter`를 쓰는 것이 맞다(처음 한 번 사용자가 허용한다). 번들로는 시험하지 않았다.
+- 이 크레이트는 앱 이름으로 번들 ID를 찾으려고 AppleScript를 부르다가 멈춘다(실행 중 스택으로 확인, 그 실행은 종료했다). `set_application`으로 번들 ID를 먼저 주면 멈추지 않는다.
+- 번들이 없는 바이너리라서 시험은 `com.apple.Terminal` 이름으로 한 번 보냈다. 이것은 잘못된 방법이었다. 터미널의 알림 설정을 건드려 터미널 이름의 허용 요청이 사용자의 알림 센터에 남았다. 코드는 고쳤다: `MT_NOTIFY_BUNDLE`이 없으면 알림을 보내지 않는다.
+- 본 구현은 고유 번들 ID를 가진 `.app`으로 만들고 `UNUserNotificationCenter`를 쓴다(처음 한 번 사용자가 허용한다). 번들로는 시험하지 않았다.
 
 ### 확인 못 함 (이유)
 
@@ -78,6 +79,7 @@ cd mac && MT_SERVER=http://127.0.0.1:18031 MT_PASSWORD=<비밀번호> cargo run
 ```
 
 - 앱 환경 변수: `MT_SERVER`, `MT_TOKEN` 또는 `MT_PASSWORD`(첫 실행에 토큰으로 바꾼다), `MT_MAC_DB`(기본 `my-ticket-mac.db`).
-- 시험용: `MT_SPIKE_FORCE_DRAW`, `MT_SPIKE_AUTO_QUICK_MS`(단축키 대신 입력 창 열기), `MT_SPIKE_NOTIFY`, `MT_SPIKE_EXIT_SECS`.
+- 시험용: `MT_SPIKE_FORCE_DRAW`, `MT_SPIKE_AUTO_QUICK_MS`(단축키 대신 입력 창 열기), `MT_SPIKE_NOTIFY`(`MT_NOTIFY_BUNDLE`도 필요), `MT_SPIKE_EXIT_SECS`.
+- 화면이 켜진 상태에서 실제 표시까지 재려면 `MT_SPIKE_FORCE_DRAW` 없이 앱을 띄우고 `mac/scripts/latency.py <앱 로그>`를 돌린다.
 - `mac/scripts/seed.py N`은 이슈 N개를 넣고, `mac/scripts/latency.py APP_LOG`는 지연을 잰다. 둘 다 `MT_SERVER`와 `MT_COOKIE` 또는 `MT_TOKEN`이 필요하다.
 - `make mac-check`는 포맷, clippy, 테스트를 돌린다. Rust가 필요하므로 `make check`에는 넣지 않았다.
