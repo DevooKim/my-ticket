@@ -26,7 +26,14 @@ import (
 func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
 	switch cfg.Tool {
 	case "herdr":
-		return herdr.New(cfg.Commands, log), nil
+		tool := herdr.New(cfg.Commands, log)
+		// Agents call mt from their terminal, whose PATH comes from the hc core.
+		if exe, err := os.Executable(); err == nil {
+			if exe, err := filepath.EvalSymlinks(exe); err == nil {
+				tool.Tools = filepath.Dir(exe)
+			}
+		}
+		return tool, nil
 	case "fake":
 		// In-memory terminals for checking the runner without an execution tool.
 		return fake.New(), nil
