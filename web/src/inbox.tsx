@@ -1,7 +1,8 @@
+import { Link } from '@tanstack/react-router'
 import { CircleDot, Pause, X } from 'lucide-react'
 import { ActorName, ProjectName } from './issue-ui'
 import { useIssues, useRows } from './store/hooks'
-import { issueNumber } from './store/model'
+import { issueNumber, issueRef } from './store/model'
 
 const kinds = {
   review: { label: '리뷰 요청', Icon: CircleDot, style: 'text-brand' },
@@ -37,7 +38,7 @@ export function NoticeList() {
         <kind.Icon className={kind.style} />{kind.label}{project && <ProjectName project={project} />}
         <span className="issue-key">{issueNumber(issue, project)}</span>{actor && <ActorName actor={actor} badge />}
       </div>
-      <h2 className="text-base font-medium">{issue.title}</h2>
+      <h2 className="text-base font-medium"><Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }}>{issue.title}</Link></h2>
       {typeof summary === 'string' && <p className="text-muted-foreground">{summary}</p>}
     </article>
   })}</div>

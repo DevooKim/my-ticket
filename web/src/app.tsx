@@ -5,7 +5,8 @@ import { Button } from './components/ui/button'
 import { ConnectionStatus, Login, MutationToast } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
-import { useRows, useStore } from './store/hooks'
+import { useIssues, useRows, useStore } from './store/hooks'
+import { findIssue } from './store/model'
 
 const tabs = [
   { to: '/', label: '확인함', icon: Inbox },
@@ -20,13 +21,16 @@ export function App() {
   const projects = useRows('projects')
   const notices = useRows('notices')
   const { pathname } = useLocation()
-  const project = projects.find(item => pathname === `/projects/${item.id}`)
+  const issues = useIssues()
+  const issueRef = pathname.startsWith('/issue/') ? decodeURIComponent(pathname.slice('/issue/'.length)) : undefined
+  const openIssue = issueRef === undefined ? undefined : findIssue(issues, projects, issueRef)
+  const project = projects.find(item => pathname === `/projects/${item.id}` || item.id === openIssue?.project_id)
   const title = pathname.startsWith('/settings') ? '설정' : pathname === '/search' ? '검색'
-    : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
+    : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
   const count = notices.filter(notice => notice.resolved_at == null).length
 
   if (loginRequired) return <><Login /><MutationToast /></>
-  return <div className="app-layout">
+  return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
       <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
       <nav aria-label="메뉴" className="side-links">

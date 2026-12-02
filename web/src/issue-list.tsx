@@ -1,19 +1,20 @@
 import { useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { CircleUserRound, Folder, ListFilter, Signal, Tag } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { store, useIssues, useRows } from './store/hooks'
-import { issueNumber, uuid7, type Issue, type Project, type Row } from './store/model'
+import { issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
 const pageSize = 60
 const all = { id: '*', label: '전체' }
 const unassigned = { id: '', label: '담당자 없음' }
 const unlabelled = { id: '', label: '라벨 없음' }
 export const statusChoices = statusKeys.map(id => ({ id, label: statuses[id], content: <><StatusIcon status={id} />{statuses[id]}</> }))
-const priorityChoices = priorities.map((label, id) => ({ id: String(id), label, content: <><Signal />{label}</> }))
+export const priorityChoices = priorities.map((label, id) => ({ id: String(id), label, content: <><Signal />{label}</> }))
 export const projectChoices = (projects: readonly Project[]): Choice[] => projects.map(project => ({ id: project.id, label: project.name, content: <ProjectName project={project} /> }))
 export const actorChoices = (actors: readonly Row[]): Choice[] => [unassigned, ...actors.map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))]
-const labelChoices = (labels: readonly Row[]): Choice[] => labels.map(label => ({ id: String(label.id), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
+export const labelChoices = (labels: readonly Row[]): Choice[] => labels.map(label => ({ id: String(label.id), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
 const patch = (issue: Issue, fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
 
 type Filters = { project: string; actor: string; label: string; priority: string }
@@ -43,19 +44,22 @@ export function useLabelLinks() {
   }, [links, labels])
 }
 
-function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions }: {
-  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]
+type SubIssues = { done: number; total: number }
+
+function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues }: {
+  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
   const selected = [...(labels?.keys() ?? [])]
   return <li className="issue-row" data-issue-id={issue.id}>
     <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={<StatusIcon status={issue.status} />} onSelect={id => { if (id !== issue.status) patch(issue, { status: id }) }} />
-    <div className="issue-line" title={issue.title}>
+    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
+      {subIssues && <span className="issue-note">하위 이슈 {subIssues.done}/{subIssues.total}</span>}
       {project && !scoped && <span className="issue-project"><ProjectName project={project} /></span>}
-    </div>
+    </Link>
     <div className="issue-controls">
       <Picker label={`${issue.title} 우선순위`} choices={priorityChoices} selected={String(priority)} className="row-control" trigger={<><Signal /><span className="row-value">{priorities[priority]}</span></>} onSelect={id => { if (Number(id) !== priority) patch(issue, { priority: Number(id) }) }} />
       <Picker label={`${issue.title} 라벨`} choices={labelOptions} selected={selected} className="row-control" multiple trigger={<><Tag />{selected.length > 0 && <span>{selected.length}</span>}</>} onSelect={id => {
@@ -64,6 +68,7 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions 
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />
       <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) patch(issue, { assignee_id: id || null }) }} />
+      <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>
     </div>
   </li>
 }
@@ -83,6 +88,17 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
   const actorOptions = useMemo(() => actorChoices(actors), [actors])
   const labelOptions = useMemo(() => labelChoices(labels), [labels])
   const needle = query?.trim().toLowerCase() ?? ''
+  const subIssues = useMemo(() => {
+    const counts = new Map<string, SubIssues>()
+    for (const issue of issues) {
+      if (typeof issue.parent_id !== 'string') continue
+      const count = counts.get(issue.parent_id) ?? { done: 0, total: 0 }
+      counts.set(issue.parent_id, count)
+      count.total += 1
+      if (issue.status === 'done') count.done += 1
+    }
+    return counts
+  }, [issues])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
   const filtered = useMemo(() => {
     const hits = needle ? new Set(comments.filter(comment => comment.body.toLowerCase().includes(needle)).map(comment => comment.issue_id)) : undefined
@@ -128,7 +144,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">{needle ? '검색 결과 없음' : '이슈 없음'}</p>}
