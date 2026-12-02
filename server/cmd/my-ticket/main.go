@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,11 +13,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/api"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
+	mtsync "my-ticket/server/internal/sync"
 	"my-ticket/server/web"
 )
 
@@ -31,8 +34,8 @@ func main() {
 
 func run(ctx context.Context, openAPI bool) error {
 	if openAPI {
-		api := api.Register(chi.NewRouter())
-		if err := json.NewEncoder(os.Stdout).Encode(api.OpenAPI()); err != nil {
+		_, schema := newRouter(nil, nil)
+		if err := json.NewEncoder(os.Stdout).Encode(schema.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
 		}
 		return nil
@@ -52,12 +55,7 @@ func run(ctx context.Context, openAPI bool) error {
 	if err != nil {
 		return fmt.Errorf("initialize authentication: %w", err)
 	}
-	router := chi.NewRouter()
-	router.Use(authenticator.Middleware)
-	router.HandleFunc("/api/login", authenticator.Login)
-	router.HandleFunc("/api/tokens", authenticator.Tokens)
-	router.HandleFunc("/api/tokens/*", authenticator.Tokens)
-	api.Register(router)
+	router, _ := newRouter(conn, authenticator)
 	spa, err := web.Handler()
 	if err != nil {
 		return err
@@ -82,4 +80,17 @@ func run(ctx context.Context, openAPI bool) error {
 		return fmt.Errorf("serve HTTP: %w", err)
 	}
 	return nil
+}
+
+func newRouter(conn *sql.DB, authenticator *auth.Auth) (*chi.Mux, huma.API) {
+	router := chi.NewRouter()
+	if authenticator != nil {
+		router.Use(authenticator.Middleware)
+		router.HandleFunc("/api/login", authenticator.Login)
+		router.HandleFunc("/api/tokens", authenticator.Tokens)
+		router.HandleFunc("/api/tokens/*", authenticator.Tokens)
+	}
+	schema := api.Register(router)
+	api.RegisterSync(router, schema, mtsync.New(conn))
+	return router, schema
 }
