@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/api"
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/web"
 )
@@ -29,20 +30,13 @@ func main() {
 }
 
 func run(ctx context.Context, openAPI bool) error {
-	router := chi.NewRouter()
-	api := api.Register(router)
 	if openAPI {
+		api := api.Register(chi.NewRouter())
 		if err := json.NewEncoder(os.Stdout).Encode(api.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
 		}
 		return nil
 	}
-
-	spa, err := web.Handler()
-	if err != nil {
-		return err
-	}
-	router.NotFound(spa.ServeHTTP)
 
 	dataDir := os.Getenv("MT_DATA_DIR")
 	if dataDir == "" {
@@ -53,6 +47,22 @@ func run(ctx context.Context, openAPI bool) error {
 		return fmt.Errorf("initialize database: %w", err)
 	}
 	defer conn.Close()
+
+	authenticator, err := auth.New(conn, os.Getenv("MT_PASSWORD_HASH"), os.Getenv("MT_SESSION_KEY"))
+	if err != nil {
+		return fmt.Errorf("initialize authentication: %w", err)
+	}
+	router := chi.NewRouter()
+	router.Use(authenticator.Middleware)
+	router.HandleFunc("/api/login", authenticator.Login)
+	router.HandleFunc("/api/tokens", authenticator.Tokens)
+	router.HandleFunc("/api/tokens/*", authenticator.Tokens)
+	api.Register(router)
+	spa, err := web.Handler()
+	if err != nil {
+		return err
+	}
+	router.NotFound(spa.ServeHTTP)
 
 	addr := os.Getenv("MT_ADDR")
 	if addr == "" {

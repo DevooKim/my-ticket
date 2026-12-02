@@ -1,0 +1,233 @@
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type contextKey struct{}
+
+// ActorID returns the authenticated actor, or an empty string when unauthenticated.
+func ActorID(ctx context.Context) string { id, _ := ctx.Value(contextKey{}).(string); return id }
+
+type Auth struct {
+	db       *sql.DB
+	password []byte
+	key      []byte
+	mu       sync.Mutex
+	attempts []time.Time
+}
+
+func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
+	if _, err := bcrypt.Cost([]byte(passwordHash)); err != nil {
+		return nil, errors.New("invalid MT_PASSWORD_HASH")
+	}
+	if len(sessionKey) < 32 {
+		return nil, errors.New("MT_SESSION_KEY must contain at least 32 bytes")
+	}
+	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey)}, nil
+}
+
+func (a *Auth) hash(value string) []byte {
+	h := hmac.New(sha256.New, a.key)
+	h.Write([]byte(value))
+	return h.Sum(nil)
+}
+func secret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+func jsonResponse(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host && (u.Scheme == "https" || u.Scheme == "http")
+}
+
+func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	a.mu.Lock()
+	now := time.Now()
+	kept := a.attempts[:0]
+	for _, t := range a.attempts {
+		if now.Sub(t) < time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	a.attempts = kept
+	if len(a.attempts) >= 5 {
+		a.mu.Unlock()
+		http.Error(w, "too many attempts", 429)
+		return
+	}
+	a.attempts = append(a.attempts, now)
+	a.mu.Unlock()
+	var body struct {
+		Password string `json:"password"`
+	}
+	if decode(w, r, &body) != nil || bcrypt.CompareHashAndPassword(a.password, []byte(body.Password)) != nil {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	value, err := secret()
+	if err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	expiry := time.Now().Add(24 * time.Hour)
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO sessions(id, hash, expires_at) VALUES (?, ?, ?)", id.String(), a.hash(value), expiry.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "mt_session", Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, Expires: expiry})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *Auth) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api" || r.URL.Path == "/api/health" || r.URL.Path == "/api/login" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		var id string
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			_ = a.db.QueryRowContext(r.Context(), `SELECT t.actor_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`, a.hash(token)).Scan(&id)
+		} else if cookie, err := r.Cookie("mt_session"); err == nil {
+			if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) && !sameOrigin(r) {
+				http.Error(w, "forbidden", 403)
+				return
+			}
+			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, a.hash(cookie.Value), time.Now().UTC().Format(time.RFC3339Nano)).Scan(&id)
+		}
+		if id == "" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
+	})
+}
+
+func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
+	var kind string
+	if err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM actors WHERE id=? AND deleted_at IS NULL`, ActorID(r.Context())).Scan(&kind); err != nil || kind != "human" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id FROM api_tokens WHERE deleted_at IS NULL ORDER BY id`)
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		defer rows.Close()
+		tokens := []map[string]string{}
+		for rows.Next() {
+			var id, actor string
+			if rows.Scan(&id, &actor) != nil {
+				http.Error(w, "internal error", 500)
+				return
+			}
+			tokens = append(tokens, map[string]string{"id": id, "actor_id": actor})
+		}
+		if rows.Err() != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		jsonResponse(w, 200, tokens)
+	case http.MethodPost:
+		var body struct {
+			ActorID string `json:"actor_id"`
+		}
+		if decode(w, r, &body) != nil || body.ActorID == "" {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		value, err := secret()
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		result, err := a.db.ExecContext(r.Context(), `INSERT INTO api_tokens(id,hash,actor_id) SELECT ?,?,id FROM actors WHERE id=? AND deleted_at IS NULL`, id.String(), a.hash(value), body.ActorID)
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		n, _ := result.RowsAffected()
+		if n == 0 {
+			http.Error(w, "actor not found", 404)
+			return
+		}
+		jsonResponse(w, 201, map[string]string{"id": id.String(), "actor_id": body.ActorID, "token": value})
+	case http.MethodDelete:
+		id := strings.TrimPrefix(r.URL.Path, "/api/tokens/")
+		if id == "" || id == r.URL.Path {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		result, err := a.db.ExecContext(r.Context(), `UPDATE api_tokens SET deleted_at=? WHERE id=? AND deleted_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+		n, _ := result.RowsAffected()
+		if n == 0 {
+			http.Error(w, "not found", 404)
+			return
+		}
+		w.WriteHeader(204)
+	default:
+		http.Error(w, "method not allowed", 405)
+	}
+}
