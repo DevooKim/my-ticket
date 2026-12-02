@@ -4,6 +4,7 @@ import {
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
 import { RunEvents } from './run-events'
+import { abandon, SilenceWatch } from './silence'
 
 const lockKey = 'my-ticket:logged-out'
 const storageError = '기기 저장소를 사용할 수 없습니다'
@@ -75,6 +76,7 @@ export class LocalStore {
   private session = new AbortController()
   private db?: IDBDatabase
   private ws?: WebSocket
+  private silence?: SilenceWatch
   private retry?: ReturnType<typeof setTimeout>
   private delay = 1000
   private sending = false
@@ -164,6 +166,18 @@ export class LocalStore {
       const ws = new WebSocket(url)
       this.ws = ws
       let opened = false
+      this.silence?.stop()
+      const silence = new SilenceWatch(() => {
+        if (this.ws !== ws || signal.aborted) return
+        // A dead connection may never fire onclose, so run the closed path here instead of waiting for it.
+        abandon(ws)
+        this.ws = undefined
+        this.runEvents.socketClosed()
+        this.reconnect()
+      })
+      this.silence = silence
+      // Also covers a handshake that never completes.
+      silence.touch()
       const inbox: Change[] = []
       let batch: ReturnType<typeof setTimeout> | undefined
       ws.onopen = () => {
@@ -176,6 +190,7 @@ export class LocalStore {
       }
       ws.onmessage = (event: MessageEvent<string>) => {
         if (signal.aborted) return
+        silence.touch()
         try {
           const data: unknown = JSON.parse(event.data)
           this.runEvents.message(data)
@@ -194,6 +209,7 @@ export class LocalStore {
         }
       }
       ws.onclose = () => {
+        silence.stop()
         if (signal.aborted) return
         this.runEvents.socketClosed()
         this.reconnect()
@@ -291,6 +307,7 @@ export class LocalStore {
   private stop(loginRequired: boolean) {
     this.session.abort()
     clearTimeout(this.retry)
+    this.silence?.stop()
     this.ws?.close()
     this.db?.close()
     this.outbox.clear()
