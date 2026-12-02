@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { clearIfSent, useSaving } from './draft'
 import { ReviewActions, RetryButton } from './inbox'
 import { ActorName, Picker, StatusIcon, statuses, type Choice } from './issue-ui'
 import { RunLine, RunMark, useLatestRuns } from './run-marks'
@@ -28,13 +29,18 @@ export function ParentLink({ issue }: { issue: Issue }) {
 function AddSubIssue({ parent }: { parent: Issue }) {
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
+  const saving = useSaving()
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const text = title.trim()
+    const sent = title
+    const text = sent.trim()
     if (!text) return
-    setTitle('')
-    // Created in the parent's project; the server rejects anything else.
-    await store.request('issue.create', { id: uuid7(), title: text, project_id: parent.project_id, parent_id: parent.id, status: 'backlog' })
+    await saving(async () => {
+      // Created in the parent's project; the server rejects anything else. The title stays until the store has it.
+      const kept = await store.request('issue.create', { id: uuid7(), title: text, project_id: parent.project_id, parent_id: parent.id, status: 'backlog' })
+      if (kept) setTitle(clearIfSent(sent, ''))
+      return kept
+    })
   }
   if (!open) {
     return <button type="button" className="detail-empty detail-add" onClick={() => setOpen(true)}><Plus />하위 이슈 추가</button>

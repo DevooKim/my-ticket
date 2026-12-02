@@ -18,6 +18,7 @@ import { botBlank, formatDuration, latestRun } from './runs'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
+import { clearIfSent, useSaving } from './draft'
 import { buildTimeline, describeActivity, stamp } from './timeline'
 import { markAppBack, nameTitleRow } from './transitions'
 
@@ -41,14 +42,19 @@ const submitKey = (event: KeyboardEvent) => event.key === 'Enter' && (event.meta
 function Title({ issue }: { issue: Issue }) {
   const [draft, setDraft] = useState<string>()
   const cancelled = useRef(false)
-  function commit() {
-    const next = (draft ?? issue.title).trim()
-    setDraft(undefined)
+  async function commit() {
+    const shown = draft ?? issue.title
+    const next = shown.trim()
     if (cancelled.current) cancelled.current = false
-    else if (next && next !== issue.title) void store.request('issue.update', { id: issue.id, patch: { title: next } })
+    else if (next && next !== issue.title) {
+      // The typing stays on screen until the store has it, so a failed write does not lose it.
+      if (await store.request('issue.update', { id: issue.id, patch: { title: next } })) setDraft(clearIfSent(shown, undefined))
+      return
+    }
+    setDraft(undefined)
   }
   return <AutoTextarea className="detail-title" aria-label="제목" rows={1} spellCheck={false} value={draft ?? issue.title}
-    onFocus={() => setDraft(issue.title)} onChange={event => setDraft(event.target.value.replace(/\n/g, ' '))} onBlur={commit}
+    onFocus={() => setDraft(current => current ?? issue.title)} onChange={event => setDraft(event.target.value.replace(/\n/g, ' '))} onBlur={() => void commit()}
     onKeyDown={event => {
       if (event.key === 'Escape') cancelled.current = true
       if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); event.currentTarget.blur() }
@@ -63,17 +69,24 @@ function Description({ issue }: { issue: Issue }) {
   // An upload can finish after the editor closed (a phone's photo picker blurs the field), so it falls back to saving directly.
   const images = useImageField(issue.id, area, (markdown, caret) => {
     if (draft !== undefined) setDraft(insertAt(draft, caret, markdown).value)
-    else void store.request('issue.update', { id: issue.id, patch: { description: insertAt(text, text.length, markdown).value } })
+    else {
+      const next = insertAt(text, text.length, markdown).value
+      // If the store refuses, the editor opens with the image in it rather than losing the upload.
+      void store.request('issue.update', { id: issue.id, patch: { description: next } }).then(ok => { if (!ok) setDraft(next) })
+    }
   })
-  function commit() {
-    const next = draft ?? text
-    setDraft(undefined)
+  async function commit() {
+    const shown = draft ?? text
     if (cancelled.current) cancelled.current = false
-    else if (next !== text) void store.request('issue.update', { id: issue.id, patch: { description: next } })
+    else if (shown !== text) {
+      if (await store.request('issue.update', { id: issue.id, patch: { description: shown } })) setDraft(clearIfSent(shown, undefined))
+      return
+    }
+    setDraft(undefined)
   }
   if (draft !== undefined) {
     return <div className="grid gap-2">
-      <AutoTextarea ref={area} className="field detail-text" aria-label="설명" autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit}
+      <AutoTextarea ref={area} className="field detail-text" aria-label="설명" autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => void commit()}
         onFocus={event => event.currentTarget.setSelectionRange(draft.length, draft.length)} {...images.bind}
         onKeyDown={event => {
           if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur() }
@@ -101,12 +114,18 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
   const images = useImageField(comment.issue_id, area, (markdown, caret) => {
     if (draft !== undefined) setDraft(insertAt(draft, caret, markdown).value)
   })
+  const saving = useSaving()
   const at = String(comment.created_at ?? '')
+  // The editor closes only once the store has the text. While an upload runs, leaving would drop the image it returns.
   async function save() {
-    const body = (draft ?? '').trim()
-    if (!body) return
-    setDraft(undefined)
-    if (body !== comment.body) await store.request('comment.update', { id: comment.id, patch: { body } })
+    const sent = draft ?? ''
+    const body = sent.trim()
+    if (!body || images.busy) return
+    await saving(async () => {
+      const kept = body === comment.body || await store.request('comment.update', { id: comment.id, patch: { body } })
+      if (kept) setDraft(clearIfSent(sent, undefined))
+      return kept
+    })
   }
   return <article className="glass-panel comment-card">
     <header>
@@ -126,13 +145,13 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
     {draft === undefined ? <Markdown source={comment.body} /> : <>
       <AutoTextarea ref={area} className="field detail-text" aria-label="댓글 수정" autoFocus value={draft} onChange={event => setDraft(event.target.value)} {...images.bind}
         onKeyDown={event => {
-          if (event.key === 'Escape') setDraft(undefined)
+          if (event.key === 'Escape') { if (!images.busy) setDraft(undefined) }
           else if (submitKey(event)) { event.preventDefault(); void save() }
         }} />
       <div className="attach-bar">
         <AttachButton busy={images.busy} onFiles={files => void images.upload(files)} />
-        <Button variant="outline" className="mobile-control ml-auto" onClick={() => setDraft(undefined)}>취소</Button>
-        <Button className="mobile-control" disabled={!draft.trim()} onClick={() => void save()}>저장</Button>
+        <Button variant="outline" className="mobile-control ml-auto" disabled={images.busy} onClick={() => setDraft(undefined)}>취소</Button>
+        <Button className="mobile-control" disabled={!draft.trim() || images.busy} onClick={() => void save()}>저장</Button>
       </div>
     </>}
   </article>
@@ -222,7 +241,8 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const bots = useRows('bots')
   const [pending, setPending] = useState<{ id: string; model: string; effort: string }>()
   const attached = useLabelLinks().get(issue.id)
-  const update = (fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
+  const save = (fields: Row) => store.request('issue.update', { id: issue.id, patch: fields })
+  const update = (fields: Row) => { void save(fields) }
   const assignee = actors.find(actor => actor.id === issue.assignee_id)
   const bot = bots.find(item => item.actor_id === issue.assignee_id)
   const open = (item: Row | undefined) => item !== undefined && (botBlank(item, 'model') || botBlank(item, 'effort'))
@@ -265,9 +285,9 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
     <AssignFields bot={pendingBot} model={pending.model} effort={pending.effort} onModel={model => setPending({ ...pending, model })} onEffort={effort => setPending({ ...pending, effort })} />
     <div className="flex justify-end gap-2">
       <Button variant="outline" className="mobile-control" onClick={() => setPending(undefined)}>취소</Button>
-      <Button className="mobile-control" onClick={() => {
-        update({ assignee_id: pending.id, ...(pending.model.trim() && { assign_model: pending.model.trim() }), ...(pending.effort.trim() && { assign_effort: pending.effort.trim() }) })
-        setPending(undefined)
+      <Button className="mobile-control" onClick={async () => {
+        const fields = { assignee_id: pending.id, ...(pending.model.trim() && { assign_model: pending.model.trim() }), ...(pending.effort.trim() && { assign_effort: pending.effort.trim() }) }
+        if (await save(fields)) setPending(undefined)
       }}>지정</Button>
     </div>
   </div>

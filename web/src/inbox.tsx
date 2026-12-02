@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement
 import { Link } from '@tanstack/react-router'
 import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { clearIfSent, useSaving } from './draft'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
 import { cardSummary, ciLabel, ciState, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
@@ -62,18 +63,26 @@ function CiNote({ run }: { run?: Row }) {
 
 function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
   const [body, setBody] = useState('')
-  const submit = (event: FormEvent) => {
+  const saving = useSaving()
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!body.trim()) return
-    void store.request('issue.rework', { id: item.issue.id, body: body.trim() })
-    setBody('')
-    onOpenChange(false)
+    const sent = body
+    if (!sent.trim()) return
+    // The comment stays in the sheet until the store has it.
+    await saving(async () => {
+      const kept = await store.request('issue.rework', { id: item.issue.id, body: sent.trim() })
+      if (kept) {
+        setBody(clearIfSent(sent, ''))
+        onOpenChange(false)
+      }
+      return kept
+    })
   }
   return <Sheet title="수정 요청" open={open} onOpenChange={onOpenChange} trigger={trigger}>
-    <form className="grid gap-3" onSubmit={submit}>
+    <form className="grid gap-3" onSubmit={event => void submit(event)}>
       <p className="text-muted-foreground"><span className="issue-key mr-2">{issueNumber(item.issue, item.project)}</span>{item.issue.title}</p>
       <textarea className="field rework-field" aria-label="의견" autoFocus value={body} onChange={event => setBody(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit(event) }} />
+        onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void submit(event) }} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" className="mobile-control" onClick={() => onOpenChange(false)}>취소</Button>
         <Button type="submit" className="mobile-control" disabled={!body.trim()}>수정 요청</Button>
@@ -112,13 +121,18 @@ export function ReviewActions({ item, keys = false, note = true, reworking, onRe
 
 export function AnswerForm({ run }: { run: Row }) {
   const [body, setBody] = useState('')
-  const submit = (event: FormEvent) => {
+  const saving = useSaving()
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!body.trim()) return
-    void store.request('run.answer', { id: run.id, body: body.trim() })
-    setBody('')
+    const sent = body
+    if (!sent.trim()) return
+    await saving(async () => {
+      const kept = await store.request('run.answer', { id: run.id, body: sent.trim() })
+      if (kept) setBody(clearIfSent(sent, ''))
+      return kept
+    })
   }
-  return <form className="notice-answer" onSubmit={submit}>
+  return <form className="notice-answer" onSubmit={event => void submit(event)}>
     <input className="field" aria-label="답변 입력" placeholder="답변 입력" value={body} onChange={event => setBody(event.target.value)} />
     <Button type="submit" size="icon-lg" className="mobile-control" aria-label="보내기" disabled={!body.trim()}><ArrowUp /></Button>
   </form>
