@@ -1,6 +1,7 @@
 .app-layout, .login-layout { min-height: 100dvh; font-size: 14px; line-height: 20px; }
 :where(.app-layout, .login-layout, .sheet-popup, .picker-popover) svg.lucide { width: 16px; height: 16px; flex: none; stroke-width: 1.5; }
 :where(.app-layout, .login-layout, .sheet-popup, .picker-popover) :focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+::view-transition-group(root) { animation-duration: 150ms; animation-timing-function: var(--ease-ui); }
 .app-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 .app-sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 40px; font-size: 16px; font-weight: 500; }
@@ -51,13 +52,13 @@
 .issue-title, .issue-key, .issue-project, .actor-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-key { color: var(--faint); font: 400 13px/16px var(--font-mono); }
 .issue-project { display: flex; align-items: center; color: var(--muted-foreground); font-size: 13px; }
-.issue-controls { display: flex; align-items: center; gap: 2px; }
+.issue-controls { display: grid; grid-template-columns: 58px 40px 112px; align-items: center; gap: 4px; }
 .row-control, .property-badge { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
 .row-control:hover, .row-control[data-popup-open], .property-badge:hover, .property-badge[data-popup-open], .picker-options button:hover { background: var(--glass-state); color: var(--foreground); }
 .row-control svg:not(.lucide) { width: 16px; height: 16px; }
 .group-heading > svg:not(.lucide), .status-counts svg:not(.lucide) { width: 16px; height: 16px; }
 .row-control .actor-icon { display: none; }
-.actor-control { justify-content: start; width: 106px; }
+.actor-control { justify-content: start; min-width: 0; }
 .actor-tag { display: block; width: fit-content; max-width: 100%; padding: 3px 8px; background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
 .row-value { min-width: 0; overflow: hidden; }
 .property-badge { background: var(--glass-control); padding: 0 8px; box-shadow: inset 0 1px 0 var(--glass-control-rim), 0 0 0 1px var(--glass-edge); }
@@ -76,7 +77,7 @@
 
 .field { height: 36px; min-width: 0; max-width: 100%; padding: 0 12px; border-radius: 10px; border: 1px solid var(--field-edge); background: var(--field); box-shadow: inset 0 1px 0 var(--field-rim); }
 select.field option { background: var(--background); }
-.create-title { font-size: 20px; font-weight: 500; line-height: 28px; }
+.create-title { background: transparent; border-color: transparent; box-shadow: none; padding-inline: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .login-layout { display: grid; place-items: center; padding: 16px; }
 .login-panel { display: grid; gap: 16px; width: min(100%, 356px); padding: 20px; border-radius: var(--radius); }
 .login-panel .wordmark { padding: 0; height: auto; min-height: 0; }
@@ -96,11 +97,12 @@ select.field option { background: var(--background); }
 .color-choice .project-dot { pointer-events: none; width: 12px; height: 12px; }
 
 @media (min-width: 1024px) {
-  .all-issues .issue-toolbar { position: absolute; right: 132px; top: 12px; }
+  .all-issues .issue-toolbar, .project-layout .issue-toolbar { position: absolute; right: 132px; top: 12px; }
 }
 @media (width < 1024px) {
   .project-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .project-info { grid-row: 1; }
+  .issue-controls { display: flex; gap: 2px; }
   .row-value { display: none; }
   .row-control .actor-icon { display: block; }
   .actor-control { justify-content: center; width: auto; }
@@ -122,11 +124,11 @@ select.field option { background: var(--background); }
   .tabbar a[data-status="active"] { color: var(--foreground); }
   .tabbar svg.lucide { width: 20px; height: 20px; }
   .issue-list, .project-cards, .project-issues { gap: 12px; }
-  .issue-row { min-height: 52px; height: auto; gap: 4px; grid-template-columns: 32px minmax(0, 1fr) auto; padding: 0 6px 0 4px; }
+  .issue-row { min-height: 52px; height: auto; gap: 2px; grid-template-columns: 44px minmax(0, 1fr) auto; padding: 0 4px 0 0; }
   .issue-line { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 2px 8px; }
   .issue-title { grid-area: 1 / 1 / 2 / 3; }
   .issue-controls { gap: 0; }
-  .row-control { min-width: 32px; min-height: 44px; }
+  .row-control { min-width: 44px; min-height: 44px; }
   .row-control:has(.row-value) { padding-inline: 4px; }
   .property-badge, .picker-options button { min-height: 36px; }
   .sheet-viewport { display: flex; align-items: end; padding: 0; }

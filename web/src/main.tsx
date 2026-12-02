@@ -30,7 +30,7 @@ const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', 
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings })
 const projectSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$projectId', component: () => <Settings projectId={projectSettingsRoute.useParams().projectId} /> })
-const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesRoute, projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: typeof matchMedia !== 'undefined' && !matchMedia('(prefers-reduced-motion: reduce)').matches, defaultNotFoundComponent: Inbox })
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesRoute, projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: matchMedia('(width < 768px) and (prefers-reduced-motion: no-preference)').matches, defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {
