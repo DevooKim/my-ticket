@@ -117,6 +117,10 @@ func (m *mutation) changeRunState(id, state string) error {
 		issueStatus = "in_review"
 	case state == "succeeded":
 		issueStatus = "done"
+		if run.PrNumber.Valid {
+			// A pull request run only succeeds once the pull request is merged.
+			values["pr_state"] = "merged"
+		}
 	}
 	if terminal(state) {
 		values["ended_at"] = m.now

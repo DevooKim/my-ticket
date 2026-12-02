@@ -319,6 +319,9 @@ func TestApprovingAPullRequestMergesItOnGitHub(t *testing.T) {
 	if got := f.issueStatus(issue); got != "done" {
 		t.Fatalf("issue status %s", got)
 	}
+	if _, _, state := f.pull(run); state != "merged" {
+		t.Fatalf("pr state %s", state)
+	}
 	if !hasEvent(f.events(run), "action: ", "PR #1 머지: 스쿼시") {
 		t.Errorf("events %q", f.events(run))
 	}

@@ -190,9 +190,39 @@ func (c *Client) View(ctx context.Context, repo string, number int) (*Status, er
 // Check is one entry of GitHub's status check rollup: a check run (status and
 // conclusion) or a commit status (state).
 type Check struct {
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	State      string `json:"state"`
+	Name         string `json:"name"`
+	WorkflowName string `json:"workflowName"`
+	Context      string `json:"context"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	State        string `json:"state"`
+	StartedAt    string `json:"startedAt"`
+}
+
+// latest keeps one entry per check, the newest one. GitHub lists every run of
+// a check on the head commit, so an old failure would outlive the re-run that
+// fixed it. A run that has not started has no start time and counts as newest.
+func latest(rollup []Check) []Check {
+	rank := func(c Check) string {
+		if c.StartedAt == "" || strings.HasPrefix(c.StartedAt, "0001-") {
+			return "9999"
+		}
+		return c.StartedAt
+	}
+	index := map[string]int{}
+	var out []Check
+	for _, c := range rollup {
+		key := c.WorkflowName + "\x00" + c.Name + "\x00" + c.Context
+		if i, seen := index[key]; seen {
+			if rank(c) >= rank(out[i]) {
+				out[i] = c
+			}
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, c)
+	}
+	return out
 }
 
 // Summarize folds the rollup into one word. A failure wins over unfinished
@@ -202,7 +232,7 @@ func Summarize(rollup []Check) string {
 		return ChecksNone
 	}
 	pending := false
-	for _, c := range rollup {
+	for _, c := range latest(rollup) {
 		result := c.Conclusion
 		if result == "" {
 			result = c.State

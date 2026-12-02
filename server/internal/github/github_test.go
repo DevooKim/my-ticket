@@ -192,6 +192,26 @@ func TestSummarize(t *testing.T) {
 		{"timed out", []Check{run("COMPLETED", "TIMED_OUT")}, ChecksFailing},
 		{"commit status error", []Check{status("ERROR")}, ChecksFailing},
 		{"commit status failure", []Check{status("FAILURE")}, ChecksFailing},
+		{"a re-run replaces the failure it fixed", []Check{
+			{Name: "check", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "FAILURE", StartedAt: "2026-12-02T20:38:50Z"},
+			{Name: "check", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "SUCCESS", StartedAt: "2026-12-02T20:42:43Z"},
+		}, ChecksPassing},
+		{"the order does not matter", []Check{
+			{Name: "check", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "SUCCESS", StartedAt: "2026-12-02T20:42:43Z"},
+			{Name: "check", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "FAILURE", StartedAt: "2026-12-02T20:38:50Z"},
+		}, ChecksPassing},
+		{"a queued re-run is newer than a failure", []Check{
+			{Name: "check", Status: "COMPLETED", Conclusion: "FAILURE", StartedAt: "2026-12-02T20:38:50Z"},
+			{Name: "check", Status: "QUEUED", StartedAt: "0001-01-01T00:00:00Z"},
+		}, ChecksPending},
+		{"other checks stay apart", []Check{
+			{Name: "lint", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "FAILURE", StartedAt: "2026-12-02T20:42:43Z"},
+			{Name: "test", WorkflowName: "ci", Status: "COMPLETED", Conclusion: "SUCCESS", StartedAt: "2026-12-02T20:42:44Z"},
+		}, ChecksFailing},
+		{"commit statuses by context", []Check{
+			{Context: "deploy", State: "FAILURE", StartedAt: "2026-12-02T20:38:50Z"},
+			{Context: "deploy", State: "SUCCESS", StartedAt: "2026-12-02T20:42:43Z"},
+		}, ChecksPassing},
 	}
 	for _, tt := range tests {
 		if got := Summarize(tt.rollup); got != tt.want {

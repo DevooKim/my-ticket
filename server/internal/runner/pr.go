@@ -248,9 +248,10 @@ func (s *session) pollPullRequests() {
 	delay := r.PollEvery
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	// Checks GitHub has not registered yet look like no checks at all; one
-	// poll of that is not an answer.
-	empty := map[string]int{}
+	// Checks GitHub has not registered yet look like no checks at all, so a
+	// pull request that shows none counts as having none only after it has
+	// kept showing none for a whole poll interval.
+	empty := map[string]time.Time{}
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -278,7 +279,7 @@ func (s *session) pollPullRequests() {
 
 // checkPullRequests reads each pull request and reports it. It stops early
 // and returns true when GitHub limits the calls.
-func (s *session) checkPullRequests(list []WatchedPR, empty map[string]int) (limited bool) {
+func (s *session) checkPullRequests(list []WatchedPR, empty map[string]time.Time) (limited bool) {
 	for _, w := range list {
 		if s.ctx.Err() != nil {
 			return false
@@ -296,8 +297,11 @@ func (s *session) checkPullRequests(list []WatchedPR, empty map[string]int) (lim
 		}
 		checks := status.Checks
 		if checks == github.ChecksNone {
-			empty[w.Run]++
-			if empty[w.Run] < 2 {
+			since, seen := empty[w.Run]
+			if !seen {
+				empty[w.Run] = time.Now()
+			}
+			if !seen || time.Since(since) < s.r.PollEvery {
 				checks = ""
 			}
 		} else {

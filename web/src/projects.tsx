@@ -103,7 +103,7 @@ function ProjectAside({ project }: { project: Project }) {
   const actors = useRows('actors')
   const runs = useProjectRuns().get(project.id) ?? []
   const issueOf = (run: Row) => issues.find(issue => issue.id === run.issue_id)
-  const pulls = runs.filter(run => run.pr_number != null && run.pr_state !== 'merged' && run.pr_state !== 'closed')
+  const pulls = runs.filter(run => run.pr_number != null && run.state !== 'succeeded' && run.pr_state !== 'merged' && run.pr_state !== 'closed')
   const working = runs.filter(run => onTheJob.has(String(run.state)))
   const link = (run: Row) => { const issue = issueOf(run); return issue && { to: '/issue/$ref' as const, params: { ref: issueRef(issue, projects.find(item => item.id === issue.project_id)) } } }
   return <>
