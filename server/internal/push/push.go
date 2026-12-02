@@ -333,6 +333,10 @@ func (s *Service) sendOne(ctx context.Context, sub db.PushSubscription, message 
 		TTL: ttlSeconds, Urgency: webpush.UrgencyHigh,
 	})
 	if err != nil {
+		// A transport error quotes the whole request URL, which is the secret endpoint.
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = urlErr.Err
+		}
 		slog.Warn("push send failed", "subscription", sub.ID, "error", err)
 		return
 	}
