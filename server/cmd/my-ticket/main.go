@@ -21,6 +21,7 @@ import (
 
 	"my-ticket/server/internal/api"
 	"my-ticket/server/internal/auth"
+	"my-ticket/server/internal/backup"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/runner/hub"
@@ -32,6 +33,12 @@ func main() {
 	openAPI := flag.Bool("openapi", false, "write the OpenAPI schema to stdout")
 	flag.Parse()
 
+	if flag.Arg(0) == "backup" {
+		if err := runBackup(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(context.Background(), *openAPI); err != nil {
 		log.Fatal(err)
 	}
@@ -46,10 +53,7 @@ func run(ctx context.Context, openAPI bool) error {
 		return nil
 	}
 
-	dataDir := os.Getenv("MT_DATA_DIR")
-	if dataDir == "" {
-		dataDir = "data"
-	}
+	dataDir := dataDir()
 	conn, err := db.Open(ctx, filepath.Join(dataDir, "my-ticket.db"))
 	if err != nil {
 		return fmt.Errorf("initialize database: %w", err)
@@ -69,6 +73,7 @@ func run(ctx context.Context, openAPI bool) error {
 	}
 	router, _, runners := newRouter(conn, store, authenticator)
 	go runners.Run(ctx)
+	go backup.Daily(ctx, conn, filepath.Join(dataDir, "backups"))
 	spa, err := web.Handler()
 	if err != nil {
 		return err
@@ -98,6 +103,29 @@ func run(ctx context.Context, openAPI bool) error {
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve HTTP: %w", err)
 	}
+	return nil
+}
+
+func dataDir() string {
+	if dir := os.Getenv("MT_DATA_DIR"); dir != "" {
+		return dir
+	}
+	return "data"
+}
+
+// runBackup takes a snapshot now, next to the daily ones, for manual backups before risky changes.
+func runBackup(ctx context.Context) error {
+	dir := dataDir()
+	conn, err := db.Open(ctx, filepath.Join(dir, "my-ticket.db"))
+	if err != nil {
+		return fmt.Errorf("initialize database: %w", err)
+	}
+	defer conn.Close()
+	path, err := backup.Snapshot(ctx, conn, filepath.Join(dir, "backups"), backup.Keep, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Println(path)
 	return nil
 }
 
