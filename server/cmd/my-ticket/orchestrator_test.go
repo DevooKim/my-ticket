@@ -104,8 +104,9 @@ func TestOrchestratorSplitsReviewsAndMerges(t *testing.T) {
 		t.Fatalf("review news %q", got)
 	}
 	f.waitState(parent, "running")
-	if res := f.mutateAs(f.human, "issue.approve", map[string]any{"id": a}); res.OK {
-		t.Fatal("the person approved a sub-issue the orchestrator reviews")
+	// Neither the sub-issue's own bot nor another bot may approve it.
+	if res := f.mutateAs(f.runToken(runA.ID), "issue.approve", map[string]any{"id": a}); res.OK {
+		t.Fatal("a bot approved a sub-issue the orchestrator reviews")
 	}
 	f.call(http.MethodPost, "/api/v1/issues/TEST-2/approve", token, nil, nil)
 	f.endTurn(address)
@@ -211,4 +212,117 @@ func TestCancelingTheOrchestratorCancelsItsChildren(t *testing.T) {
 	f.mutate("run.cancel", map[string]any{"id": orch.ID})
 	f.waitState(parent, "canceled")
 	f.waitState(child, "canceled")
+}
+
+// activities lists what an issue's timeline got: type, who, the sub-issue's key and the note.
+func (f *runnerFixture) activities(issue string) []string {
+	f.t.Helper()
+	rows, err := f.conn.QueryContext(f.t.Context(), `SELECT a.type, a.actor_id, COALESCE(a.from_value, ''), COALESCE(c.number, 0) FROM activities a
+		LEFT JOIN issues c ON c.id = a.to_value WHERE a.issue_id = ? AND a.type LIKE 'child_%' ORDER BY a.created_at, a.id`, issue)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var kind, actor, note string
+		var number int
+		if err := rows.Scan(&kind, &actor, &note, &number); err != nil {
+			f.t.Fatal(err)
+		}
+		who := "person"
+		if actor == orchestratorBot {
+			who = "orchestrator"
+		}
+		out = append(out, fmt.Sprintf("%s %s TEST-%d %s", kind, who, number, note))
+	}
+	return out
+}
+
+func TestPersonStepsInOnSubIssues(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 3})
+	f.startRunner([]string{"claude"}, nil)
+
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	address, token := orch.Terminal.String, f.runToken(orch.ID)
+	a := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+	b := f.subIssue(token, map[string]any{"title": "목록 화면", "assignee_id": "claude-opus"})
+	f.endTurn(address)
+	f.waitState(parent, "waiting_children")
+
+	// The person sends the first result back and approves the next one; the orchestrator hears both and goes on.
+	runA := f.waitState(a, "running")
+	f.done(f.runToken(runA.ID), f.state.Worktree("TEST-2"), "api.txt")
+	f.waitState(a, "reviewing")
+	f.heard(address, "하위 이슈 TEST-2 확인 필요")
+	f.waitState(parent, "running")
+	f.endTurn(address)
+	f.waitState(parent, "waiting_children")
+	if res := f.mutateAs(f.human, "issue.rework", map[string]any{"id": a, "body": "빈 목록도"}); !res.OK {
+		t.Fatalf("the person's rework: %+v", res)
+	}
+	if got := f.heard(address, "사람이 하위 이슈 TEST-2에 수정 요청을 했다: 빈 목록도"); !strings.Contains(got, "`mt rework`를 다시 부르지 않는다") {
+		t.Fatalf("rework news %q", got)
+	}
+	f.waitState(parent, "running")
+	retry := f.waitState(a, "running")
+	if retry.Attempt != 2 || retry.Feedback.String != "빈 목록도" {
+		t.Fatalf("rework attempt %d feedback %q", retry.Attempt, retry.Feedback.String)
+	}
+	f.done(f.runToken(retry.ID), f.state.Worktree("TEST-2"), "empty.txt")
+	f.waitState(a, "reviewing")
+	f.heard(address, "하위 이슈 TEST-2 확인 필요")
+	if res := f.mutateAs(f.human, "issue.approve", map[string]any{"id": a}); !res.OK {
+		t.Fatalf("the person's approve: %+v", res)
+	}
+	f.heard(address, "사람이 하위 이슈 TEST-2를 승인했다")
+	f.waitState(a, "succeeded")
+	for _, name := range []string{"api.txt", "empty.txt"} {
+		if _, err := os.Stat(filepath.Join(f.state.Worktree("TEST-1"), name)); err != nil {
+			t.Fatalf("%s not merged into the parent's worktree: %v", name, err)
+		}
+	}
+
+	// A failed sub-issue is run again by the person instead of being closed and rebuilt.
+	runB := f.waitState(b, "running")
+	f.call(http.MethodPost, "/api/agent/fail", f.runToken(runB.ID), map[string]string{"body": "빌드 깨짐"}, nil, http.StatusNoContent)
+	f.waitState(b, "failed")
+	f.heard(address, "하위 이슈 TEST-3 실패: 빌드 깨짐")
+	f.waitState(parent, "running")
+	if res := f.mutateAs(f.human, "run.retry", map[string]any{"id": runB.ID}); !res.OK {
+		t.Fatalf("the person's retry: %+v", res)
+	}
+	f.heard(address, "사람이 실패한 하위 이슈 TEST-3를 재실행했다")
+	runB2 := f.waitState(b, "running")
+	if runB2.Attempt != 2 {
+		t.Fatalf("retry attempt %d", runB2.Attempt)
+	}
+
+	// The person answers its question, and reassigns it to another bot.
+	f.call(http.MethodPost, "/api/agent/ask", f.runToken(runB2.ID), map[string]string{"body": "정렬 기준?"}, nil, http.StatusNoContent)
+	f.waitState(b, "waiting")
+	f.heard(address, "하위 이슈 TEST-3 질문: 정렬 기준?")
+	if res := f.mutateAs(f.human, "run.answer", map[string]any{"id": runB2.ID, "body": "생성일"}); !res.OK {
+		t.Fatalf("the person's answer: %+v", res)
+	}
+	f.heard(address, "사람이 하위 이슈 TEST-3의 질문에 답했다: 생성일")
+	f.heard(runB2.Terminal.String, brief.Answer("생성일"))
+	f.waitState(b, "running")
+	worker := newID(t)
+	f.mutate("bot.create", map[string]any{"id": worker, "name": "worker", "ade": "claude", "role": "worker", "scope": "commit"})
+	f.mutate("issue.update", map[string]any{"id": b, "patch": map[string]any{"assignee_id": worker, "status": "todo", "assign_model": "sonnet"}})
+	f.heard(address, "사람이 하위 이슈 TEST-3의 담당을 worker(으)로 바꿨다")
+	if got := f.waitState(b, "running"); got.Attempt != 3 || got.Model.String != "sonnet" {
+		t.Fatalf("reassigned run attempt %d model %q", got.Attempt, got.Model.String)
+	}
+
+	// The parent's timeline keeps what was done to its sub-issues.
+	want := []string{"child_rework person TEST-2 빈 목록도", "child_approve person TEST-2 "}
+	if got := f.activities(parent); !slices.Equal(got, want) {
+		t.Fatalf("parent activities %q, want %q", got, want)
+	}
 }

@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/github"
 )
@@ -26,6 +29,7 @@ func (m *mutation) latestRun(issue string) (db.Run, error) {
 }
 
 // reviewer loads an issue and refuses anyone but its reviewer (SPEC §8.6).
+// The person may also step in on a sub-issue that a bot reviews (SPEC §9).
 func (m *mutation) reviewer(issue, what string) (db.Issue, error) {
 	row, err := m.q.GetIssue(m.ctx, issue)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.DeletedAt.Valid) {
@@ -35,9 +39,77 @@ func (m *mutation) reviewer(issue, what string) (db.Issue, error) {
 		return row, fmt.Errorf("read issue: %w", err)
 	}
 	if row.ReviewerID != m.actor {
-		return row, rejected("only the reviewer can " + what)
+		steps, err := m.stepsIn(row)
+		if err != nil {
+			return row, err
+		}
+		if !steps {
+			return row, rejected("only the reviewer can " + what)
+		}
 	}
 	return row, nil
+}
+
+// stepsIn reports whether the acting person may do the reviewer's part of a
+// sub-issue: the issue has a parent and its reviewer is a bot.
+func (m *mutation) stepsIn(issue db.Issue) (bool, error) {
+	if !issue.ParentID.Valid {
+		return false, nil
+	}
+	var person bool
+	err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM actors a, actors r WHERE a.id = ? AND a.kind = 'human'
+		AND r.id = ? AND r.kind = 'bot')`, m.actor, issue.ReviewerID).Scan(&person)
+	if err != nil {
+		return false, fmt.Errorf("check acting person: %w", err)
+	}
+	return person, nil
+}
+
+// reviewSteps writes what a review did on a sub-issue into its parent's
+// timeline, and tells the bot that reviews it when a person did it instead
+// (a bot would otherwise act on a stale picture). who is the actor before
+// any state change swapped it for the run's bot.
+func (m *mutation) reviewSteps(issue db.Issue, who, kind, note string, news func(key string) string) error {
+	if !issue.ParentID.Valid {
+		return nil
+	}
+	if kind != "" {
+		if err := m.parentActivity(issue, who, kind, note); err != nil {
+			return err
+		}
+	}
+	if who == issue.ReviewerID || news == nil {
+		return nil
+	}
+	return m.newsToReviewer(issue.ID, news)
+}
+
+// parentActivity records on the parent issue that one of its sub-issues was
+// approved, sent back or retried: the child's ID goes in to_value.
+func (m *mutation) parentActivity(child db.Issue, who, kind, note string) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate activity id: %w", err)
+	}
+	params := db.CreateActivityParams{ID: id.String(), IssueID: child.ParentID.String, ActorID: who, Type: kind,
+		ToValue: sql.NullString{String: child.ID, Valid: true}}
+	if note != "" {
+		params.FromValue = sql.NullString{String: note, Valid: true}
+	}
+	if err := m.q.CreateActivity(m.ctx, params); err != nil {
+		return fmt.Errorf("write parent activity: %w", err)
+	}
+	return m.record("activities", id.String(), "put")
+}
+
+// newsToReviewer queues text for the open parent run of the bot that
+// reviews a sub-issue. Nobody is told when that run does not exist.
+func (m *mutation) newsToReviewer(issue string, news func(key string) string) error {
+	key, target, err := m.reviewingRun(issue)
+	if err != nil || target == "" {
+		return err
+	}
+	return m.queueNews(target, news(key))
 }
 
 // review handles issue.approve and issue.rework on an issue whose run waits in `reviewing`.
@@ -64,6 +136,8 @@ func (m *mutation) review(action string, args object) error {
 	default:
 		return rejected("unknown issue mutation")
 	}
+	// changeRunState below swaps the actor for the run's bot.
+	who := m.actor
 	issue, err := m.reviewer(id, action)
 	if err != nil {
 		return err
@@ -83,6 +157,9 @@ func (m *mutation) review(action string, args object) error {
 		if pull {
 			// The pull request is merged on GitHub (SPEC §8.8).
 			return rejected("pull request must be merged on GitHub")
+		}
+		if err := m.reviewSteps(issue, who, "child_approve", "", brief.NewsApproved); err != nil {
+			return err
 		}
 		// The agent or the runner merges at once, without waiting for a free
 		// run slot: the agent is already in its terminal, and the runner's
@@ -106,6 +183,9 @@ func (m *mutation) review(action string, args object) error {
 			return fmt.Errorf("record approval: %w", err)
 		}
 		return m.changeRunState(run.ID, "running")
+	}
+	if err := m.reviewSteps(issue, who, "child_rework", feedback, func(key string) string { return brief.NewsReworked(key, feedback) }); err != nil {
+		return err
 	}
 	// The next attempt takes over the live terminal (or starts a new one
 	// with the summary and the feedback), on the same branch and worktree.
@@ -133,6 +213,7 @@ func (m *mutation) retry(id string) error {
 	if err != nil {
 		return err
 	}
+	who := m.actor
 	issue, err := m.reviewer(run.IssueID, "retry")
 	if err != nil {
 		return err
@@ -161,7 +242,7 @@ func (m *mutation) retry(id string) error {
 	if !queued {
 		return rejected("issue cannot start a run")
 	}
-	return nil
+	return m.reviewSteps(issue, who, "", "", brief.NewsRetried)
 }
 
 // PendingApprovals lists approved runs of a runner whose "승인됨" has not

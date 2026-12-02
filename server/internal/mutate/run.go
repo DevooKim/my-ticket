@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/db"
 )
 
@@ -228,6 +229,10 @@ func (m *mutation) run(action string, args object) error {
 				return rejected("only the human, assigned bot, or reviewer can cancel a run")
 			}
 		}
+		// A sub-issue's reviewer bot hears about a person canceling it.
+		if err := m.cancelNews(id); err != nil {
+			return err
+		}
 		if err := m.changeRunState(id, "canceled"); err != nil {
 			return err
 		}
@@ -253,10 +258,20 @@ func (m *mutation) run(action string, args object) error {
 		if err != nil {
 			return fmt.Errorf("read issue reviewer: %w", err)
 		}
-		if issue.DeletedAt.Valid || issue.ReviewerID != m.actor || run.State != "waiting" {
+		steps := false
+		if !issue.DeletedAt.Valid && issue.ReviewerID != m.actor {
+			if steps, err = m.stepsIn(issue); err != nil {
+				return err
+			}
+		}
+		if issue.DeletedAt.Valid || (issue.ReviewerID != m.actor && !steps) || run.State != "waiting" {
 			return rejected("only the reviewer can answer a waiting run")
 		}
-		return m.answer(id, values["body"].(string))
+		body := values["body"].(string)
+		if err := m.answer(id, body); err != nil {
+			return err
+		}
+		return m.reviewSteps(issue, m.actor, "", "", func(key string) string { return brief.NewsAnswered(key, body) })
 	}
 	return rejected("unknown run mutation")
 }

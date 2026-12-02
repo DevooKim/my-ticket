@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/db"
 )
 
 // Sub-issues that a bot made are reviewed by that bot (SPEC §9). Their news
@@ -82,6 +83,44 @@ func (m *mutation) childNews(kind, issue, run, body string, inTerminal bool) err
 		text = brief.NewsQuestion(key, body)
 	}
 	return m.queueNews(target, text)
+}
+
+// cancelNews tells the bot that reviews a sub-issue when someone other than
+// that bot ends the sub-issue's run: the person would otherwise change its
+// plan unseen.
+func (m *mutation) cancelNews(run string) error {
+	current, err := m.getRun(run)
+	if err != nil {
+		return err
+	}
+	issue, err := m.q.GetIssue(m.ctx, current.IssueID)
+	if err != nil {
+		return fmt.Errorf("read canceled run's issue: %w", err)
+	}
+	if terminal(current.State) {
+		return nil
+	}
+	steps, err := m.stepsIn(issue)
+	if err != nil || !steps {
+		return err
+	}
+	return m.newsToReviewer(issue.ID, brief.NewsCanceled)
+}
+
+// reassignNews tells the bot that reviews a sub-issue when a person gave it
+// to another bot: its run was canceled and a new one starts.
+func (m *mutation) reassignNews(issue db.Issue, assignee any) error {
+	steps, err := m.stepsIn(issue)
+	if err != nil || !steps {
+		return err
+	}
+	name := "담당자 없음"
+	if id, ok := assignee.(string); ok && id != "" {
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT name FROM actors WHERE id = ?`, id).Scan(&name); err != nil {
+			return fmt.Errorf("read new assignee: %w", err)
+		}
+	}
+	return m.newsToReviewer(issue.ID, func(key string) string { return brief.NewsReassigned(key, name) })
 }
 
 // childClosed wakes the reviewer bot when the last open sibling of a

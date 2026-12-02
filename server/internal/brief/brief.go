@@ -122,6 +122,40 @@ func NewsDialog(key, body string) string {
 	return text + "\n사람이 그 터미널에서 답해야 한다. `mt ask`로 사람에게 알린다."
 }
 
+// A person may step in on a sub-issue the bot reviews. Each line says what
+// was done, so the bot does not repeat it from an older picture.
+
+// NewsApproved says a person approved a sub-issue.
+func NewsApproved(key string) string {
+	return "사람이 하위 이슈 " + key + "를 승인했다. 러너가 상위 이슈의 브랜치에 머지한다. 다시 승인하지 않는다."
+}
+
+// NewsReworked says a person sent a sub-issue back.
+func NewsReworked(key, feedback string) string {
+	return "사람이 하위 이슈 " + key + "에 수정 요청을 했다: " + strings.TrimSpace(feedback) +
+		"\n다시 만들면 확인 필요 소식이 온다. 같은 의견으로 `mt rework`를 다시 부르지 않는다."
+}
+
+// NewsRetried says a person ran a failed sub-issue again.
+func NewsRetried(key string) string {
+	return "사람이 실패한 하위 이슈 " + key + "를 재실행했다. 닫고 새로 만들지 않는다. 끝나면 소식이 온다."
+}
+
+// NewsAnswered says a person answered a sub-issue's question.
+func NewsAnswered(key, answer string) string {
+	return "사람이 하위 이슈 " + key + "의 질문에 답했다: " + strings.TrimSpace(answer) + "\n`mt answer`를 부르지 않는다."
+}
+
+// NewsCanceled says a person canceled a sub-issue's run.
+func NewsCanceled(key string) string {
+	return "사람이 하위 이슈 " + key + "의 실행을 취소했다. 새 실행은 만들어지지 않는다. 다시 맡기려면 사람에게 `mt ask`로 묻는다."
+}
+
+// NewsReassigned says a person gave a sub-issue to another bot.
+func NewsReassigned(key, bot string) string {
+	return "사람이 하위 이슈 " + key + "의 담당을 " + bot + "(으)로 바꿨다. 새 실행이 시작되고 끝나면 소식이 온다."
+}
+
 // NewsAllDone wakes the bot once its last open sub-issue is closed.
 const NewsAllDone = "하위 이슈가 모두 끝났다. 전체를 점검하고 `mt done --summary`를 부른다."
 

@@ -225,9 +225,14 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 	}
 	status, statusChanged := values["status"].(string)
 	statusChanged = statusChanged && status != old.Status
-	if patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID ||
-		(statusChanged && (status == "backlog" || status == "canceled")) {
+	assigneeChanged := patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID
+	if assigneeChanged || (statusChanged && (status == "backlog" || status == "canceled")) {
 		if err := m.cancelRuns("issue_id", id); err != nil {
+			return err
+		}
+	}
+	if assigneeChanged {
+		if err := m.reassignNews(old, values["assignee_id"]); err != nil {
 			return err
 		}
 	}
