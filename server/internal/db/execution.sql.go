@@ -12,15 +12,18 @@ import (
 
 const createNotice = `-- name: CreateNotice :exec
 INSERT INTO notices (
-    id, type, issue_id, run_id
-) VALUES (?, ?, ?, ?)
+    id, type, issue_id, run_id, body, in_terminal, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateNoticeParams struct {
-	ID      string
-	Type    string
-	IssueID string
-	RunID   sql.NullString
+	ID         string
+	Type       string
+	IssueID    string
+	RunID      sql.NullString
+	Body       string
+	InTerminal bool
+	CreatedAt  sql.NullString
 }
 
 func (q *Queries) CreateNotice(ctx context.Context, arg CreateNoticeParams) error {
@@ -29,6 +32,9 @@ func (q *Queries) CreateNotice(ctx context.Context, arg CreateNoticeParams) erro
 		arg.Type,
 		arg.IssueID,
 		arg.RunID,
+		arg.Body,
+		arg.InTerminal,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -142,7 +148,7 @@ func (q *Queries) CreateSetting(ctx context.Context, arg CreateSettingParams) er
 }
 
 const getNotice = `-- name: GetNotice :one
-SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at FROM notices WHERE id = ?
+SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at, body, in_terminal, created_at FROM notices WHERE id = ?
 `
 
 func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
@@ -156,12 +162,15 @@ func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
 		&i.ReadAt,
 		&i.ResolvedAt,
 		&i.DeletedAt,
+		&i.Body,
+		&i.InTerminal,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, created_at, started_at, ended_at, deleted_at FROM runs WHERE id = ?
+SELECT id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, created_at, started_at, ended_at, deleted_at, feedback FROM runs WHERE id = ?
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -191,6 +200,7 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.StartedAt,
 		&i.EndedAt,
 		&i.DeletedAt,
+		&i.Feedback,
 	)
 	return i, err
 }

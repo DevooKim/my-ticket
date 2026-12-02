@@ -4,6 +4,7 @@
 package brief
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -35,6 +36,18 @@ type Brief struct {
 	// Finish is the project's finish mode: review, merge or deploy.
 	Finish  string `json:"finish"`
 	Attempt int64  `json:"attempt"`
+	// Previous is the attempt before this one, if any.
+	Previous *Attempt `json:"previous,omitempty"`
+	// Feedback is the reviewer's change request that started this attempt.
+	Feedback string `json:"feedback,omitempty"`
+}
+
+// Attempt is how an earlier run of the same issue ended.
+type Attempt struct {
+	Attempt int64  `json:"attempt"`
+	State   string `json:"state"`
+	Summary string `json:"summary,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Nudge is sent once when an agent stops without mt done or mt ask (SPEC §8.3).
@@ -42,6 +55,11 @@ const Nudge = "끝났으면 `mt done`, 막혔으면 `mt ask`"
 
 // Answer is how a person's answer is typed into the agent's terminal.
 func Answer(body string) string { return "답: " + strings.TrimSpace(body) }
+
+// Rework is how a change request is typed into a terminal that is still open.
+func Rework(feedback string) string {
+	return "수정 요청: " + strings.TrimSpace(feedback) + "\n고친 뒤 커밋하고 `mt done --summary`를 다시 부른다."
+}
 
 // parentLimit keeps the parent summary short; `mt context` has room for the rest.
 const parentLimit = 600
@@ -77,6 +95,20 @@ func (b Brief) render(full bool) string {
 		for _, c := range b.Comments {
 			out.WriteString("- " + c.Author + ": " + indent(strings.TrimSpace(c.Body)) + "\n")
 		}
+	}
+	if p := b.Previous; p != nil {
+		out.WriteString(fmt.Sprintf("\n## 지난 시도 (시도 %d)\n", p.Attempt))
+		switch {
+		case p.Error != "":
+			out.WriteString("실패: " + indent(strings.TrimSpace(p.Error)) + "\n")
+		case p.Summary != "":
+			out.WriteString(strings.TrimSpace(p.Summary) + "\n")
+		default:
+			out.WriteString("요약 없음\n")
+		}
+	}
+	if feedback := strings.TrimSpace(b.Feedback); feedback != "" {
+		out.WriteString("\n## 수정 요청\n" + feedback + "\n이 워크트리의 브랜치에서 이어서 고친다.\n")
 	}
 	if b.Parent != nil {
 		out.WriteString("\n## 부모 이슈\n")
@@ -183,6 +215,8 @@ mt skill
 2. 진행은 mt log로 짧게 남긴다.
 3. 정해야 할 것이 있으면 추측하지 말고 mt ask로 묻고 턴을 끝낸다.
 4. 끝나면 커밋하고 mt done --summary를 부른다.
+5. 확인자가 수정 요청을 하면 이 터미널에 "수정 요청: …"으로 들어온다. 같은 브랜치에서
+   고치고 커밋한 뒤 mt done --summary를 다시 부른다.
 
 mt done도 질문도 없이 멈추면 러너가 한 번 "` + Nudge + `"라고 알려 준다.
 그 뒤에도 그대로 멈추면 실행은 실패로 끝난다.

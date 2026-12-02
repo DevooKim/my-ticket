@@ -128,9 +128,34 @@ func (m *mutation) changeRunState(id, state string) error {
 	if err := m.record("runs", id, "put"); err != nil {
 		return err
 	}
+	if err := m.runNotices(run, state); err != nil {
+		return err
+	}
 	if issueStatus != "" {
 		m.actor = run.BotID
 		return m.patchIssue(run.IssueID, map[string]any{"status": issueStatus})
+	}
+	return nil
+}
+
+// runNotices keeps the inbox in step with a run state change: an item lasts
+// only while the run waits on a person for that reason.
+func (m *mutation) runNotices(run db.Run, state string) error {
+	if run.State == "waiting" || terminal(state) {
+		if err := m.resolveNotices(`run_id = ? AND type = 'question'`, run.ID); err != nil {
+			return err
+		}
+	}
+	if run.State == "reviewing" || terminal(state) {
+		if err := m.resolveNotices(`run_id = ? AND type = 'review'`, run.ID); err != nil {
+			return err
+		}
+	}
+	switch state {
+	case "reviewing":
+		return m.openNotice("review", run.ID, run.Summary.String, false, false)
+	case "failed":
+		return m.openNotice("failed", run.ID, run.Error.String, false, false)
 	}
 	return nil
 }
@@ -175,6 +200,11 @@ func (m *mutation) run(action string, args object) error {
 			return err
 		}
 		return m.promote()
+	case "retry":
+		if len(args) != 0 {
+			return rejected("unexpected retry arguments")
+		}
+		return m.retry(id)
 	case "answer":
 		values, err := args.fields(map[string]field{"body": nonempty})
 		if err != nil {

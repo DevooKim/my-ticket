@@ -13,7 +13,11 @@ import (
 
 const openRun = `deleted_at IS NULL AND state NOT IN ('succeeded', 'failed', 'canceled')`
 const activeRun = `deleted_at IS NULL AND state IN ('starting', 'running', 'finishing')`
-const startableIssue = `i.deleted_at IS NULL AND i.status = 'todo'
+const startableIssue = `i.status = 'todo' AND ` + runnableIssue
+
+// runnableIssue is the start rule without the status: a rework or retry run
+// may wait in the queue while its issue is in progress.
+const runnableIssue = `i.deleted_at IS NULL
 	AND b.deleted_at IS NULL AND b.enabled AND a.deleted_at IS NULL AND a.kind = 'bot'
 	AND p.deleted_at IS NULL
 	AND NOT EXISTS (
@@ -44,31 +48,59 @@ func (m *mutation) ids(query string, args ...any) ([]string, error) {
 	return ids, nil
 }
 
+// lastFailed matches issues whose latest attempt failed. They wait for a
+// retry instead of starting again on their own (SPEC §2.2, §8.2).
+const lastFailed = `EXISTS (SELECT 1 FROM runs lr WHERE lr.issue_id = i.id AND lr.deleted_at IS NULL AND lr.state = 'failed'
+	AND lr.attempt = (SELECT MAX(attempt) FROM runs WHERE issue_id = i.id AND deleted_at IS NULL))`
+
 func (m *mutation) schedule(filter string, args ...any) error {
 	ids, err := m.ids(`SELECT i.id FROM issues i `+issueBotJoin+` WHERE `+startableIssue+`
-		AND NOT EXISTS (SELECT 1 FROM runs WHERE issue_id = i.id AND `+openRun+`)
+		AND NOT EXISTS (SELECT 1 FROM runs WHERE issue_id = i.id AND `+openRun+`) AND NOT `+lastFailed+`
 		AND (`+filter+`) ORDER BY i.created_at, i.id`, args...)
 	if err != nil {
 		return err
 	}
 	for _, issue := range ids {
-		id, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("generate run ID: %w", err)
-		}
-		_, err = m.tx.ExecContext(m.ctx, `INSERT INTO runs (id, issue_id, bot_id, attempt, ade, model, effort, created_at)
-			SELECT ?, i.id, b.actor_id, 1 + COALESCE((SELECT MAX(attempt) FROM runs WHERE issue_id = i.id), 0),
-			b.ade, COALESCE(NULLIF(b.model, ''), NULLIF(i.assign_model, '')),
-			COALESCE(NULLIF(b.effort, ''), NULLIF(i.assign_effort, '')), ?
-			FROM issues i JOIN bots b ON b.actor_id = i.assignee_id WHERE i.id = ?`, id.String(), m.now, issue)
-		if err != nil {
-			return fmt.Errorf("queue run: %w", err)
-		}
-		if err := m.record("runs", id.String(), "put"); err != nil {
+		if err := m.queueRun(issue, nil); err != nil {
 			return err
 		}
 	}
 	return m.promote()
+}
+
+// requeue queues the next attempt of an issue for a rework or a retry. It
+// skips the status and last-failure checks of schedule, and reports false
+// when the issue still cannot run (no enabled bot, open blockers, open run).
+func (m *mutation) requeue(issue string, feedback any) (bool, error) {
+	ids, err := m.ids(`SELECT i.id FROM issues i `+issueBotJoin+` WHERE `+runnableIssue+`
+		AND NOT EXISTS (SELECT 1 FROM runs WHERE issue_id = i.id AND `+openRun+`) AND i.id = ?`, issue)
+	if err != nil || len(ids) == 0 {
+		return false, err
+	}
+	if err := m.queueRun(issue, feedback); err != nil {
+		return false, err
+	}
+	return true, m.promote()
+}
+
+func (m *mutation) queueRun(issue string, feedback any) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate run ID: %w", err)
+	}
+	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO runs (id, issue_id, bot_id, attempt, ade, model, effort, feedback, created_at)
+		SELECT ?, i.id, b.actor_id, 1 + COALESCE((SELECT MAX(attempt) FROM runs WHERE issue_id = i.id), 0),
+		b.ade, COALESCE(NULLIF(b.model, ''), NULLIF(i.assign_model, '')),
+		COALESCE(NULLIF(b.effort, ''), NULLIF(i.assign_effort, '')), ?, ?
+		FROM issues i JOIN bots b ON b.actor_id = i.assignee_id WHERE i.id = ?`, id.String(), feedback, m.now, issue)
+	if err != nil {
+		return fmt.Errorf("queue run: %w", err)
+	}
+	if err := m.record("runs", id.String(), "put"); err != nil {
+		return err
+	}
+	// A new attempt answers any earlier failure of the issue.
+	return m.resolveNotices(`issue_id = ? AND type = 'failed'`, issue)
 }
 
 func (m *mutation) scheduleDependents(blocker string) error {
@@ -91,7 +123,8 @@ func (m *mutation) promote() error {
 		return err
 	}
 	ids, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
-		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND r.bot_id = i.assignee_id AND `+startableIssue+`
+		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND r.bot_id = i.assignee_id
+		AND i.status IN ('todo', 'in_progress') AND `+runnableIssue+`
 		ORDER BY r.created_at, r.id LIMIT ?`, free)
 	if err != nil {
 		return err

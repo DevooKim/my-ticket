@@ -190,9 +190,9 @@ my-ticket/
 | `comments` | id, issue_id, author_id, body, edited_at | 예 |
 | `attachments` | id, issue_id, comment_id, filename, mime, size, width, height | 예 (파일은 따로 받는다) |
 | `activities` | id, issue_id, actor_id, type, from_value, to_value | 예 |
-| `runs` | id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, started_at, ended_at | 예 |
+| `runs` | id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, feedback(이 시도를 만든 수정 요청 의견), started_at, ended_at | 예 |
 | `run_events` | id, run_id, n, type, body | 아니오 (실행을 열 때 받는다) |
-| `notices` | id, type(`review`\|`question`\|`failed`), issue_id, run_id, read_at, resolved_at | 예 |
+| `notices` | id, type(`review`\|`question`\|`failed`), issue_id, run_id, body(요약, 질문, 실패 이유), in_terminal(터미널 창의 질문이라 터미널에서만 답할 수 있음), created_at, read_at, resolved_at | 예 |
 | `runners` | id, name, tool, ades, version, last_seen_at | 예 (토큰 제외) |
 | `settings` | key, value | 예 |
 | `api_tokens`, `sessions`, `push_subscriptions` | 해시만 저장 | 아니오 |
@@ -266,7 +266,7 @@ POST /api/mutations
 - 서버는 요청마다 검증하고, 한 트랜잭션에서 적용하고, `mutations(id)`에 결과를 남긴다. 같은 `id`가 다시 오면 저장한 결과를 돌려준다.
 - 같은 칸을 여러 기기가 고치면 서버에 나중에 닿은 것이 이긴다. 요청은 바뀐 칸만 담는다.
 - 댓글, 활동 기록, 실행 기록은 덧붙이기만 하므로 충돌하지 않는다.
-- 요청 이름(v1): `issue.create|update|delete`, `comment.create|update|delete`, `label.*`, `relation.create|delete`, `project.*`, `bot.*`, `notice.read|resolve`, `issue.approve`, `issue.rework`, `run.answer`, `run.cancel`, `setting.set`.
+- 요청 이름(v1): `issue.create|update|delete`, `comment.create|update|delete`, `label.*`, `relation.create|delete`, `project.*`, `bot.*`, `notice.read|resolve`, `issue.approve`, `issue.rework`, `run.answer`, `run.retry`(재실행), `run.cancel`, `setting.set`.
 - REST API(`/api/v1/...`)와 `mt` CLI도 같은 처리기를 거친다. 그래서 봇이 바꾼 것도 같은 변경 기록으로 흐른다.
 
 ### 7.4 웹 쪽 저장소
@@ -305,6 +305,7 @@ POST /api/mutations
 2. 상태가 `todo`다.
 3. 이 이슈를 막는(`blocks`) 이슈 가운데 `done`이 아닌 것이 없다.
 4. 이 이슈에 끝나지 않은 실행이 없다.
+5. 이 이슈의 마지막 실행이 `failed`가 아니다. 실패한 이슈는 재실행(`run.retry`)을 누르기 전까지 새 실행을 만들지 않는다.
 
 실행을 만들 때 ADE, 모델, effort를 정해 `runs`에 적는다. 봇에 값이 있으면 그 값, 없으면 이슈의 `assign_model`과 `assign_effort`, 그것도 없으면 비워 둔다(ADE의 기본값으로 뜬다).
 
@@ -400,6 +401,9 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 - 러너가 하는 단계에서 테스트나 배포가 실패하면 확인함에 실패로 올리고 출력의 끝부분을 붙인다.
 - **승인**(`issue.approve`): 확인자만 할 수 있다.
 - **수정 요청**(`issue.rework`): 의견이 필수다. 이슈는 `in_progress`로 돌아가고 새 실행(시도 번호 +1)이 생긴다. 터미널이 살아 있으면 의견을 그 터미널로 전달하고, 없으면 지난 요약과 의견을 담아 새로 띄운다.
+  - 지난 실행은 `canceled`로 끝나고, 새 실행이 그 터미널을 넘겨받는다(레이블 `run=`을 바꾼다). 새 실행도 대기열을 거친다.
+- **승인한 실행의 머지**는 에이전트가 아니므로 동시 실행 수를 기다리지 않는다. 러너는 터미널을 닫고 머지한다. 기준 브랜치가 체크아웃된 곳에서 머지하고, 없으면 상태 폴더에 임시 워크트리를 만든다. 체크아웃에 커밋하지 않은 변경이 있으면 머지하지 않고 실패로 올린다.
+- **재실행**(`run.retry`): 이슈의 마지막 실행이 `failed`일 때만 된다. 확인함의 실패 항목을 닫고 새 실행(시도 번호 +1)을 만든다. 첫 메시지에 지난 시도의 실패 이유를 넣는다.
 - push는 `push_after_merge`가 켜진 프로젝트에서만 한다. 범위가 `deploy`인 봇에게도 첫 메시지로 같은 규칙을 알린다.
 
 ### 8.7 mt CLI
@@ -583,6 +587,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `issue.rework` | 수정 요청 |
 | 실패한 실행을 다시 | 재실행 |
 | 질문에 답하는 칸 | 답변 입력 |
+| 터미널 창이 사람을 기다림 (답변 입력 불가) | 터미널에서 확인 필요 |
 | 목록 좁히기 | 필터 |
 | 합치기 | 머지 |
 | 프로젝트의 `merge_via` | 머지: 로컬 / GitHub PR |

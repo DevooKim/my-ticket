@@ -124,6 +124,9 @@ type Notice struct {
 	ReadAt     sql.NullString
 	ResolvedAt sql.NullString
 	DeletedAt  sql.NullString
+	Body       string
+	InTerminal bool
+	CreatedAt  sql.NullString
 }
 
 type Project struct {
@@ -190,6 +193,7 @@ type Run struct {
 	StartedAt  sql.NullString
 	EndedAt    sql.NullString
 	DeletedAt  sql.NullString
+	Feedback   sql.NullString
 }
 
 type RunAsk struct {

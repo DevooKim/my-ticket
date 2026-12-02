@@ -152,7 +152,14 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 	}
 	entity, action, _ := strings.Cut(name, ".")
 	switch entity {
-	case "project", "issue", "label", "comment":
+	case "issue":
+		if action == "approve" || action == "rework" {
+			return m.review(action, args)
+		}
+		return m.entity(entity, action, args)
+	case "notice":
+		return m.notice(action, args)
+	case "project", "label", "comment":
 		return m.entity(entity, action, args)
 	case "bot":
 		return m.bot(action, args)

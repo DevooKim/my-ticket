@@ -320,6 +320,13 @@ export interface components {
             readonly $schema?: string;
             body: string;
         };
+        Attempt: {
+            /** Format: int64 */
+            attempt: number;
+            error?: string;
+            state: string;
+            summary?: string;
+        };
         Brief: {
             /**
              * Format: uri
@@ -331,10 +338,12 @@ export interface components {
             attempt: number;
             bot: string;
             comments: components["schemas"]["Comment"][] | null;
+            feedback?: string;
             finish: string;
             instructions: string;
             issue: components["schemas"]["Issue"];
             parent?: components["schemas"]["Issue"];
+            previous?: components["schemas"]["Attempt"];
             role: string;
             scope: string;
             siblings: components["schemas"]["Issue"][] | null;

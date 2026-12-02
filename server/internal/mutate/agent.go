@@ -22,13 +22,13 @@ type rowsQuerier interface {
 func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, error) {
 	var b brief.Brief
 	var issueID, projectID, key string
-	var parent sql.NullString
+	var parent, feedback sql.NullString
 	var number sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT r.attempt, i.id, i.number, i.title, i.description, i.status, i.parent_id,
+	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
 		i.project_id, p.key, p.finish, a.name, b.role, b.scope, b.instructions
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
-		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
+		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &feedback, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
 		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &b.Bot, &b.Role, &b.Scope, &b.Instructions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rejected("run not found")
@@ -40,6 +40,17 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 		return b, rejected("issue has no number")
 	}
 	b.Issue.Key = fmt.Sprintf("%s-%d", key, number.Int64)
+	b.Feedback = feedback.String
+	var prev brief.Attempt
+	var summary, reason sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT attempt, state, summary, error FROM runs WHERE issue_id = ? AND attempt < ?
+		AND deleted_at IS NULL ORDER BY attempt DESC LIMIT 1`, issueID, b.Attempt).Scan(&prev.Attempt, &prev.State, &summary, &reason)
+	if err == nil {
+		prev.Summary, prev.Error = summary.String, reason.String
+		b.Previous = &prev
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return b, fmt.Errorf("read previous attempt: %w", err)
+	}
 
 	b.Comments = []brief.Comment{}
 	rows, err := q.QueryContext(ctx, `SELECT a.name, c.body FROM comments c JOIN actors a ON a.id = c.author_id
@@ -161,6 +172,9 @@ func (s *Service) AgentAsk(ctx context.Context, run, body string) error {
 		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_asks (event_id, run_id) VALUES (?, ?)`, event, run); err != nil {
 			return fmt.Errorf("record ask: %w", err)
 		}
+		if err := m.openNotice("question", run, body, false, true); err != nil {
+			return err
+		}
 		return m.promote()
 	})
 }
@@ -251,7 +265,8 @@ func (m *mutation) answer(run, body string) error {
 	if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_asks SET answer_id = ? WHERE run_id = ? AND delivered_at IS NULL`, event, run); err != nil {
 		return fmt.Errorf("record answer: %w", err)
 	}
-	return nil
+	// The person has done their part; delivery problems show in the run history.
+	return m.resolveNotices(`run_id = ? AND type = 'question' AND NOT in_terminal`, run)
 }
 
 // Answer is an answer waiting to be typed into a run's terminal.

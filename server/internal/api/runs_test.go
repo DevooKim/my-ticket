@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -291,26 +292,79 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 	answer := request(t, "run.answer", map[string]any{"id": first, "body": "watched answer"})
 	other := send(t, router, request(t, "run.answer", map[string]any{"id": second, "body": "unwatched answer"}))[0]
 	results := send(t, router, answer, answer)
-	if !other.OK || !results[0].OK || results[0].Seq != 0 || results[1] != results[0] {
+	// An answer closes the question in the inbox, so it is a synced change.
+	if !other.OK || !results[0].OK || results[0].Seq == 0 || results[1] != results[0] {
 		t.Fatalf("invalid answer results: %+v %+v", other, results)
 	}
-	var event struct {
-		T    string `json:"t"`
-		Run  string `json:"run"`
-		ID   string `json:"id"`
-		N    int64  `json:"n"`
-		Type string `json:"type"`
-		Body string `json:"body"`
+	type message struct {
+		T      string          `json:"t"`
+		Run    string          `json:"run"`
+		ID     string          `json:"id"`
+		N      int64           `json:"n"`
+		Type   string          `json:"type"`
+		Body   string          `json:"body"`
+		Entity string          `json:"entity"`
+		Seq    int64           `json:"seq"`
+		Row    json.RawMessage `json:"row"`
 	}
-	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.ID == "" || event.N != 4 || event.Type != "answer" || event.Body != "watched answer" {
-		t.Fatalf("incorrect watched event: %+v, %v", event, err)
+	// Both answers close their questions in the inbox; the watched answer arrives as a run event.
+	var notices, events int
+	for notices < 2 || events < 1 {
+		var event message
+		if err := wsjson.Read(ctx, ws, &event); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case event.T == "change" && event.Entity == "notices" && strings.Contains(string(event.Row), `"resolved_at":"`):
+			notices++
+		case event.T == "run_event" && event.Run == first && event.ID != "" && event.N == 4 && event.Type == "answer" && event.Body == "watched answer":
+			events++
+		default:
+			t.Fatalf("unexpected message: %+v", event)
+		}
 	}
 	change(t, router, "run.cancel", map[string]any{"id": first})
-	var message struct {
+	var canceled struct {
 		T string `json:"t"`
 		mtsync.Change
 	}
-	if err := wsjson.Read(ctx, ws, &message); err != nil || message.T != "change" || message.Entity != "runs" || message.ID != first || message.Seq != snapshot.Seq+1 {
-		t.Fatalf("incorrect sync after run event: %+v, %v", message, err)
+	if err := wsjson.Read(ctx, ws, &canceled); err != nil || canceled.T != "change" || canceled.Entity != "runs" || canceled.ID != first || canceled.Seq != snapshot.Seq+3 {
+		t.Fatalf("incorrect sync after run event: %+v, %v", canceled, err)
+	}
+}
+
+// A run that failed, even before it started, waits for 재실행 (SPEC §2.2, §8.2).
+func TestFailedRunWaitsForRetry(t *testing.T) {
+	conn, router := syncFixture(t)
+	project, _, _ := setupIssue(t, router)
+	issue := newRunIssue(t, router, project)
+	first := runFor(t, conn, issue, 1)
+	service := mutate.New(mtsync.New(conn))
+	if err := service.FailRun(t.Context(), first.ID, mutate.ReasonNoRepo); err != nil {
+		t.Fatal(err)
+	}
+	patch(t, router, "issue", issue, map[string]any{"title": "Edited after the failure"})
+	patch(t, router, "issue", issue, map[string]any{"status": "backlog"})
+	patch(t, router, "issue", issue, map[string]any{"status": "todo"})
+	runFor(t, conn, issue, 1)
+
+	for _, tc := range []struct {
+		name, run, want string
+	}{
+		{"unknown run", id(t), "run not found"},
+		{"not failed", runFor(t, conn, newRunIssue(t, router, project), 1).ID, "only the latest failed run can be retried"},
+	} {
+		results := send(t, router, request(t, "run.retry", map[string]any{"id": tc.run}))
+		if results[0].OK || results[0].Error != tc.want {
+			t.Fatalf("%s: %+v", tc.name, results[0])
+		}
+	}
+	change(t, router, "run.retry", map[string]any{"id": first.ID})
+	if run := runFor(t, conn, issue, 2); run.Attempt != 2 || run.State != "starting" {
+		t.Fatalf("retried run %+v", run)
+	}
+	var open int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM notices WHERE issue_id = ? AND resolved_at IS NULL`, issue).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("open notices %d: %v", open, err)
 	}
 }

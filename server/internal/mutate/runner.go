@@ -40,6 +40,30 @@ type Job struct {
 	Runner      string
 	// Brief is what the first message is assembled from.
 	Brief brief.Brief
+	// Resume is the live terminal of the previous attempt that this rework takes over.
+	Resume *Resume
+}
+
+// Resume names the terminal a rework run continues in.
+type Resume struct {
+	Run      string
+	Terminal string
+}
+
+// handover matches a canceled run whose next attempt is a rework that has not
+// taken over its terminal yet; o is the canceled run.
+const handover = `o.state = 'canceled' AND o.terminal IS NOT NULL AND EXISTS (SELECT 1 FROM runs n
+	WHERE n.issue_id = o.issue_id AND n.attempt = o.attempt + 1 AND n.feedback IS NOT NULL
+	AND n.deleted_at IS NULL AND n.state NOT IN ('succeeded', 'failed', 'canceled'))`
+
+// HandedOver reports whether an ended run's terminal is kept for the rework
+// that follows it, so the runner must not close it.
+func HandedOver(ctx context.Context, q querier, run string) (bool, error) {
+	var kept bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs o WHERE o.id = ? AND `+handover+`)`, run).Scan(&kept); err != nil {
+		return false, fmt.Errorf("check terminal handover: %w", err)
+	}
+	return kept, nil
 }
 
 type querier interface {
@@ -71,7 +95,18 @@ func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 	job.Model, job.Effort, job.Branch, job.BaseBranch = model.String, effort.String, branch.String, base.String
 	job.Runner, job.Repo = runner.String, repo.String
 	job.Brief, err = LoadBrief(ctx, q, run)
-	return job, err
+	if err != nil || job.Brief.Feedback == "" {
+		return job, err
+	}
+	var resume Resume
+	err = q.QueryRowContext(ctx, `SELECT o.id, o.terminal FROM runs o JOIN runs n ON n.id = ?
+		WHERE o.issue_id = n.issue_id AND o.attempt = n.attempt - 1 AND o.runner_id = n.runner_id AND `+handover, run).Scan(&resume.Run, &resume.Terminal)
+	if err == nil {
+		job.Resume = &resume
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return job, fmt.Errorf("read previous terminal: %w", err)
+	}
+	return job, nil
 }
 
 // BranchName is the run branch for an issue key (SPEC §8.4).
@@ -250,6 +285,9 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 					if err := m.resume(run.ID); err != nil {
 						return err
 					}
+				} else if err := m.resolveNotices(`run_id = ? AND type = 'question' AND in_terminal`, run.ID); err != nil {
+					// The dialog is gone even though the ask still waits.
+					return err
 				}
 			}
 		case "waiting":
@@ -265,6 +303,9 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 					body = "터미널에서 사람의 확인이 필요함"
 				}
 				if err := m.appendRunEvent(run.ID, "question", body); err != nil {
+					return err
+				}
+				if err := m.openNotice("question", run.ID, body, true, false); err != nil {
 					return err
 				}
 			}

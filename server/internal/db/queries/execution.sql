@@ -43,8 +43,8 @@ SELECT * FROM notices WHERE id = ?;
 
 -- name: CreateNotice :exec
 INSERT INTO notices (
-    id, type, issue_id, run_id
-) VALUES (?, ?, ?, ?);
+    id, type, issue_id, run_id, body, in_terminal, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateNotice :exec
 UPDATE notices
