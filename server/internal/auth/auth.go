@@ -61,6 +61,9 @@ type Auth struct {
 	attempts []time.Time
 	streamMu sync.Mutex
 	streams  map[string]map[*http.Request]context.CancelFunc
+	// streamCheck is how often a stream opened with a token checks that
+	// the token still works; deleting it has no other way to reach the stream.
+	streamCheck time.Duration
 }
 
 func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
@@ -70,7 +73,7 @@ func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
 	if len(sessionKey) < 32 {
 		return nil, errors.New("MT_SESSION_KEY must contain at least 32 bytes")
 	}
-	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey), now: time.Now, streams: make(map[string]map[*http.Request]context.CancelFunc)}, nil
+	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey), now: time.Now, streams: make(map[string]map[*http.Request]context.CancelFunc), streamCheck: 10 * time.Second}, nil
 }
 
 func (a *Auth) hash(value string) []byte {
@@ -238,8 +241,14 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		var id string
 		var run sql.NullString
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			_ = a.db.QueryRowContext(r.Context(), `SELECT t.actor_id, t.run_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`, a.hash(token)).Scan(&id, &run)
+			hash := a.hash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			_ = a.db.QueryRowContext(r.Context(), tokenQuery, hash).Scan(&id, &run)
+			if id != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				go a.watchToken(ctx, cancel, hash)
+				r = r.WithContext(ctx)
+			}
 		} else if cookie, err := r.Cookie("mt_session"); err == nil {
 			stream := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 			if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || stream) && !sameOrigin(r) {
@@ -288,6 +297,29 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+const tokenQuery = `SELECT t.actor_id, t.run_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`
+
+// watchToken ends a token's stream once the token is deleted, its run ended
+// or its actor removed. A database error is not a revocation.
+func (a *Auth) watchToken(ctx context.Context, cancel context.CancelFunc, hash []byte) {
+	ticker := time.NewTicker(a.streamCheck)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		var id string
+		var run sql.NullString
+		err := a.db.QueryRowContext(ctx, tokenQuery, hash).Scan(&id, &run)
+		if errors.Is(err, sql.ErrNoRows) {
+			cancel()
+			return
+		}
+	}
 }
 
 // extendSession slides the expiry forward while the session is in use. A failed refresh is only logged: the session is still valid and a busy database must not fail a read.
