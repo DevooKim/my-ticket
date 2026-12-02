@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,12 +15,17 @@ import (
 )
 
 func TestCommands(t *testing.T) {
+	var lastBody string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "GET" {
+			data, _ := io.ReadAll(r.Body)
+			lastBody = string(data)
+		}
 		switch r.URL.Path {
 		case "/api/v1/issues":
 			if r.Method == "GET" {
@@ -71,8 +77,22 @@ func TestCommands(t *testing.T) {
 			}
 		})
 	}
-	if err := c.run(ctx, []string{"issue", "create", "--blocked-by", "TEST-1"}); err == nil {
-		t.Fatal("blocked-by must not silently succeed")
+	for _, args := range [][]string{
+		{"issue", "create", "--project", "TEST", "--title", "Next", "--blocked-by", "TEST-1, TEST-2"},
+		{"issue", "update", "TEST-1", "--blocked-by", "TEST-2"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			BlockedBy []string `json:"blocked_by"`
+		}
+		if err := json.Unmarshal([]byte(lastBody), &body); err != nil || len(body.BlockedBy) == 0 || body.BlockedBy[len(body.BlockedBy)-1] != "TEST-2" {
+			t.Fatalf("%v sent %s", args, lastBody)
+		}
+	}
+	if err := c.run(ctx, []string{"issue", "update", "TEST-1", "--blocked-by", " , "}); err == nil {
+		t.Fatal("empty blocked-by keys must be rejected")
 	}
 	if err := c.save(config{URL: server.URL, Token: "wrong"}); err != nil {
 		t.Fatal(err)

@@ -129,6 +129,30 @@ func v1Prepare(rows map[string][]v1Row, values map[string]any) error {
 	}
 	return nil
 }
+
+// v1Blockers pops blocked_by (issue keys) from a request body and resolves it to issue IDs.
+func v1Blockers(rows map[string][]v1Row, values map[string]any) ([]string, error) {
+	raw, ok := values["blocked_by"]
+	if !ok {
+		return nil, nil
+	}
+	delete(values, "blocked_by")
+	keys, ok := raw.([]any)
+	if !ok {
+		return nil, huma.Error400BadRequest("invalid blocked_by")
+	}
+	ids := make([]string, 0, len(keys))
+	for _, value := range keys {
+		key, ok := value.(string)
+		issue := v1FindIssue(rows, key)
+		if !ok || issue == nil {
+			return nil, huma.Error400BadRequest("blocked_by issue not found")
+		}
+		ids = append(ids, v1String(issue["id"]))
+	}
+	return ids, nil
+}
+
 func RegisterV1(api huma.API, store *mtsync.Store) {
 	huma.Get(api, "/api/v1/issues", func(ctx context.Context, in *v1List) (*v1Rows, error) {
 		rows, err := v1Snapshot(ctx, store)
@@ -204,6 +228,10 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 		if in.Body == nil {
 			return nil, huma.Error400BadRequest("issue body is required")
 		}
+		blockers, err := v1Blockers(rows, in.Body)
+		if err != nil {
+			return nil, err
+		}
 		if err = v1Prepare(rows, in.Body); err != nil {
 			return nil, err
 		}
@@ -212,6 +240,10 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 			return nil, syncError(ctx, err)
 		}
 		in.Body["id"] = id.String()
+		if len(blockers) > 0 {
+			// Created with the issue so a blocked issue never gets a run first.
+			in.Body["blocked_by"] = blockers
+		}
 		if err = v1Apply(ctx, store, "issue.create", in.Body); err != nil {
 			return nil, err
 		}
@@ -235,11 +267,27 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 		if issue == nil {
 			return nil, huma.Error404NotFound("issue not found")
 		}
+		blockers, err := v1Blockers(rows, in.Body)
+		if err != nil {
+			return nil, err
+		}
 		if err = v1Prepare(rows, in.Body); err != nil {
 			return nil, err
 		}
-		if err = v1Apply(ctx, store, "issue.update", map[string]any{"id": issue["id"], "patch": in.Body}); err != nil {
-			return nil, err
+		for _, blocker := range blockers {
+			relation, err := uuid.NewV7()
+			if err != nil {
+				return nil, syncError(ctx, err)
+			}
+			args := map[string]any{"id": relation.String(), "issue_id": blocker, "other_id": issue["id"], "type": "blocks"}
+			if err = v1Apply(ctx, store, "relation.create", args); err != nil {
+				return nil, err
+			}
+		}
+		if len(in.Body) > 0 {
+			if err = v1Apply(ctx, store, "issue.update", map[string]any{"id": issue["id"], "patch": in.Body}); err != nil {
+				return nil, err
+			}
 		}
 		rows, err = v1Snapshot(ctx, store)
 		if err != nil {

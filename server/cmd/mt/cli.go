@@ -360,12 +360,18 @@ func (c *cli) run(ctx context.Context, args []string) error {
 			mapping["project"] = "project_id"
 			mapping["desc"] = "description"
 			mapping["parent"] = "parent_id"
-			allowed["blocked-by"] = true
-			if opts["blocked-by"] != "" {
-				return errors.New("--blocked-by is not yet supported; create the issue without it")
-			}
 		} else {
 			mapping["priority"] = "priority"
+		}
+		allowed["blocked-by"] = true
+		if v, ok := opts["blocked-by"]; ok {
+			keys := strings.Split(v, ",")
+			for i, key := range keys {
+				if keys[i] = strings.TrimSpace(key); keys[i] == "" {
+					return errors.New("--blocked-by needs issue keys such as LIB-12")
+				}
+			}
+			m["blocked_by"] = keys
 		}
 		for k, field := range mapping {
 			allowed[k] = true

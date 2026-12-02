@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 func editable(kind string) map[string]field {
@@ -50,16 +52,10 @@ func (m *mutation) entity(kind, action string, args object) error {
 		}
 		return m.patch(kind, table, id, patch)
 	case "delete":
-		if err := m.delete(table, id, args); err != nil {
-			return err
-		}
 		if kind == "issue" {
-			if err := m.cancelRuns("issue_id", id); err != nil {
-				return err
-			}
-			return m.scheduleDependents(id)
+			return m.deleteIssue(id, args)
 		}
-		return nil
+		return m.delete(table, id, args)
 	case "archive", "unarchive":
 		if kind == "project" && len(args) == 0 {
 			var archivedAt any
@@ -75,7 +71,53 @@ func (m *mutation) entity(kind, action string, args object) error {
 	return rejected("unknown mutation or unexpected arguments")
 }
 
+// Deleting a parent deletes its sub-issues with it.
+func (m *mutation) deleteIssue(id string, args object) error {
+	children, err := m.ids(`SELECT id FROM issues WHERE parent_id = ? AND deleted_at IS NULL ORDER BY id`, id)
+	if err != nil {
+		return err
+	}
+	for _, issue := range append([]string{id}, children...) {
+		if err := m.delete("issues", issue, args); err != nil {
+			return err
+		}
+		if err := m.cancelRuns("issue_id", issue); err != nil {
+			return err
+		}
+		if err := m.scheduleDependents(issue); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// blocked_by relations are written before the run check so a blocked issue never gets a run first.
+func takeBlockers(args object) ([]string, error) {
+	raw, ok := args["blocked_by"]
+	if !ok {
+		return nil, nil
+	}
+	delete(args, "blocked_by")
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil {
+		return nil, rejected("invalid blocked_by")
+	}
+	for _, id := range ids {
+		if !isID(id) {
+			return nil, rejected("invalid blocked_by")
+		}
+	}
+	return ids, nil
+}
+
 func (m *mutation) create(kind, table, id string, args object) error {
+	var blockers []string
+	if kind == "issue" {
+		var err error
+		if blockers, err = takeBlockers(args); err != nil {
+			return err
+		}
+	}
 	allowed := editable(kind)
 	if kind == "comment" {
 		allowed["issue_id"] = idField
@@ -114,6 +156,15 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		return err
 	}
 	if kind == "issue" {
+		for _, blocker := range blockers {
+			relation, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generate relation id: %w", err)
+			}
+			if err := m.addRelation(relation.String(), blocker, id, "blocks"); err != nil {
+				return err
+			}
+		}
 		return m.schedule("i.id = ?", id)
 	}
 	return nil

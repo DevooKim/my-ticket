@@ -50,6 +50,9 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 			return rejected("parent would create a cycle")
 		}
 	}
+	if err := m.checkHierarchy(id, values, old); err != nil {
+		return err
+	}
 	if err := m.validateAssignment(values, old); err != nil {
 		return err
 	}
@@ -69,6 +72,50 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 		}
 		values["number"] = number
 		return m.record("projects", project, "put")
+	}
+	return nil
+}
+
+// Sub-issues are one level deep and live in their parent's project.
+func (m *mutation) checkHierarchy(id string, values map[string]any, old *db.Issue) error {
+	project, parent := "", sql.NullString{}
+	if old != nil {
+		project, parent = old.ProjectID, old.ParentID
+	}
+	projectChanged, parentChanged := false, false
+	if value, ok := values["project_id"].(string); ok && value != project {
+		project, projectChanged = value, old != nil
+	}
+	if value, ok := values["parent_id"]; ok {
+		text, valid := value.(string)
+		parent, parentChanged = sql.NullString{String: text, Valid: valid}, true
+	}
+	if parent.Valid && (parentChanged || projectChanged) {
+		var parentProject string
+		var grandparent sql.NullString
+		err := m.tx.QueryRowContext(m.ctx, `SELECT project_id, parent_id FROM issues WHERE id = ?`, parent.String).Scan(&parentProject, &grandparent)
+		if err != nil {
+			return fmt.Errorf("read parent issue: %w", err)
+		}
+		if grandparent.Valid {
+			return rejected("sub-issues cannot have sub-issues")
+		}
+		if parentProject != project {
+			return rejected("a sub-issue must stay in its parent's project")
+		}
+	}
+	if old == nil || (!(parentChanged && parent.Valid) && !projectChanged) {
+		return nil
+	}
+	children, err := m.ids(`SELECT id FROM issues WHERE parent_id = ? AND deleted_at IS NULL LIMIT 1`, id)
+	if err != nil {
+		return err
+	}
+	if len(children) > 0 && parent.Valid && parentChanged {
+		return rejected("an issue with sub-issues cannot become a sub-issue")
+	}
+	if len(children) > 0 && projectChanged {
+		return rejected("an issue with sub-issues cannot change its project")
 	}
 	return nil
 }
