@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -24,8 +25,16 @@ func main() {
 		fmt.Println(string(hash))
 		return
 	}
-	fmt.Fprintln(os.Stderr, "Usage: mt password-hash (reads one line from stdin)")
-	if len(os.Args) > 1 && os.Args[1] != "--help" {
-		os.Exit(2)
+	if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--help" {
+		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | password-hash")
+		return
+	}
+	c, err := newCLI()
+	if err == nil {
+		err = c.run(context.Background(), os.Args[1:])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, strings.ReplaceAll(err.Error(), "\n", " "))
+		os.Exit(1)
 	}
 }

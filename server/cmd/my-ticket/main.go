@@ -91,6 +91,8 @@ func newRouter(conn *sql.DB, authenticator *auth.Auth) (*chi.Mux, huma.API) {
 		router.HandleFunc("/api/tokens/*", authenticator.Tokens)
 	}
 	schema := api.Register(router)
-	api.RegisterSync(router, schema, mtsync.New(conn))
+	store := mtsync.New(conn)
+	api.RegisterSync(router, schema, store)
+	api.RegisterV1(schema, store)
 	return router, schema
 }
