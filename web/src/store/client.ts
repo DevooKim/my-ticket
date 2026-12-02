@@ -1,6 +1,6 @@
 import { deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
 import {
-  applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, uuid7,
+  applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
 import { RunEvents } from './run-events'
@@ -100,7 +100,7 @@ export class LocalStore {
 
   private publish(next: Partial<Snapshot>, rowsChanged = false) {
     this.state = {
-      ...this.state, ...next, pending: this.outbox.size,
+      ...this.state, ...toastPatch(next), pending: this.outbox.size,
       rows: rowsChanged ? replay(this.base, this.outbox.values()) : this.state.rows,
     }
     for (const listener of this.listeners) listener()

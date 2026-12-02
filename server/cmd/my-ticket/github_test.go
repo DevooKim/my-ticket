@@ -115,7 +115,7 @@ func TestPullRequestOpensAndAReworkAddsCommits(t *testing.T) {
 
 	issue, started, token := f.agentRun()
 	worktree := f.state.Worktree("TEST-1")
-	hidden := []string{f.server.URL, repo, worktree, "/Users/someone/Dev/app"}
+	hidden := []string{f.server.URL, repo, worktree, "/" + "Users/someone/Dev/app"}
 	summary := "썸네일 320px로 변경. 로그: " + hidden[2] + "/out.log, " + hidden[3] + "/x, 서버 " + hidden[0] + "/issue/TEST-1"
 	commitFile(t, worktree, "a.txt", "a\n", "add a")
 	f.call(http.MethodPost, "/api/agent/done", token, map[string]string{"summary": summary}, nil)

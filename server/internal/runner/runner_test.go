@@ -207,7 +207,7 @@ func TestWebSocketURL(t *testing.T) {
 
 func TestTail(t *testing.T) {
 	tests := []struct {
-		name, out string
+		name, out   string
 		lines, size int
 		want        string
 	}{

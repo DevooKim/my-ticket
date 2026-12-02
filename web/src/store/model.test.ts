@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, openBlockers, rejectionText, relativeTime, replay, settle, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, openBlockers, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -124,4 +124,11 @@ test('inbox requests close their items before the server answers', () => {
   expect(open(replay(base, [pending('a', 'run.retry', { id: 'old' })]))).toEqual(['review', 'ask', 'dialog'])
   expect(open(replay(base, [pending('a', 'notice.resolve', { id: 'failed' })]))).toEqual(['review', 'ask', 'dialog'])
   expect(rejectionText('only the reviewer can approve')).toBe('확인자만 할 수 있습니다')
+})
+
+test('a failure toast after an info toast is not drawn as info', () => {
+  expect(toastPatch({ toast: 'GitHub에서 머지하세요', toastInfo: true })).toEqual({ toast: 'GitHub에서 머지하세요', toastInfo: true })
+  expect(toastPatch({ toast: '확인자만 할 수 있습니다' })).toEqual({ toast: '확인자만 할 수 있습니다', toastInfo: false })
+  expect(toastPatch({ toast: undefined, toastInfo: false })).toEqual({ toast: undefined, toastInfo: false })
+  expect(toastPatch({})).toEqual({})
 })

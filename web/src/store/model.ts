@@ -196,6 +196,11 @@ const rejections = new Map([
   ['github_repo is required to merge on GitHub', 'GitHub 저장소를 입력하세요'],
 ])
 
+// A toast is a failure unless its patch says it only informs, so a failure after an info toast is not drawn as one.
+export function toastPatch<T extends { toast?: string; toastInfo?: boolean }>(next: T): T {
+  return 'toast' in next && next.toastInfo === undefined ? { ...next, toastInfo: false } : next
+}
+
 export function rejectionText(error: string): string {
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
   if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
