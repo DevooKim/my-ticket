@@ -91,6 +91,11 @@ func (m *mutation) deleteIssue(id string, args object) error {
 	if err != nil {
 		return err
 	}
+	// Deleting the last open sub-issue wakes its reviewer bot like closing it does.
+	var open bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM issues c WHERE c.id = ? AND c.parent_id IS NOT NULL AND `+openChild+`)`, id).Scan(&open); err != nil {
+		return fmt.Errorf("check open sub-issue: %w", err)
+	}
 	for _, issue := range append([]string{id}, children...) {
 		if err := m.delete("issues", issue, args); err != nil {
 			return err
@@ -107,6 +112,9 @@ func (m *mutation) deleteIssue(id string, args object) error {
 		if err := m.scheduleDependents(issue); err != nil {
 			return err
 		}
+	}
+	if open {
+		return m.childClosed(id)
 	}
 	return nil
 }
