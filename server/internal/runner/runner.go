@@ -127,6 +127,11 @@ type session struct {
 	ctx     context.Context
 	mu      sync.Mutex
 	watches map[string]context.CancelFunc
+	// inputMu orders idle reports against delivered events: an idle stretch
+	// that began before news or an answer reached the terminal must not
+	// reach the server after it, or it undoes the run's resume.
+	inputMu sync.Mutex
+	inputs  map[string]uint64
 }
 
 func (r *Runner) session(ctx context.Context) (bool, error) {
@@ -149,7 +154,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	ws.SetReadLimit(1 << 20)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &session{r: r, ws: ws, base: ctx, ctx: sctx, watches: map[string]context.CancelFunc{}}
+	s := &session{r: r, ws: ws, base: ctx, ctx: sctx, watches: map[string]context.CancelFunc{}, inputs: map[string]uint64{}}
 	r.mu.Lock()
 	r.live = s
 	r.mu.Unlock()
@@ -413,6 +418,7 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 	defer timer.Stop()
 	var idle <-chan time.Time
 	reports := 0
+	var since uint64
 	stopIdle := func() {
 		timer.Stop()
 		idle = nil
@@ -424,8 +430,11 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 		case <-idle:
 			// The server decides: it ignores runs that wait for an answer
 			// or have called mt done, reminds once, then fails the run.
-			s.report(Message{T: TypeIdle, Run: run})
 			idle = nil
+			if !s.reportIdle(run, since) {
+				// Input arrived since the agent went idle; its next idle starts over.
+				continue
+			}
 			if reports++; reports < idleReports {
 				timer.Reset(s.r.IdleAfter)
 				idle = timer.C
@@ -462,6 +471,7 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 					stopIdle()
 				} else if worked && idle == nil {
 					reports = 0
+					since = s.inputSeen(run)
 					timer.Reset(s.r.IdleAfter)
 					idle = timer.C
 				}
@@ -477,6 +487,9 @@ func (s *session) unwatch(run string) {
 		cancel()
 		delete(s.watches, run)
 	}
+	s.inputMu.Lock()
+	delete(s.inputs, run)
+	s.inputMu.Unlock()
 }
 
 func (s *session) cancel(run string) {
@@ -511,8 +524,32 @@ func (s *session) deliver(run, body, event string) {
 		return
 	}
 	if event != "" {
+		// The runner's own nudge is not new input: the idle stretch it
+		// belongs to must still end the run if the agent ignores it.
+		s.inputMu.Lock()
+		s.inputs[run]++
 		s.report(Message{T: TypeDelivered, Run: run, Event: event})
+		s.inputMu.Unlock()
 	}
+}
+
+// inputSeen counts the news and answers delivered to a run's terminal.
+func (s *session) inputSeen(run string) uint64 {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	return s.inputs[run]
+}
+
+// reportIdle sends an idle report unless input was delivered after the idle
+// stretch began.
+func (s *session) reportIdle(run string, since uint64) bool {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	if s.inputs[run] != since {
+		return false
+	}
+	s.report(Message{T: TypeIdle, Run: run})
+	return true
 }
 
 // finish ends the agent's part and runs the finish steps in the background:

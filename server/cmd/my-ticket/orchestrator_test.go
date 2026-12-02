@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/brief"
@@ -212,6 +213,32 @@ func TestCancelingTheOrchestratorCancelsItsChildren(t *testing.T) {
 	f.mutate("run.cancel", map[string]any{"id": orch.ID})
 	f.waitState(parent, "canceled")
 	f.waitState(child, "canceled")
+}
+
+// The runner reports an idle agent twice per idle stretch. When news
+// resumes the orchestrator between the two, the second report is stale and
+// must not send the run back to waiting_children.
+func TestNewsAfterAnIdleReportKeepsTheOrchestratorRunning(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	// Wide enough that the news lands between the two reports.
+	f.idleAfter = 300 * time.Millisecond
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	address, token := orch.Terminal.String, f.runToken(orch.ID)
+	child := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+	runChild := f.waitState(child, "running")
+	f.endTurn(address)
+	f.waitState(parent, "waiting_children")
+
+	f.call(http.MethodPost, "/api/agent/ask", f.runToken(runChild.ID), map[string]string{"body": "정렬 기준?"}, nil, http.StatusNoContent)
+	f.heard(address, "하위 이슈 TEST-2 질문: 정렬 기준?")
+	f.waitState(parent, "running")
+	time.Sleep(2 * f.idleAfter)
+	if got := f.run(parent).State; got != "running" {
+		t.Fatalf("orchestrator %s after reading news", got)
+	}
 }
 
 // activities lists what an issue's timeline got: type, who, the sub-issue's key and the note.
