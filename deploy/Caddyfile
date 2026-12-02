@@ -1,0 +1,22 @@
+{
+	auto_https off
+
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:8080 {
+	@sensitivePaths path_regexp sensitivePaths (?i)(?:^|/)\.(?:env(?:[._-][^/]*)?|git|svn|hg|aws|ssh)(?:/|$)
+
+	handle @sensitivePaths {
+		respond 404
+	}
+
+	handle {
+		# Host and Origin pass through unchanged; the app compares them for login and WebSocket.
+		reverse_proxy app:8080
+	}
+}
