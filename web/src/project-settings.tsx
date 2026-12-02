@@ -6,6 +6,7 @@ import { Dot, colors, finishText } from './issue-ui'
 import { projectKeyProblem } from './project-key'
 import { BotSettings, ConcurrencySetting } from './settings-bots'
 import { RunnerSettings, TokenSettings } from './settings-access'
+import { NotificationSettings } from './settings-push'
 import { store, useRows, useStore } from './store/hooks'
 import { uuid7, type Project, type Row } from './store/model'
 
@@ -124,6 +125,7 @@ export function Settings({ projectId }: { projectId?: string }) {
     <RunnerSettings />
     <TokenSettings />
     <ConcurrencySetting />
+    <NotificationSettings />
     <section className="glass-panel settings-section">
       <h2>라벨</h2>
       <LabelForm />

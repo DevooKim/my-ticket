@@ -39,6 +39,8 @@ export default defineConfig({
         // Cyrillic and Vietnamese ranges are never used by this Korean/English UI, so they stay out of the install download.
         globIgnores: ['**/*-{cyrillic,cyrillic-ext,vietnamese}-*.woff2'],
         cleanupOutdatedCaches: true,
+        // Push and notification click handlers (SPEC §11) live in a plain script next to the generated worker.
+        importScripts: ['push-sw.js'],
       },
     }),
   ],

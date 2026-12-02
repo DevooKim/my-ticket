@@ -10,6 +10,7 @@ import { Inbox, NoticeList } from './inbox'
 import { IssuesLayout } from './issues-layout'
 import { Projects, ProjectView } from './projects'
 import { Settings } from './project-settings'
+import { watchOpenUrl } from './push'
 import { registerServiceWorker } from './pwa'
 import { SearchPage } from './search-page'
 import { viewTransition } from './transitions'
@@ -43,4 +44,5 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 void store.start()
 registerServiceWorker()
+watchOpenUrl(path => router.history.push(path))
 createRoot(root).render(<RouterProvider router={router} />)

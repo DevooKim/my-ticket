@@ -5,6 +5,7 @@ import { Button } from './components/ui/button'
 import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
+import { useAppBadge } from './push'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
 import { Shortcuts, type PaletteMode } from './shortcuts'
@@ -49,6 +50,8 @@ export function App() {
     const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help') }, 1500)
     return () => clearTimeout(timer)
   }, [ready])
+  // Before the first sync the list is empty, which would wipe the badge a push just set.
+  useAppBadge(ready ? count : undefined)
 
   if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
