@@ -63,6 +63,20 @@ func (a *Adapter) Deliver(_ context.Context, address, text string) error {
 	return nil
 }
 
+func (a *Adapter) Adopt(_ context.Context, address, run string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, err := a.get(address)
+	if err != nil {
+		return err
+	}
+	if !t.alive {
+		return errors.New("terminal has exited")
+	}
+	t.job.Run = run
+	return nil
+}
+
 func (a *Adapter) Cancel(_ context.Context, address string) error {
 	a.Exit(address)
 	return nil

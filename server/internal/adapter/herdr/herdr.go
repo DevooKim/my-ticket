@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +31,10 @@ type Adapter struct {
 	HC string
 	// Commands replaces an ADE's executable (runner.toml command.<ade>).
 	Commands map[string][]string
-	Log      *slog.Logger
+	// Tools is put first on the terminal's PATH so the agent finds `mt`.
+	// hc terminals take the core's environment, not the runner's.
+	Tools string
+	Log   *slog.Logger
 	// Retry is the first wait before following events again after hc
 	// stopped answering; it doubles up to MaxRetry.
 	Retry    time.Duration
@@ -117,6 +122,7 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	argv = withTools(a.Tools, argv)
 	args := []string{
 		"run", "--json", "--bg", "--no-parent", "--name", Name(job.Issue), "--cwd", job.Worktree,
 		"--label", "app=my-ticket", "--label", "issue=" + job.Issue, "--label", "run=" + job.Run, "--",
@@ -147,6 +153,38 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 		a.mu.Unlock()
 	}
 	return started.Address, nil
+}
+
+// withTools puts dir first on the PATH the ADE sees. A shell prepends it at
+// launch so the rest of the core's PATH stays; a command.<ade> that sets
+// PATH through env gets dir added there too, since env replaces it.
+func withTools(dir string, argv []string) []string {
+	if dir == "" {
+		return argv
+	}
+	argv = slices.Clone(argv)
+	if len(argv) > 0 && filepath.Base(argv[0]) == "env" {
+		for i := 1; i < len(argv) && strings.Contains(argv[i], "="); i++ {
+			if value, ok := strings.CutPrefix(argv[i], "PATH="); ok {
+				argv[i] = "PATH=" + dir + string(filepath.ListSeparator) + value
+			}
+		}
+	}
+	return append([]string{"/bin/sh", "-c", `PATH="$0${PATH:+:$PATH}"; export PATH; exec "$@"`, dir}, argv...)
+}
+
+// Adopt relabels the terminal so `hc events --label run=<run>` follows it.
+func (a *Adapter) Adopt(ctx context.Context, terminal, run string) error {
+	var info terminalInfo
+	out, err := a.call(ctx, "get", "--json", "--", terminal)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(out, &info) != nil || info.State != "live" {
+		return fmt.Errorf("hc get: terminal %s is not live", terminal)
+	}
+	_, err = a.call(ctx, "label", "--json", "--", terminal, "run="+run)
+	return err
 }
 
 // Deliver pastes text into the terminal and submits it. hc refuses while

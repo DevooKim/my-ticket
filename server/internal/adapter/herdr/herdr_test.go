@@ -83,24 +83,34 @@ var job = adapter.Job{
 }
 
 func TestStart(t *testing.T) {
+	const wrap = `PATH="$0${PATH:+:$PATH}"; export PATH; exec "$@"`
 	tests := []struct {
-		name string
-		job  func(adapter.Job) adapter.Job
-		argv []string
+		name  string
+		job   func(adapter.Job) adapter.Job
+		argv  []string
+		tools string
 	}{
 		{"claude with model and effort", func(j adapter.Job) adapter.Job { return j },
-			[]string{"claude", "--permission-mode", "auto", "--model", "opus", "--effort", "high", "MY-7 Say hi\n\nAnswer in one line."}},
+			[]string{"claude", "--permission-mode", "auto", "--model", "opus", "--effort", "high", "MY-7 Say hi\n\nAnswer in one line."}, ""},
 		{"claude without model and effort", func(j adapter.Job) adapter.Job { j.Model, j.Effort = "", ""; return j },
-			[]string{"claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}},
+			[]string{"claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}, ""},
 		{"pi through its configured command", func(j adapter.Job) adapter.Job {
 			j.ADE, j.Model, j.Message = "pi", "openai/gpt", "MY-7 Say hi"
 			return j
 		},
-			[]string{"env", "PATH=/opt/node/bin", "/opt/node/bin/pi", "--model", "openai/gpt:high", "MY-7 Say hi"}},
+			[]string{"env", "PATH=/opt/node/bin", "/opt/node/bin/pi", "--model", "openai/gpt:high", "MY-7 Say hi"}, ""},
+		{"mt folder first on the core's PATH", func(j adapter.Job) adapter.Job { j.Model, j.Effort = "", ""; return j },
+			[]string{"/bin/sh", "-c", wrap, "/opt/mt", "claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}, "/opt/mt"},
+		{"mt folder also in a PATH that env replaces", func(j adapter.Job) adapter.Job {
+			j.ADE, j.Model, j.Effort, j.Message = "pi", "", "", "MY-7 Say hi"
+			return j
+		},
+			[]string{"/bin/sh", "-c", wrap, "/opt/mt", "env", "PATH=/opt/mt:/opt/node/bin", "/opt/node/bin/pi", "MY-7 Say hi"}, "/opt/mt"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			hc, a := newFake(t)
+			a.Tools = tt.tools
 			hc.set("run.out", `{"address":"t42","agent":"claude","name":"mt-my-7","state":"live","turn":0}`)
 			address, err := a.Start(t.Context(), tt.job(job))
 			if err != nil || address != "t42" {
@@ -341,4 +351,26 @@ func TestFirstMessageNotSent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAdopt(t *testing.T) {
+	t.Run("live terminal is relabeled", func(t *testing.T) {
+		hc, a := newFake(t)
+		hc.set("get.out", `{"address":"t42","state":"live","status":{"state":"idle"}}`)
+		if err := a.Adopt(t.Context(), "t42", "0193a000-0000-7000-8000-000000000002"); err != nil {
+			t.Fatal(err)
+		}
+		calls := hc.calls()
+		want := []string{"label", "--json", "--", "t42", "run=0193a000-0000-7000-8000-000000000002"}
+		if len(calls) != 2 || !slices.Equal(calls[1], want) {
+			t.Fatalf("calls %q", calls)
+		}
+	})
+	t.Run("finished terminal is refused", func(t *testing.T) {
+		hc, a := newFake(t)
+		hc.set("get.out", `{"address":"t42","state":"finished"}`)
+		if err := a.Adopt(t.Context(), "t42", job.Run); err == nil || !slices.Equal(hc.commands(), []string{"get"}) {
+			t.Fatalf("adopt finished: %v %q", err, hc.commands())
+		}
+	})
 }

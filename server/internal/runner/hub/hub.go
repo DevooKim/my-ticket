@@ -194,6 +194,16 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		if !live {
 			continue
 		}
+		if r.state == "canceled" {
+			// A rework keeps the terminal; its start takes it over.
+			kept, err := mutate.HandedOver(ctx, h.conn, r.id)
+			if err != nil {
+				return err
+			}
+			if kept {
+				continue
+			}
+		}
 		if r.state != "finishing" {
 			s.holds(r.id, false)
 			if err := s.send(runner.Message{T: runner.TypeCancel, Run: r.id}); err != nil {
@@ -219,16 +229,20 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 }
 
 func (h *Hub) dispatch(ctx context.Context, sessions []*session) error {
-	rows, err := h.conn.QueryContext(ctx, `SELECT r.id, r.ade, i.project_id FROM runs r JOIN issues i ON i.id = r.issue_id
+	// A later attempt goes back to the runner that holds the issue's worktree.
+	rows, err := h.conn.QueryContext(ctx, `SELECT r.id, r.ade, i.project_id, COALESCE((SELECT o.runner_id FROM runs o
+		WHERE o.issue_id = r.issue_id AND o.attempt < r.attempt AND o.runner_id IS NOT NULL AND o.deleted_at IS NULL
+		ORDER BY o.attempt DESC LIMIT 1), '')
+		FROM runs r JOIN issues i ON i.id = r.issue_id
 		WHERE r.state = 'starting' AND r.runner_id IS NULL AND r.deleted_at IS NULL ORDER BY r.created_at, r.id`)
 	if err != nil {
 		return fmt.Errorf("read starting runs: %w", err)
 	}
-	type pending struct{ id, ade, project string }
+	type pending struct{ id, ade, project, previous string }
 	var list []pending
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.id, &p.ade, &p.project); err != nil {
+		if err := rows.Scan(&p.id, &p.ade, &p.project, &p.previous); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan starting run: %w", err)
 		}
@@ -253,6 +267,10 @@ func (h *Hub) dispatch(ctx context.Context, sessions []*session) error {
 			continue
 		}
 		target := candidates[0]
+		if i := slices.IndexFunc(candidates, func(s *session) bool { return s.runner == p.previous }); i >= 0 {
+			candidates = []*session{candidates[i]}
+			target = candidates[0]
+		}
 		for _, s := range candidates {
 			var found int
 			err := h.conn.QueryRowContext(ctx, `SELECT 1 FROM project_repos WHERE project_id = ? AND runner_id = ? AND deleted_at IS NULL`,
@@ -296,6 +314,10 @@ func (h *Hub) start(ctx context.Context, s *session, run string) error {
 		return nil
 	}
 	s.holds(run, true)
+	if job.Resume != nil {
+		// The new run owns the terminal from here; the old one needs no cancel.
+		s.holds(job.Resume.Run, false)
+	}
 	// A lost start is recovered by the next hello, which reports what the runner holds.
 	if err := s.send(runner.Message{T: runner.TypeStart, Run: run, Job: wireJob(job), Token: token}); err != nil {
 		h.Log.WarnContext(ctx, "start run on runner", "run", run, "error", err)
@@ -304,10 +326,15 @@ func (h *Hub) start(ctx context.Context, s *session, run string) error {
 }
 
 func wireJob(job mutate.Job) *runner.Job {
+	var resume *runner.Resume
+	if job.Resume != nil {
+		resume = &runner.Resume{Run: job.Resume.Run, Terminal: job.Resume.Terminal}
+	}
 	return &runner.Job{
 		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
 		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt,
 		Branch: job.Branch, BaseBranch: job.BaseBranch, Repo: job.Repo, Brief: job.Brief,
+		Resume: resume,
 	}
 }
 
@@ -496,12 +523,23 @@ func (h *Hub) hello(ctx context.Context, s *session, msg runner.Message) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate runner runs: %w", err)
 	}
+	kept := map[string]bool{}
+	for _, r := range list {
+		if r.state == "canceled" {
+			if kept[r.id], err = mutate.HandedOver(ctx, h.conn, r.id); err != nil {
+				return err
+			}
+		}
+	}
 	known := map[string]bool{}
 	for _, r := range list {
 		known[r.id] = true
 		terminal, held := reported[r.id]
 		mine := r.owner.String == s.runner
 		switch {
+		case held && mine && r.state == "canceled" && kept[r.id]:
+			// Its terminal waits for the rework that takes it over.
+			s.holds(r.id, true)
 		case held && (!mine || r.state == "succeeded" || r.state == "failed" || r.state == "canceled"):
 			// Ended (or moved) while the runner was away: let it clean up.
 			if err := s.send(runner.Message{T: runner.TypeCancel, Run: r.id}); err != nil {

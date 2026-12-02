@@ -25,6 +25,15 @@ func NotImplementedFinish(context.Context, Job, string) error {
 	return errors.New("머지 단계 미구현")
 }
 
+// ReviewFinish merges an approved run (finish `review`, SPEC §8.6). The
+// merge and deploy finish modes come with MY-46.
+func ReviewFinish(ctx context.Context, job Job, worktree string) error {
+	if job.Brief.Finish != "review" {
+		return NotImplementedFinish(ctx, job, worktree)
+	}
+	return Merge(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
+}
+
 // Runner holds one runner's settings. Zero durations take the SPEC defaults.
 type Runner struct {
 	URL     string
@@ -69,7 +78,7 @@ func (r *Runner) defaults() {
 		r.Log = slog.Default()
 	}
 	if r.Finish == nil {
-		r.Finish = NotImplementedFinish
+		r.Finish = ReviewFinish
 	}
 }
 
@@ -236,6 +245,9 @@ func (s *session) start(job Job, token string) {
 		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
 	}
 	worktree := r.State.Worktree(job.Issue)
+	if job.Resume != nil && s.resume(job, token, worktree) {
+		return
+	}
 	if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" {
 		// The server re-sent a start it could not confirm; keep the live terminal.
 		file.Token, file.URL = token, r.URL
@@ -278,6 +290,45 @@ func (s *session) start(job Job, token string) {
 	r.Log.Info("run started", "run", job.Run, "issue", job.Issue, "terminal", terminal)
 	s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: terminal})
 	s.watch(job.Run, terminal, true)
+}
+
+// resume continues a rework in the previous attempt's terminal (SPEC §8.6):
+// the new run takes over the terminal and the change request is typed into
+// it. It returns false when the terminal is gone and a new one must start.
+func (s *session) resume(job Job, token, worktree string) bool {
+	r := s.r
+	old := job.Resume
+	// The old run's token is revoked; mt must find only the new run's file.
+	s.unwatch(old.Run)
+	if err := r.State.Remove(old.Run); err != nil {
+		r.Log.Warn("remove run file", "run", old.Run, "error", err)
+	}
+	if err := r.Adapter.Adopt(s.ctx, old.Terminal, job.Run); err != nil {
+		r.Log.Info("previous terminal not reusable", "run", job.Run, "terminal", old.Terminal, "error", err)
+		// Its name must be free for the new terminal.
+		if err := r.Adapter.Cancel(s.ctx, old.Terminal); err != nil {
+			r.Log.Warn("cancel previous terminal", "run", job.Run, "error", err)
+		}
+		return false
+	}
+	file := RunFile{
+		Run: job.Run, Issue: job.Issue, URL: r.URL, Token: token, Repo: job.Repo,
+		Worktree: worktree, Branch: job.Branch, BaseBranch: job.BaseBranch, Terminal: old.Terminal,
+	}
+	if err := r.State.Save(file); err != nil {
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "상태 파일 쓰기 실패: " + err.Error()})
+		return true
+	}
+	// Running first: the agent may call mt done as soon as it reads the request.
+	s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: old.Terminal})
+	s.watch(job.Run, old.Terminal, false)
+	if err := r.Adapter.Deliver(s.ctx, old.Terminal, brief.Rework(job.Brief.Feedback)); err != nil {
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "전달 실패: " + err.Error()})
+		s.cancel(job.Run)
+		return true
+	}
+	r.Log.Info("run resumed", "run", job.Run, "issue", job.Issue, "terminal", old.Terminal)
+	return true
 }
 
 // FirstMessage assembles the agent's first prompt; it is the same for every ADE.
@@ -427,12 +478,19 @@ func (s *session) deliver(run, body, event string) {
 }
 
 func (s *session) finish(job Job) {
+	// The agent's part is over; its terminal must not touch the worktree
+	// while it is merged and removed.
+	s.unwatch(job.Run)
+	if file, err := s.r.State.Load(job.Run); err == nil && file.Terminal != "" {
+		if err := s.r.Adapter.Cancel(s.ctx, file.Terminal); err != nil {
+			s.r.Log.Warn("cancel terminal", "run", job.Run, "error", err)
+		}
+	}
 	if err := s.r.Finish(s.ctx, job, s.r.State.Worktree(job.Issue)); err != nil {
 		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
 	} else {
 		s.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
 	}
-	s.unwatch(job.Run)
 	if err := s.r.State.Remove(job.Run); err != nil {
 		s.r.Log.Warn("remove run file", "run", job.Run, "error", err)
 	}

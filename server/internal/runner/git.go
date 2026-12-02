@@ -3,6 +3,8 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,4 +104,76 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 		return "워크트리 만들기 실패: " + err.Error()
 	}
 	return ""
+}
+
+// Merge joins a run branch into its base with a merge commit (SPEC §8.6),
+// then removes the run worktree and branch. On a conflict nothing is merged
+// and the worktree stays. It never pushes and never switches the branch of
+// a checkout.
+func Merge(ctx context.Context, repo, worktree, branch, base string) error {
+	if branch == "" || base == "" {
+		return errors.New("브랜치 정보 없음")
+	}
+	if changes, err := git(ctx, worktree, "status", "--porcelain", "--untracked-files=all"); err != nil {
+		return fmt.Errorf("워크트리 확인 실패: %w", err)
+	} else if changes != "" {
+		return errors.New("워크트리에 커밋하지 않은 변경 있음")
+	}
+	target, temporary, err := baseCheckout(ctx, repo, worktree, base)
+	if err != nil {
+		return err
+	}
+	if temporary {
+		defer func() { _, _ = git(context.WithoutCancel(ctx), repo, "worktree", "remove", "--force", target) }()
+	}
+	if changes, err := git(ctx, target, "status", "--porcelain", "--untracked-files=no"); err != nil {
+		return fmt.Errorf("기준 브랜치 확인 실패: %w", err)
+	} else if changes != "" {
+		return errors.New("기준 브랜치 " + base + "에 커밋하지 않은 변경 있음: " + target)
+	}
+	if _, err := git(ctx, target, "merge", "--no-ff", "--no-edit", branch); err != nil {
+		conflicts, _ := git(ctx, target, "diff", "--name-only", "--diff-filter=U")
+		_, _ = git(ctx, target, "merge", "--abort")
+		if conflicts != "" {
+			return errors.New("머지 충돌: " + strings.Join(strings.Fields(conflicts), ", "))
+		}
+		return fmt.Errorf("머지 실패: %w", err)
+	}
+	if _, err := git(ctx, repo, "worktree", "remove", "--force", worktree); err != nil {
+		return fmt.Errorf("머지했지만 워크트리 정리 실패: %w", err)
+	}
+	if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
+		return fmt.Errorf("머지했지만 브랜치 정리 실패: %w", err)
+	}
+	return nil
+}
+
+// baseCheckout finds the checkout that has base checked out, other than the
+// run worktree. Without one, it adds a temporary worktree next to the run's.
+func baseCheckout(ctx context.Context, repo, worktree, base string) (string, bool, error) {
+	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", false, fmt.Errorf("워크트리 목록 실패: %w", err)
+	}
+	run := resolved(worktree)
+	path := ""
+	for line := range strings.SplitSeq(list, "\n") {
+		if value, ok := strings.CutPrefix(line, "worktree "); ok {
+			path = value
+		} else if line == "branch refs/heads/"+base && resolved(path) != run {
+			return path, false, nil
+		}
+	}
+	temp := worktree + ".merge"
+	_, _ = git(ctx, repo, "worktree", "remove", "--force", temp)
+	if err := os.RemoveAll(temp); err != nil {
+		return "", false, fmt.Errorf("임시 워크트리 정리 실패: %w", err)
+	}
+	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
+		return "", false, errors.New("기준 브랜치 없음: " + base)
+	}
+	if _, err := git(ctx, repo, "worktree", "add", temp, base); err != nil {
+		return "", false, fmt.Errorf("임시 워크트리 만들기 실패: %w", err)
+	}
+	return temp, true, nil
 }

@@ -73,6 +73,14 @@ type Job struct {
 	Repo        string `json:"repo"`
 	// Brief is what the runner assembles the first message from.
 	Brief brief.Brief `json:"brief"`
+	// Resume is set for a rework that continues in the previous attempt's terminal.
+	Resume *Resume `json:"resume,omitempty"`
+}
+
+// Resume names the previous attempt and the terminal its rework takes over.
+type Resume struct {
+	Run      string `json:"run"`
+	Terminal string `json:"terminal"`
 }
 
 var (
@@ -82,5 +90,6 @@ var (
 
 // Server values become file and directory names, so they are checked first.
 func validJob(job *Job) bool {
-	return job != nil && runID.MatchString(job.Run) && issueKey.MatchString(job.Issue)
+	return job != nil && runID.MatchString(job.Run) && issueKey.MatchString(job.Issue) &&
+		(job.Resume == nil || (runID.MatchString(job.Resume.Run) && job.Resume.Terminal != ""))
 }

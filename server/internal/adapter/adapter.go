@@ -43,6 +43,9 @@ type Adapter interface {
 	Deliver(ctx context.Context, terminal, text string) error
 	// Cancel stops the agent and closes its terminal.
 	Cancel(ctx context.Context, terminal string) error
+	// Adopt hands a live terminal to another run of the same issue (a
+	// rework), so Watch(run) follows it. It fails if the terminal is gone.
+	Adopt(ctx context.Context, terminal, run string) error
 	// Watch reports state changes of run's terminal until ctx ends or the
 	// terminal exits. A terminal that is already gone yields Exited at once;
 	// Exited is never sent while the tool cannot confirm the terminal is gone.

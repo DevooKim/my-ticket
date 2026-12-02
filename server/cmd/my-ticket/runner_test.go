@@ -222,7 +222,8 @@ type finishCall struct {
 	worktree string
 }
 
-// startRunner runs a runner until the returned stop is called.
+// startRunner runs a runner until the returned stop is called. A nil
+// finished keeps the runner's real finish steps.
 func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) func() {
 	f.t.Helper()
 	r := &runner.Runner{
@@ -230,10 +231,12 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		State: f.state, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		IdleAfter: idleAfter,
-		Finish: func(_ context.Context, job runner.Job, worktree string) error {
+	}
+	if finished != nil {
+		r.Finish = func(_ context.Context, job runner.Job, worktree string) error {
 			finished <- finishCall{job, worktree}
 			return nil
-		},
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
