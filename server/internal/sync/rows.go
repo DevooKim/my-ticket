@@ -47,7 +47,7 @@ func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]jso
 		return nil, fmt.Errorf("read %s: %w", entity, err)
 	}
 	defer rows.Close()
-	columns, err := rows.Columns()
+	columns, err := rows.ColumnTypes()
 	if err != nil {
 		return nil, fmt.Errorf("read %s columns: %w", entity, err)
 	}
@@ -64,10 +64,14 @@ func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]jso
 		}
 		for i, col := range columns {
 			value := values[i]
-			if entity == "settings" && col == "value" {
+			if entity == "settings" && col.Name() == "value" {
 				value = json.RawMessage(value.(string))
+			} else if col.DatabaseTypeName() == "BOOLEAN" {
+				if n, ok := value.(int64); ok {
+					value = n != 0
+				}
 			}
-			row[col] = value
+			row[col.Name()] = value
 		}
 		data, err := json.Marshal(row)
 		if err != nil {

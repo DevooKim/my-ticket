@@ -139,10 +139,45 @@ func TestMutationReplayAndPatches(t *testing.T) {
 	}
 }
 
+func TestConcurrentMutationReplay(t *testing.T) {
+	conn, router := syncFixture(t)
+	project, _, seq := setupIssue(t, router)
+	issue := id(t)
+	req := request(t, "issue.create", map[string]any{"id": issue, "project_id": project, "title": "Concurrent replay"})
+	service := mutate.New(mtsync.New(conn))
+	type response struct {
+		result mutate.Result
+		err    error
+	}
+	start := make(chan struct{})
+	responses := make(chan response, 4)
+	for range cap(responses) {
+		go func() {
+			<-start
+			result, err := service.Apply(t.Context(), req)
+			responses <- response{result, err}
+		}()
+	}
+	close(start)
+	for range cap(responses) {
+		got := <-responses
+		if got.err != nil || got.result != (mutate.Result{ID: req.ID, OK: true, Seq: seq + 2}) {
+			t.Errorf("concurrent replay: %+v", got)
+		}
+	}
+	p, err := db.New(conn).GetProject(t.Context(), project)
+	if err != nil || p.NextNumber != 3 {
+		t.Fatalf("number allocated more than once: %+v %v", p, err)
+	}
+}
+
 func TestSyncEntityLifecycle(t *testing.T) {
-	_, router := syncFixture(t)
+	conn, router := syncFixture(t)
 	project, issue, _ := setupIssue(t, router)
-	label, link, comment := id(t), id(t), id(t)
+	label, link, comment, runner, repo := id(t), id(t), id(t), id(t), id(t)
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO runners (id, name, tool, ades, version) VALUES (?, 'Fake runner', 'herdr', '[]', 'test')`, runner); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name       string
 		args       map[string]any
@@ -151,6 +186,8 @@ func TestSyncEntityLifecycle(t *testing.T) {
 		{"project.update", map[string]any{"id": project, "patch": map[string]any{"push_after_merge": true}}, "projects", "put"},
 		{"project.archive", map[string]any{"id": project}, "projects", "put"},
 		{"project.unarchive", map[string]any{"id": project}, "projects", "put"},
+		{"project.repo.set", map[string]any{"id": repo, "project_id": project, "runner_id": runner, "path": "fake/repo"}, "project_repos", "put"},
+		{"project.repo.remove", map[string]any{"id": repo}, "project_repos", "delete"},
 		{"label.create", map[string]any{"id": label, "name": "Fake", "color": "blue"}, "labels", "put"},
 		{"label.update", map[string]any{"id": label, "patch": map[string]any{"color": "red"}}, "labels", "put"},
 		{"label.attach", map[string]any{"id": link, "issue_id": issue, "label_id": label}, "issue_labels", "put"},

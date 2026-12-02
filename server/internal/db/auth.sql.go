@@ -60,13 +60,18 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const getAPIToken = `-- name: GetAPIToken :one
-SELECT id, hash, deleted_at FROM api_tokens WHERE id = ?
+SELECT id, hash, deleted_at, actor_id FROM api_tokens WHERE id = ?
 `
 
 func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) {
 	row := q.db.QueryRowContext(ctx, getAPIToken, id)
 	var i ApiToken
-	err := row.Scan(&i.ID, &i.Hash, &i.DeletedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Hash,
+		&i.DeletedAt,
+		&i.ActorID,
+	)
 	return i, err
 }
 

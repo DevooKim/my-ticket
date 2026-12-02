@@ -29,6 +29,7 @@ type ApiToken struct {
 	ID        string
 	Hash      []byte
 	DeletedAt sql.NullString
+	ActorID   sql.NullString
 }
 
 type Attachment struct {

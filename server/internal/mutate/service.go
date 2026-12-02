@@ -13,20 +13,15 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	mtsync "my-ticket/server/internal/sync"
 )
 
 const SeedActorID = "01938240-6c00-7000-8000-000000000001"
 
-type actorKey struct{}
-
-func WithActor(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, actorKey{}, id)
-}
-
 func actorID(ctx context.Context) string {
-	if id, ok := ctx.Value(actorKey{}).(string); ok && id != "" {
+	if id := auth.ActorID(ctx); id != "" {
 		return id
 	}
 	return SeedActorID
