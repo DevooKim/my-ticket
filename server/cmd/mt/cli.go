@@ -308,6 +308,9 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	if p[0] == "runner" {
 		return c.runnerCommand(ctx, p, opts, jsonOut)
 	}
+	if agentCommands[p[0]] {
+		return c.agent(ctx, p, opts, jsonOut)
+	}
 	cfg, err := c.load()
 	if err != nil {
 		return err

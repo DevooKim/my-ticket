@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/runner"
+)
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+func TestAgentCommands(t *testing.T) {
+	var mu sync.Mutex
+	var requests []string
+	revoked := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		if revoked || r.Header.Get("Authorization") != "Bearer run-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		requests = append(requests, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/agent/context":
+			_ = json.NewEncoder(w).Encode(brief.Brief{
+				Issue:    brief.Issue{Key: "TEST-1", Title: "정렬 추가", Status: "in_progress"},
+				Parent:   &brief.Issue{Key: "TEST-0", Title: "목록 개선", Status: "in_progress"},
+				Siblings: []brief.Issue{{Key: "TEST-2", Title: "캐시 추가", Status: "todo"}},
+				Role:     "worker", Finish: "review",
+			})
+		case "/api/agent/done":
+			_, _ = io.WriteString(w, `{"state":"reviewing"}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+
+	// The runner's state folder is not the default one; mt finds it from the path.
+	stateDir := t.TempDir()
+	state := runner.State{Dir: stateDir}
+	worktree := state.Worktree("TEST-1")
+	if err := os.MkdirAll(filepath.Join(worktree, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, worktree, "init", "-q", "-b", "main")
+	git(t, worktree, "commit", "-q", "--allow-empty", "-m", "init")
+	run := "0193a000-0000-7000-8000-000000000001"
+	if err := state.Save(runner.RunFile{Run: run, Issue: "TEST-1", URL: server.URL, Token: "run-token", Worktree: worktree}); err != nil {
+		t.Fatal(err)
+	}
+	c, out := runnerCLI(t, server)
+	ctx := context.Background()
+
+	// Outside a worktree the agent is told so, before anything is sent.
+	t.Chdir(t.TempDir())
+	if err := c.run(ctx, []string{"log", "action", "x"}); err == nil || !strings.Contains(err.Error(), "워크트리 밖") {
+		t.Fatalf("outside a worktree: %v", err)
+	}
+	out.Reset()
+	if err := c.run(ctx, []string{"skill"}); err != nil || out.String() != brief.Skill {
+		t.Fatalf("skill: %v %q", err, out.String())
+	}
+
+	t.Chdir(filepath.Join(worktree, "src"))
+	for _, tt := range []struct {
+		args    []string
+		request string
+		output  string
+	}{
+		{[]string{"log", "thought", "목록 API부터 본다"}, `POST /api/agent/log {"body":"목록 API부터 본다","type":"thought"}`, "기록함"},
+		{[]string{"log", "action", "정렬 함수 추가"}, `POST /api/agent/log {"body":"정렬 함수 추가","type":"action"}`, "기록함"},
+		{[]string{"ask", "정렬 기준?"}, `POST /api/agent/ask {"body":"정렬 기준?"}`, "턴을 끝내고 기다린다"},
+		{[]string{"context"}, `GET /api/agent/context `, "## 형제 이슈\n- TEST-2 캐시 추가 [할 일]"},
+	} {
+		out.Reset()
+		mu.Lock()
+		requests = nil
+		mu.Unlock()
+		if err := c.run(ctx, tt.args); err != nil {
+			t.Fatalf("%v: %v", tt.args, err)
+		}
+		mu.Lock()
+		got := strings.Join(requests, "\n")
+		mu.Unlock()
+		if got != tt.request || !strings.Contains(out.String(), tt.output) {
+			t.Fatalf("%v: request %q output %q", tt.args, got, out.String())
+		}
+	}
+	for _, args := range [][]string{{"log", "result", "x"}, {"done"}, {"ask"}, {"done", "--summary", "s", "--force", "x"}} {
+		if err := c.run(ctx, args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+
+	// mt done refuses uncommitted work and says what to do; nothing reaches the server.
+	if err := os.WriteFile(filepath.Join(worktree, "src", "sort.go"), []byte("package src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	requests = nil
+	mu.Unlock()
+	err := c.run(ctx, []string{"done", "--summary", "정렬 추가"})
+	if err == nil || !strings.Contains(err.Error(), "커밋하지 않은 변경") || !strings.Contains(err.Error(), "src/sort.go") || !strings.Contains(err.Error(), "커밋") {
+		t.Fatalf("uncommitted done: %v", err)
+	}
+	if len(requests) != 0 {
+		t.Fatalf("refused done reached the server: %q", requests)
+	}
+	git(t, worktree, "add", ".")
+	git(t, worktree, "commit", "-q", "-m", "add sort")
+	out.Reset()
+	if err := c.run(ctx, []string{"done", "--summary", "정렬 추가"}); err != nil || !strings.Contains(out.String(), "완료로 알림") {
+		t.Fatalf("done: %v %q", err, out.String())
+	}
+	if requests[0] != `POST /api/agent/done {"summary":"정렬 추가"}` {
+		t.Fatalf("done request %q", requests)
+	}
+
+	// After the run ends its token is gone.
+	mu.Lock()
+	revoked = true
+	mu.Unlock()
+	if err := c.run(ctx, []string{"log", "action", "x"}); err == nil || !strings.Contains(err.Error(), "실행이 이미 끝났다") {
+		t.Fatalf("ended run: %v", err)
+	}
+}
