@@ -311,8 +311,12 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	if agentCommands[p[0]] {
 		return c.agent(ctx, p, opts, jsonOut)
 	}
-	cfg, err := c.load()
-	if err != nil {
+	// Inside a run's worktree the bot acts as itself (SPEC §8.7): what it
+	// creates is the bot's, and it reviews the sub-issues it makes.
+	var cfg config
+	if file, findErr := c.findRun(); findErr == nil {
+		cfg = config{URL: file.URL, Token: file.Token}
+	} else if cfg, err = c.load(); err != nil {
 		return err
 	}
 	if !validURL(cfg.URL) {
@@ -399,6 +403,19 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		method = "POST"
 		path = "/api/v1/issues/" + url.PathEscape(p[1]) + "/comments"
 		body = map[string]string{"body": p[2]}
+	case p[0] == "approve" || p[0] == "rework" || p[0] == "answer":
+		n = 3
+		usage := map[string]string{"approve": "mt approve KEY", "rework": `mt rework KEY "의견"`, "answer": `mt answer KEY "답"`}[p[0]]
+		if p[0] == "approve" {
+			n = 2
+		} else if len(p) == n {
+			body = map[string]string{"body": p[2]}
+		}
+		if len(p) != n || p[0] != "approve" && strings.TrimSpace(p[2]) == "" {
+			return errors.New("사용법: " + usage)
+		}
+		method = "POST"
+		path = "/api/v1/issues/" + url.PathEscape(p[1]) + "/" + p[0]
 	case len(p) >= 2 && p[0] == "bot" && p[1] == "list":
 		n = 2
 		path = "/api/sync/bootstrap"
@@ -453,6 +470,15 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		enc := json.NewEncoder(c.out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
+	}
+	// A reviewer bot reads these, so they follow the first message's Korean.
+	if text, ok := map[string]string{
+		"approve": "승인함. 러너가 하위 브랜치를 머지한다.",
+		"rework":  "수정 요청함. 같은 브랜치에서 다시 일한다.",
+		"answer":  "답함. 답이 그 터미널에 들어간다.",
+	}[p[0]]; ok {
+		_, err = fmt.Fprintln(c.out, p[1]+" "+text)
+		return err
 	}
 	return c.printHuman(data)
 }

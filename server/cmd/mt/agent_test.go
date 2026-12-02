@@ -50,6 +50,8 @@ func TestAgentCommands(t *testing.T) {
 			})
 		case "/api/agent/done":
 			_, _ = io.WriteString(w, `{"state":"reviewing"}`)
+		case "/api/v1/issues":
+			_, _ = io.WriteString(w, `{"key":"TEST-2","title":"정렬 화면","status":"todo"}`)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -105,6 +107,38 @@ func TestAgentCommands(t *testing.T) {
 		mu.Unlock()
 		if got != tt.request || !strings.Contains(out.String(), tt.output) {
 			t.Fatalf("%v: request %q output %q", tt.args, got, out.String())
+		}
+	}
+	// Board commands in a run act as the run's bot, without mt login: a
+	// sub-issue it makes is reviewed by it, and it approves, reworks and answers.
+	for _, tt := range []struct {
+		args    []string
+		request string
+		output  string
+	}{
+		{[]string{"issue", "create", "--project", "TEST", "--parent", "TEST-1", "--title", "정렬 화면", "--assign", "worker", "--model", "sonnet", "--blocked-by", "TEST-3"},
+			`POST /api/v1/issues {"assign_model":"sonnet","assignee_id":"worker","blocked_by":["TEST-3"],"parent_id":"TEST-1","project_id":"TEST","title":"정렬 화면"}`, "TEST-2"},
+		{[]string{"approve", "TEST-2"}, `POST /api/v1/issues/TEST-2/approve `, "TEST-2 승인함"},
+		{[]string{"rework", "TEST-2", "빈 목록도 처리"}, `POST /api/v1/issues/TEST-2/rework {"body":"빈 목록도 처리"}`, "TEST-2 수정 요청함"},
+		{[]string{"answer", "TEST-2", "생성일 기준"}, `POST /api/v1/issues/TEST-2/answer {"body":"생성일 기준"}`, "TEST-2 답함"},
+	} {
+		out.Reset()
+		mu.Lock()
+		requests = nil
+		mu.Unlock()
+		if err := c.run(ctx, tt.args); err != nil {
+			t.Fatalf("%v: %v", tt.args, err)
+		}
+		mu.Lock()
+		got := strings.Join(requests, "\n")
+		mu.Unlock()
+		if got != tt.request || !strings.Contains(out.String(), tt.output) {
+			t.Fatalf("%v: request %q output %q", tt.args, got, out.String())
+		}
+	}
+	for _, args := range [][]string{{"approve"}, {"rework", "TEST-2"}, {"rework", "TEST-2", " "}, {"answer", "TEST-2", "a", "b"}} {
+		if err := c.run(ctx, args); err == nil || !strings.Contains(err.Error(), "사용법") {
+			t.Fatalf("%v: %v", args, err)
 		}
 	}
 	for _, args := range [][]string{{"log", "result", "x"}, {"done"}, {"ask"}, {"done", "--summary", "s", "--force", "x"}} {

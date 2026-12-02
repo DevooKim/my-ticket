@@ -170,3 +170,14 @@ func (s *Store) LookupID(ctx context.Context, kind, value string) (string, error
 	}
 	return id, nil
 }
+
+// LatestRunID is the newest attempt of an issue, or "" when it has none.
+func (s *Store) LatestRunID(ctx context.Context, issue string) (string, error) {
+	var id string
+	err := s.conn.QueryRowContext(ctx, `SELECT id FROM runs WHERE issue_id = ? AND deleted_at IS NULL
+		ORDER BY attempt DESC, created_at DESC LIMIT 1`, issue).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("read latest run: %w", err)
+	}
+	return id, nil
+}

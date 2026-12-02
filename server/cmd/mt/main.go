@@ -37,7 +37,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | project repo set|remove | runner register|start|status|install | password-hash | vapid-keys\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT | skill")
+		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | approve KEY | rework KEY TEXT | answer KEY TEXT | project repo set|remove | runner register|start|status|install | password-hash | vapid-keys\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT | skill")
 		return
 	}
 	c, err := newCLI()

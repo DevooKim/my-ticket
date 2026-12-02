@@ -329,6 +329,40 @@ export interface paths {
         patch: operations["v1-update-issue"];
         trace?: never;
     };
+    "/api/v1/issues/{key}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post API v1 issues by key answer */
+        post: operations["v1-answer-issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues/{key}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post API v1 issues by key approve */
+        post: operations["v1-approve-issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/issues/{key}/comments": {
         parameters: {
             query?: never;
@@ -340,6 +374,23 @@ export interface paths {
         put?: never;
         /** Post API v1 issues by key comments */
         post: operations["v1-create-comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues/{key}/rework": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post API v1 issues by key rework */
+        post: operations["v1-rework-issue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -408,11 +459,13 @@ export interface components {
             base_branch?: string;
             bot: string;
             branch?: string;
+            children: components["schemas"]["Issue"][] | null;
             comments: components["schemas"]["Comment"][] | null;
             deploy_cmd?: string;
             feedback?: string;
             finish: string;
             instructions: string;
+            into_parent?: boolean;
             issue: components["schemas"]["Issue"];
             parent?: components["schemas"]["Issue"];
             previous?: components["schemas"]["Attempt"];
@@ -646,6 +699,15 @@ export interface components {
             };
             /** Format: int64 */
             seq: number;
+        };
+        V1TextBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/schemas/V1TextBody.json
+             */
+            readonly $schema?: string;
+            body: string;
         };
     };
     responses: never;
@@ -1597,6 +1659,76 @@ export interface operations {
             };
         };
     };
+    "v1-answer-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["V1TextBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "v1-approve-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "v1-create-comment": {
         parameters: {
             query?: never;
@@ -1611,6 +1743,43 @@ export interface operations {
                 "application/json": {
                     [key: string]: unknown;
                 };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "v1-rework-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["V1TextBody"];
             };
         };
         responses: {

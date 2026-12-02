@@ -24,6 +24,12 @@ type v1List struct {
 	Parent   string `query:"parent"`
 }
 type v1Create struct{ Body map[string]any }
+type v1Text struct {
+	Key  string `path:"key"`
+	Body struct {
+		Body string `json:"body" minLength:"1"`
+	}
+}
 type v1Update struct {
 	Key  string `path:"key"`
 	Body map[string]any
@@ -206,6 +212,51 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 		}
 		return &v1Issue{Body: updated}, nil
 	}, func(op *huma.Operation) { op.OperationID = "v1-update-issue" })
+	// A reviewer bot handles its sub-issues with these (SPEC §8.7, §9). They
+	// apply the same mutations as the web's buttons.
+	review := func(ctx context.Context, key, name string, args func(issue string) (map[string]any, error)) (*v1Issue, error) {
+		issueID, err := v1Lookup(ctx, store, mtsync.RefIssue, key)
+		if err != nil {
+			return nil, err
+		}
+		if issueID == "" {
+			return nil, huma.Error404NotFound("issue not found")
+		}
+		values, err := args(issueID)
+		if err != nil {
+			return nil, err
+		}
+		if err = v1Apply(ctx, store, name, values); err != nil {
+			return nil, err
+		}
+		row, err := store.IssueByID(ctx, issueID)
+		if err != nil {
+			return nil, syncError(ctx, err)
+		}
+		return &v1Issue{Body: row}, nil
+	}
+	huma.Post(api, "/api/v1/issues/{key}/approve", func(ctx context.Context, in *v1Key) (*v1Issue, error) {
+		return review(ctx, in.Key, "issue.approve", func(issue string) (map[string]any, error) {
+			return map[string]any{"id": issue}, nil
+		})
+	}, func(op *huma.Operation) { op.OperationID = "v1-approve-issue" })
+	huma.Post(api, "/api/v1/issues/{key}/rework", func(ctx context.Context, in *v1Text) (*v1Issue, error) {
+		return review(ctx, in.Key, "issue.rework", func(issue string) (map[string]any, error) {
+			return map[string]any{"id": issue, "body": in.Body.Body}, nil
+		})
+	}, func(op *huma.Operation) { op.OperationID = "v1-rework-issue" })
+	huma.Post(api, "/api/v1/issues/{key}/answer", func(ctx context.Context, in *v1Text) (*v1Issue, error) {
+		return review(ctx, in.Key, "run.answer", func(issue string) (map[string]any, error) {
+			run, err := store.LatestRunID(ctx, issue)
+			if err != nil {
+				return nil, syncError(ctx, err)
+			}
+			if run == "" {
+				return nil, huma.Error400BadRequest("issue has no run")
+			}
+			return map[string]any{"id": run, "body": in.Body.Body}, nil
+		})
+	}, func(op *huma.Operation) { op.OperationID = "v1-answer-issue" })
 	huma.Post(api, "/api/v1/issues/{key}/comments", func(ctx context.Context, in *v1Update) (*v1Issue, error) {
 		issueID, err := v1Lookup(ctx, store, mtsync.RefIssue, in.Key)
 		if err != nil {
