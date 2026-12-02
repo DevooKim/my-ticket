@@ -41,6 +41,20 @@ func handler(assets fs.FS) http.Handler {
 				r.URL.Path = "/"
 			}
 		}
+		w.Header().Set("Cache-Control", cacheControl(r.URL.Path))
+		if path.Ext(r.URL.Path) == ".webmanifest" {
+			// The host's mime table may lack this type, and browsers reject a manifest served as octet-stream.
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		static.ServeHTTP(w, r)
 	})
+}
+
+// cacheControl keeps the shell revalidating so a new deploy, and the service worker that tracks it,
+// is seen on the next visit. Only fingerprinted build output may be cached for good.
+func cacheControl(urlPath string) string {
+	if strings.HasPrefix(urlPath, "/assets/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
 }
