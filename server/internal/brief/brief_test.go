@@ -128,9 +128,9 @@ func TestNews(t *testing.T) {
 		{NewsReview("WEB-43", "mt/web-43", "정렬 추가 "), "하위 이슈 WEB-43 확인 필요: 정렬 추가\n브랜치 `mt/web-43`.\n승인은 `mt approve WEB-43`, 수정 요청은 `mt rework WEB-43 \"의견\"`."},
 		{NewsQuestion("WEB-43", "기준?"), "하위 이슈 WEB-43 질문: 기준?\n답은 `mt answer WEB-43 \"답\"`. 답할 수 없으면 `mt ask`로 사람에게 묻는다."},
 		{NewsDialog("WEB-43", "터미널에서 확인 필요"), "하위 이슈 WEB-43 터미널에서 확인 필요\n사람이 그 터미널에서 답해야 한다. `mt ask`로 사람에게 알린다."},
-		{NewsApproved("WEB-43"), "사람이 하위 이슈 WEB-43를 승인했다. 러너가 상위 이슈의 브랜치에 머지한다. 다시 승인하지 않는다."},
-		{NewsRetried("WEB-43"), "사람이 실패한 하위 이슈 WEB-43를 재실행했다. 닫고 새로 만들지 않는다. 끝나면 소식이 온다."},
-		{NewsAnswered("WEB-43", " 생성일 "), "사람이 하위 이슈 WEB-43의 질문에 답했다: 생성일\n`mt answer`를 부르지 않는다."},
+		{NewsApproved("WEB-43"), "하위 이슈 WEB-43: 사람이 승인했다. 러너가 상위 이슈의 브랜치에 머지한다. 다시 승인하지 않는다."},
+		{NewsRetried("WEB-43"), "하위 이슈 WEB-43: 사람이 재실행했다. 닫고 새로 만들지 않는다. 끝나면 소식이 온다."},
+		{NewsAnswered("WEB-43", " 생성일 "), "하위 이슈 WEB-43: 사람이 질문에 답했다. 답: 생성일\n`mt answer`를 부르지 않는다."},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("news %q, want %q", tt.got, tt.want)
