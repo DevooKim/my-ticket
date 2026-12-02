@@ -16,9 +16,15 @@
   --font-sans: "Geist Variable", "SUIT Variable", system-ui, sans-serif;
   --color-faint: var(--faint);
   --color-status-ask: var(--status-ask);
+  --color-hair: var(--hair);
+  --radius-sheet: 20px;
 }
 
 .dark {
   --faint: oklch(0.6 0 0);
   --status-ask: oklch(0.77 0.15 62);
+  --hair: oklch(1 0 0 / 8%);
+  --scrim: oklch(0 0 0 / 46%);
+  --backlog-bar: oklch(1 0 0 / 22%);
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
 }

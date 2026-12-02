@@ -1,0 +1,64 @@
+import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Bot, CircleDot, Folder, Inbox, Layers2, Plus, Search, Settings } from 'lucide-react'
+import { Button } from './components/ui/button'
+import { ConnectionStatus, Login, MutationToast } from './session-ui'
+import { ProjectName } from './issue-ui'
+import { QuickCreate } from './quick-create'
+import { useRows, useStore } from './store/hooks'
+
+const tabs = [
+  { to: '/', label: '확인함', icon: Inbox },
+  { to: '/projects', label: '프로젝트', icon: Folder },
+  { to: '/issues', label: '이슈', icon: CircleDot },
+  { to: '/bots', label: '봇', icon: Bot },
+] as const
+
+export function App() {
+  const { ready, loginRequired } = useStore()
+  const projects = useRows('projects')
+  const notices = useRows('notices')
+  const { pathname } = useLocation()
+  const project = projects.find(item => pathname === `/projects/${item.id}`)
+  const title = pathname.startsWith('/settings') ? '설정' : pathname === '/search' ? '검색'
+    : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
+  const count = notices.filter(notice => notice.resolved_at == null).length
+
+  if (loginRequired) return <><Login /><MutationToast /></>
+  return <div className="app-layout">
+    <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
+      <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
+      <nav aria-label="메뉴" className="side-links">
+        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="ml-auto font-mono text-brand">{count}</span>}</Link>)}
+        <Link to="/search"><Search />검색</Link>
+      </nav>
+      <div className="side-projects">
+        <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings" />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
+        <nav className="side-links" aria-label="프로젝트">
+          {projects.map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span></Link>)}
+        </nav>
+      </div>
+      <div className="side-footer">
+        <ConnectionStatus />
+        <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
+      </div>
+    </aside>
+    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`}>
+      <header className="app-header">
+        <h1>{project ? <><ProjectName project={project} /><span className="issue-key">{project.key}</span></>
+          : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></> : title}
+          {pathname === '/' && count > 0 && <span className="font-mono text-[13px] text-brand md:hidden">{count}</span>}
+        </h1>
+        <div className="mobile-header-actions">
+          <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
+          <Button render={<Link to="/settings" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="설정"><Settings /></Button>
+        </div>
+        {ready && <QuickCreate preferredProject={project?.id} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span></Button>} />}
+      </header>
+      <div className="app-content">{ready ? <Outlet /> : <p role="status" className="text-muted-foreground">연결 중</p>}</div>
+    </main>
+    <nav aria-label="하단 탭" className="glass-panel tabbar">
+      {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}</Link>)}
+    </nav>
+    <MutationToast />
+  </div>
+}

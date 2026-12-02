@@ -129,7 +129,7 @@ export function settle(pending: Map<string, Pending>, accepted: Map<string, numb
 }
 
 export function issueNumber(issue: Issue, project?: Project) {
-  return issue.number == null ? 'LIB-…' : `${project?.key ?? 'LIB'}-${issue.number}`
+  return `${project?.key ?? 'LIB'}-${issue.number ?? '…'}`
 }
 
 export function object(value: unknown): value is Row {

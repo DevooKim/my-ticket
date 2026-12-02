@@ -1,0 +1,141 @@
+import { useMemo, useState } from 'react'
+import { CircleUserRound, Folder, ListFilter, Signal, Tag } from 'lucide-react'
+import { Button } from './components/ui/button'
+import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
+import { store, useIssues, useRows } from './store/hooks'
+import { issueNumber, uuid7, type Issue, type Project, type Row } from './store/model'
+
+const pageSize = 60
+const all = { id: '*', label: '전체' }
+const unassigned = { id: '', label: '담당자 없음' }
+const unlabelled = { id: '', label: '라벨 없음' }
+export const statusChoices = statusKeys.map(id => ({ id, label: statuses[id], content: <><StatusIcon status={id} />{statuses[id]}</> }))
+const priorityChoices = priorities.map((label, id) => ({ id: String(id), label, content: <><Signal />{label}</> }))
+export const projectChoices = (projects: readonly Project[]): Choice[] => projects.map(project => ({ id: project.id, label: project.name, content: <ProjectName project={project} /> }))
+export const actorChoices = (actors: readonly Row[]): Choice[] => [unassigned, ...actors.map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))]
+const labelChoices = (labels: readonly Row[]): Choice[] => labels.map(label => ({ id: String(label.id), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
+const patch = (issue: Issue, fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
+
+type Filters = { project: string; actor: string; label: string; priority: string }
+const noFilters: Filters = { project: '*', actor: '*', label: '*', priority: '*' }
+
+export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined) {
+  return (filters.project === '*' || issue.project_id === filters.project)
+    && (filters.actor === '*' || String(issue.assignee_id ?? '') === filters.actor)
+    && (filters.priority === '*' || String(issue.priority ?? 0) === filters.priority)
+    && (filters.label === '*' || (filters.label === '' ? !labels?.size : labels?.has(filters.label) === true))
+}
+
+export function useLabelLinks() {
+  const links = useRows('issue_labels')
+  const labels = useRows('labels')
+  return useMemo(() => {
+    const live = new Set(labels.map(label => label.id))
+    const grouped = new Map<string, Map<string, Row>>()
+    for (const link of links) {
+      if (!live.has(link.label_id)) continue
+      const id = String(link.issue_id)
+      const group = grouped.get(id) ?? new Map<string, Row>()
+      grouped.set(id, group)
+      group.set(String(link.label_id), link)
+    }
+    return grouped
+  }, [links, labels])
+}
+
+function IssueRow({ issue, project, actor, labels, actors, labelOptions }: {
+  issue: Issue; project?: Project; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]
+}) {
+  const priority = Number(issue.priority ?? 0)
+  const assigned = String(issue.assignee_id ?? '')
+  const selected = [...(labels?.keys() ?? [])]
+  return <li className="issue-row" data-issue-id={issue.id}>
+    <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={<StatusIcon status={issue.status} />} onSelect={id => { if (id !== issue.status) patch(issue, { status: id }) }} />
+    <div className="issue-line" title={issue.title}>
+      <span className="issue-key">{issueNumber(issue, project)}</span>
+      <span className="issue-title">{issue.title}</span>
+      {project && <span className="issue-project"><ProjectName project={project} /></span>}
+    </div>
+    <div className="issue-controls">
+      <Picker label={`${issue.title} 우선순위`} choices={priorityChoices} selected={String(priority)} className="row-control" trigger={<><Signal /><span className="row-value">{priorities[priority]}</span></>} onSelect={id => { if (Number(id) !== priority) patch(issue, { priority: Number(id) }) }} />
+      <Picker label={`${issue.title} 라벨`} choices={labelOptions} selected={selected} className="row-control" multiple trigger={<><Tag />{selected.length > 0 && <span>{selected.length}</span>}</>} onSelect={id => {
+        const link = labels?.get(id)
+        if (link) void store.request('label.detach', { id: link.id })
+        else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
+      }} />
+      <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) patch(issue, { assignee_id: id || null }) }} />
+    </div>
+  </li>
+}
+
+export function IssueList({ projectId, query }: { projectId?: string; query?: string }) {
+  const projects = useRows('projects')
+  const actors = useRows('actors')
+  const labels = useRows('labels')
+  const comments = useRows('comments')
+  const labelLinks = useLabelLinks()
+  const issues = useIssues()
+  const [grouping, setGrouping] = useState<'status' | 'project'>('status')
+  const [filters, setFilters] = useState(noFilters)
+  const [page, setPage] = useState(0)
+  const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+  const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
+  const actorOptions = useMemo(() => actorChoices(actors), [actors])
+  const labelOptions = useMemo(() => labelChoices(labels), [labels])
+  const needle = query?.trim().toLowerCase() ?? ''
+  const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
+  const filtered = useMemo(() => {
+    const hits = needle ? new Set(comments.filter(comment => comment.body.toLowerCase().includes(needle)).map(comment => comment.issue_id)) : undefined
+    return sorted.filter(issue => (!projectId || issue.project_id === projectId)
+      && matchesFilters(issue, filters, labelLinks.get(issue.id))
+      && (!needle || hits?.has(issue.id) || `${issueNumber(issue, projectMap.get(issue.project_id))} ${issue.title} ${String(issue.description ?? '')}`.toLowerCase().includes(needle)))
+  }, [comments, filters, labelLinks, needle, projectId, projectMap, sorted])
+  const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1)
+  const current = Math.min(page, lastPage)
+  const key = (issue: Issue) => grouping === 'status' ? issue.status : issue.project_id
+  const counts = new Map<string, number>()
+  for (const issue of filtered) counts.set(key(issue), (counts.get(key(issue)) ?? 0) + 1)
+  const groups = new Map<string, Issue[]>()
+  for (const issue of filtered.slice(current * pageSize, (current + 1) * pageSize)) {
+    const id = key(issue)
+    const group = groups.get(id) ?? []
+    groups.set(id, group)
+    group.push(issue)
+  }
+  const control = (field: keyof Filters, label: string, options: readonly Choice[], icon: React.ReactNode) => (
+    <Picker label={label} choices={[all, ...options]} selected={filters[field]} trigger={<>{icon}{options.find(option => option.id === filters[field])?.label ?? label}</>} onSelect={id => { setFilters({ ...filters, [field]: id }); setPage(0) }} />
+  )
+  return <div className="issue-list">
+    {query == null && <div className="issue-toolbar">
+      {!projectId && <div className="segmented" aria-label="묶기">
+        <button type="button" aria-pressed={grouping === 'status'} onClick={() => { setGrouping('status'); setPage(0) }}>상태별</button>
+        <button type="button" aria-pressed={grouping === 'project'} onClick={() => { setGrouping('project'); setPage(0) }}>프로젝트별</button>
+      </div>}
+      <Sheet title="필터" trigger={<Button variant="outline" className="mobile-control"><ListFilter />필터{Object.values(filters).filter(id => id !== '*').length || ''}</Button>}>
+        <div className="flex flex-wrap items-center gap-2 py-2">
+          {!projectId && control('project', '프로젝트', projectChoices(projects), <Folder />)}
+          {control('actor', '담당자', actorOptions, <CircleUserRound />)}
+          {control('label', '라벨', [unlabelled, ...labelOptions], <Tag />)}
+          {control('priority', '우선순위', priorityChoices, <Signal />)}
+        </div>
+        <Button variant="ghost" className="mobile-control" onClick={() => { setFilters(noFilters); setPage(0) }}>필터 초기화</Button>
+      </Sheet>
+    </div>}
+    <div className="glass-panel list-panel">
+      {(grouping === 'status' ? statusKeys : projects.map(project => project.id)).map(id => {
+        const rows = groups.get(id)
+        if (!rows) return null
+        const project = projectMap.get(id)
+        return <section key={id} className="issue-group">
+          <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} />)}</ul>
+        </section>
+      })}
+      {!filtered.length && <p className="p-4 text-muted-foreground">{needle ? '검색 결과 없음' : '이슈 없음'}</p>}
+    </div>
+    {lastPage > 0 && <nav aria-label="이슈 페이지" className="flex items-center justify-between gap-2 text-muted-foreground">
+      <span className="font-mono text-[13px]">{current + 1} / {lastPage + 1} · {filtered.length}</span>
+      <div className="flex gap-2"><Button variant="outline" className="mobile-control" disabled={current === 0} onClick={() => setPage(current - 1)}>이전</Button><Button variant="outline" className="mobile-control" disabled={current === lastPage} onClick={() => setPage(current + 1)}>다음</Button></div>
+    </nav>}
+  </div>
+}

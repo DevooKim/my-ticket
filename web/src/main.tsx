@@ -1,12 +1,36 @@
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, Link, RouterProvider } from '@tanstack/react-router'
 import './index.css'
-import { store } from './store/hooks'
-import { SyncScreen } from './sync-screen'
+import './app.css'
+import { store, useRows } from './store/hooks'
+import { App } from './app'
+import { Inbox, NoticeList } from './inbox'
+import { IssueList } from './issue-list'
+import { Projects, ProjectView } from './projects'
+import { Settings } from './project-settings'
 
-const rootRoute = createRootRoute({ component: Outlet })
-const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: SyncScreen })
-const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute]) })
+function SearchPage() {
+  const [query, setQuery] = useState('')
+  return <div className="grid gap-4"><input className="field w-64 max-w-full" aria-label="이슈 검색" placeholder="이슈 검색" value={query} onChange={event => setQuery(event.target.value)} />{query.trim() && <IssueList key={query} query={query} />}</div>
+}
+
+function ProjectPage() {
+  const { projectId } = projectRoute.useParams()
+  const project = useRows('projects').find(item => item.id === projectId)
+  return project ? <ProjectView project={project} /> : <Link to="/projects">프로젝트</Link>
+}
+
+const rootRoute = createRootRoute({ component: App })
+const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: NoticeList })
+const issuesRoute = createRoute({ getParentRoute: () => rootRoute, path: '/issues', component: IssueList })
+const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', component: Projects })
+const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId', component: ProjectPage })
+const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', component: () => <p className="text-muted-foreground">봇 없음</p> })
+const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings })
+const projectSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$projectId', component: () => <Settings projectId={projectSettingsRoute.useParams().projectId} /> })
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesRoute, projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: typeof matchMedia !== 'undefined' && !matchMedia('(prefers-reduced-motion: reduce)').matches, defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -1,0 +1,117 @@
+import { useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
+import { Popover } from '@base-ui/react/popover'
+import { Bot, Check, Circle, CircleCheck, CircleDashed, CircleDot, CircleX, Search, User, X } from 'lucide-react'
+import { Button } from './components/ui/button'
+import type { Project, Row, Status } from './store/model'
+
+export const statuses = {
+  in_progress: '진행 중', in_review: '확인 필요', todo: '할 일', backlog: '백로그', done: '완료', canceled: '취소',
+} satisfies Record<Status, string>
+export const statusKeys = Object.keys(statuses) as Status[]
+export const priorities = ['없음', '긴급', '높음', '보통', '낮음']
+export const finishText = new Map([['review', '리뷰 요청'], ['merge', '자동 머지'], ['deploy', '자동 배포']])
+
+export function StatusIcon({ status }: { status: Status }) {
+  if (status === 'in_progress') return <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" /></svg>
+  if (status === 'in_review') return <CircleDot className="text-brand" />
+  if (status === 'done') return <CircleCheck className="text-status-done" />
+  if (status === 'canceled') return <CircleX />
+  return status === 'backlog' ? <CircleDashed /> : <Circle />
+}
+
+export const colors = [
+  ['보라', 'oklch(0.74 0.1 300)'], ['초록', 'oklch(0.74 0.1 166)'], ['주황', 'oklch(0.74 0.1 62)'],
+  ['파랑', 'oklch(0.74 0.1 250)'], ['분홍', 'oklch(0.74 0.1 355)'], ['노랑', 'oklch(0.74 0.1 96)'],
+] as const
+
+export function Dot({ color }: { color: unknown }) {
+  return <i className="project-dot" aria-hidden="true" style={{ backgroundColor: String(color ?? colors[0][1]) }} />
+}
+
+export function ProjectName({ project }: { project: Project }) {
+  return <span className="inline-flex min-w-0 items-center gap-2"><Dot color={project.color} /><span className="truncate">{project.name}</span></span>
+}
+
+export function ActorName({ actor, badge = false }: { actor?: Row; badge?: boolean }) {
+  if (!actor) return <span className="truncate text-faint">담당자 없음</span>
+  const bot = actor.kind === 'bot'
+  return badge ? <span className={`actor-tag ${bot ? 'rounded-[6px] font-mono' : 'rounded-full'}`}>{String(actor.name)}</span>
+    : <>{bot ? <Bot /> : <User />}<span className={`truncate ${bot ? 'font-mono' : ''}`}>{String(actor.name)}</span></>
+}
+
+const phoneQuery = '(width < 768px)'
+function subscribePhone(change: () => void) {
+  const media = matchMedia(phoneQuery)
+  media.addEventListener('change', change)
+  return () => media.removeEventListener('change', change)
+}
+const isPhone = () => matchMedia(phoneQuery).matches
+const serverDesktop = () => false
+
+export function Sheet({ title, open, onOpenChange, trigger, children, panelClass = '' }: {
+  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger: ReactElement; children: ReactNode; panelClass?: string
+}) {
+  return <Drawer.Root open={open} onOpenChange={onOpenChange} swipeDirection="down">
+    <Drawer.Trigger render={trigger} />
+    <Drawer.Portal>
+      <Drawer.Backdrop className="sheet-scrim" />
+      <Drawer.Viewport className="sheet-viewport">
+        <Drawer.Popup className={`sheet-popup solid-popup bg-popover ${panelClass}`}>
+          <div className="sheet-handle" aria-hidden="true" />
+          <div className="flex items-center justify-between gap-4">
+            <Drawer.Title className="text-xl font-medium">{title}</Drawer.Title>
+            <Drawer.Close render={<Button variant="ghost" size="icon" className="mobile-control" aria-label="닫기"><X /></Button>} />
+          </div>
+          <Drawer.Content className="sheet-content">{children}</Drawer.Content>
+        </Drawer.Popup>
+      </Drawer.Viewport>
+    </Drawer.Portal>
+  </Drawer.Root>
+}
+
+export type Choice = { id: string; label: string; content?: ReactNode }
+
+export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false }: {
+  label: string; choices: readonly Choice[]; selected: string | readonly string[]; onSelect: (id: string) => void;
+  trigger: ReactNode; className?: string; multiple?: boolean
+}) {
+  const phone = useSyncExternalStore(subscribePhone, isPhone, serverDesktop)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const id = useId()
+  const search = useRef<HTMLInputElement>(null)
+  const needle = query.trim().toLowerCase()
+  const results = open ? choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle)) : []
+  const setVisible = (visible: boolean) => {
+    setOpen(visible)
+    if (!visible) setQuery('')
+  }
+  const button = <button type="button" className={className} aria-label={label} title={label}>{trigger}</button>
+  const content = <>
+    <label className="picker-search" htmlFor={id}><Search /><input id={id} ref={search} autoComplete="off" aria-label={`${label} 검색`} placeholder="검색" value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <div role="group" aria-label={label} className="picker-options" onKeyDown={event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      const buttons = [...event.currentTarget.querySelectorAll('button')]
+      const index = buttons.indexOf(event.target as HTMLButtonElement)
+      const next = buttons[index + (event.key === 'ArrowDown' ? 1 : -1)]
+      if (next) { event.preventDefault(); next.focus() }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); search.current?.focus() }
+    }}>
+      {results.map(choice => <button type="button" key={choice.id} aria-pressed={typeof selected === 'string' ? selected === choice.id : selected.includes(choice.id)} onClick={() => {
+        onSelect(choice.id)
+        if (!multiple) setVisible(false)
+      }}>{choice.content ?? choice.label}{(typeof selected === 'string' ? selected === choice.id : selected.includes(choice.id)) && <Check className="ml-auto" />}</button>)}
+      {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
+    </div>
+  </>
+  return phone ? <Sheet title={label} open={open} onOpenChange={setVisible} trigger={button} panelClass="picker-sheet">{content}</Sheet>
+    : <Popover.Root open={open} onOpenChange={setVisible}>
+      <Popover.Trigger render={button} />
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={8} collisionPadding={12} className="z-50">
+          <Popover.Popup initialFocus={search} className="solid-popup bg-popover picker-popover">{content}</Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+}

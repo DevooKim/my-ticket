@@ -1,0 +1,131 @@
+import { useState, type FormEvent } from 'react'
+import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { Button } from './components/ui/button'
+import { Dot, colors, finishText } from './issue-ui'
+import { store, useRows, useStore } from './store/hooks'
+import { uuid7, type Project, type Row } from './store/model'
+
+function ColorInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <fieldset className="color-input"><legend>색</legend><div className="flex flex-wrap">
+    {colors.map(([name, color]) => <label key={color} className="color-choice" title={name}>
+      <input type="radio" name="color" value={color} checked={color === value} onChange={() => onChange(color)} aria-label={name} />
+      <Dot color={color} />
+    </label>)}
+  </div></fieldset>
+}
+
+function ProjectForm({ project }: { project?: Project }) {
+  const [color, setColor] = useState(String(project?.color ?? colors[0][1]))
+  const [busy, setBusy] = useState(false)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const fields = { name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish: String(data.get('finish')) }
+    if (!fields.name || !/^[A-Z]{2,5}$/.test(fields.key)) return
+    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== (project?.[key] ?? (key === 'finish' ? 'review' : undefined))))
+    setBusy(true)
+    if (project) {
+      if (Object.keys(patch).length) await store.request('project.update', { id: project.id, patch })
+    } else if (await store.request('project.create', { id: uuid7(), ...fields })) {
+      form.reset()
+      setColor(colors[0][1])
+    }
+    setBusy(false)
+  }
+  return <form onSubmit={submit} className="settings-form">
+    <label>이름<input className="field" name="name" defaultValue={project?.name} required /></label>
+    <label>키<input className="field key-field" name="key" defaultValue={project?.key} minLength={2} maxLength={5} pattern="[A-Za-z]{2,5}" autoCapitalize="characters" required /></label>
+    <ColorInput value={color} onChange={setColor} />
+    <label>완료 시<select className="field" name="finish" defaultValue={String(project?.finish ?? 'review')}>
+      {[...finishText].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select></label>
+    <Button type="submit" size="lg" disabled={busy}>{project ? '저장' : '프로젝트 만들기'}</Button>
+  </form>
+}
+
+function RepoForm({ projectId, runner, repo }: { projectId: string; runner: Row; repo?: Row }) {
+  const [busy, setBusy] = useState(false)
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const path = String(new FormData(event.currentTarget).get('path')).trim()
+    if (!path || path === repo?.path) return
+    setBusy(true)
+    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path })
+    setBusy(false)
+  }
+  return <form onSubmit={save} className="settings-form">
+    <label>{String(runner.name)}<input className="field path-field" name="path" aria-label={`${String(runner.name)} 저장소 경로`} defaultValue={String(repo?.path ?? '')} required /></label>
+    <Button type="submit" size="lg" variant="outline" disabled={busy}>저장</Button>
+    {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}
+  </form>
+}
+
+function LabelForm({ label }: { label?: Row }) {
+  const [color, setColor] = useState(String(label?.color ?? colors[0][1]))
+  const [busy, setBusy] = useState(false)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const name = String(new FormData(form).get('name')).trim()
+    if (!name || busy) return
+    setBusy(true)
+    if (!label) {
+      if (await store.request('label.create', { id: uuid7(), name, color })) form.reset()
+    } else {
+      const patch = { ...(name !== label.name ? { name } : {}), ...(color !== label.color ? { color } : {}) }
+      if (Object.keys(patch).length) await store.request('label.update', { id: label.id, patch })
+    }
+    setBusy(false)
+  }
+  return <form onSubmit={submit} className="settings-form">
+    <label>이름<input className="field" name="name" defaultValue={String(label?.name ?? '')} required /></label>
+    <ColorInput value={color} onChange={setColor} />
+    <Button type="submit" size="lg" variant={label ? 'outline' : 'default'} disabled={busy}>{label ? '저장' : '라벨 만들기'}</Button>
+    {label && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('label.delete', { id: label.id }) }}>삭제</Button>}
+  </form>
+}
+
+export function Settings({ projectId }: { projectId?: string }) {
+  const projects = useRows('projects')
+  const repos = useRows('project_repos')
+  const runners = useRows('runners')
+  const labels = useRows('labels')
+  const { pending, online } = useStore()
+  const [loggingOut, setLoggingOut] = useState(false)
+  const project = projects.find(item => item.id === projectId)
+  return <div className="settings-stack">
+    <section className="glass-panel settings-section">
+      <h2>프로젝트</h2>
+      <nav aria-label="프로젝트 설정" className="flex flex-wrap items-center gap-2">
+        <Link to="/settings" activeOptions={{ exact: true }} className="settings-link"><Plus />새 프로젝트</Link>
+        {projects.map(item => <Link key={item.id} to="/settings/$projectId" params={{ projectId: item.id }} className="settings-link"><Dot color={item.color} />{item.name}</Link>)}
+      </nav>
+      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish])} project={project} />
+      {project && <div className="grid gap-3 border-t border-hair pt-4">
+        <h3>저장소 경로</h3>
+        {!runners.length && <p className="text-muted-foreground">러너 없음</p>}
+        {runners.map(runner => {
+          const repo = repos.find(row => row.project_id === project.id && row.runner_id === runner.id)
+          return <RepoForm key={JSON.stringify([project.id, runner.id, repo?.path])} projectId={project.id} runner={runner} repo={repo} />
+        })}
+      </div>}
+    </section>
+    <section className="glass-panel settings-section">
+      <h2>라벨</h2>
+      <LabelForm />
+      {labels.map(label => <div key={String(label.id)} className="border-t border-hair pt-4"><LabelForm key={JSON.stringify([label.name, label.color])} label={label} /></div>)}
+    </section>
+    <section className="glass-panel settings-section">
+      <h2>로그아웃</h2>
+      {pending > 0 && <p className="text-muted-foreground" role="status">동기화 대기 {pending}개</p>}
+      {!online && <p className="text-muted-foreground">다시 연결 중</p>}
+      <Button type="button" variant="outline" size="lg" disabled={loggingOut || pending > 0} className="justify-self-start" onClick={async () => {
+        setLoggingOut(true)
+        await store.logout()
+        setLoggingOut(false)
+      }}>로그아웃</Button>
+    </section>
+  </div>
+}
