@@ -41,7 +41,7 @@
 .run-mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; color: var(--muted-foreground); }
 .run-mark[data-state="failed"] { color: var(--destructive); }
 .run-mark[data-state="waiting"] { color: var(--status-ask); }
-.issue-note { display: inline-flex; align-items: center; }
+.issue-note { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
 .issue-row[data-working] { box-shadow: inset 2px 0 0 var(--brand); }
 
 .runner-status { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }

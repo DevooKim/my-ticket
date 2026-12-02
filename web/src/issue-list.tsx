@@ -77,8 +77,8 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title} onClick={() => nameTitleRow(issue.id)}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
-      {(subIssues || blocked || run) && <span className="issue-note">
-        <RunMark run={run} issueStatus={issue.status} />
+      {(subIssues || blocked || (run && !(blocked && run.state === 'queued'))) && <span className="issue-note">
+        <RunMark run={blocked && run?.state === 'queued' ? undefined : run} issueStatus={issue.status} />
         {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
         {blocked && <span>{blocked}</span>}
       </span>}
