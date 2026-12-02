@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,6 +23,7 @@ import (
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/mutate"
+	"my-ticket/server/internal/runner/hub"
 	mtsync "my-ticket/server/internal/sync"
 	"my-ticket/server/web"
 )
@@ -35,7 +39,7 @@ func main() {
 
 func run(ctx context.Context, openAPI bool) error {
 	if openAPI {
-		_, schema := newRouter(nil, nil)
+		_, schema, _ := newRouter(nil, nil, nil)
 		if err := json.NewEncoder(os.Stdout).Encode(schema.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
 		}
@@ -56,11 +60,15 @@ func run(ctx context.Context, openAPI bool) error {
 	if err != nil {
 		return fmt.Errorf("initialize authentication: %w", err)
 	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// One store for every writer, so each commit wakes sync sockets and the runner hub.
 	store := mtsync.New(conn)
 	if err := mutate.New(store).ResumeQueue(ctx); err != nil {
 		return fmt.Errorf("resume run queue: %w", err)
 	}
-	router, _ := newRouter(conn, authenticator)
+	router, _, runners := newRouter(conn, store, authenticator)
+	go runners.Run(ctx)
 	spa, err := web.Handler()
 	if err != nil {
 		return err
@@ -80,24 +88,36 @@ func run(ctx context.Context, openAPI bool) error {
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}()
 	log.Printf("Listening on %s", addr)
-	if err := server.ListenAndServe(); err != nil {
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve HTTP: %w", err)
 	}
 	return nil
 }
 
-func newRouter(conn *sql.DB, authenticator *auth.Auth) (*chi.Mux, huma.API) {
+func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth) (*chi.Mux, huma.API, *hub.Hub) {
 	router := chi.NewRouter()
+	hash := func(string) []byte { return nil }
 	if authenticator != nil {
 		router.Use(authenticator.Middleware)
 		router.HandleFunc("/api/login", authenticator.Login)
 		router.HandleFunc("/api/tokens", authenticator.Tokens)
 		router.HandleFunc("/api/tokens/*", authenticator.Tokens)
+		hash = authenticator.Hash
+	}
+	if store == nil {
+		store = mtsync.New(conn)
 	}
 	schema := api.Register(router)
-	store := mtsync.New(conn)
 	api.RegisterSync(router, schema, store)
 	api.RegisterV1(schema, store)
-	return router, schema
+	runners := hub.New(conn, store, hash)
+	hub.Register(router, schema, runners)
+	return router, schema, runners
 }

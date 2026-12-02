@@ -1,0 +1,191 @@
+package runner
+
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// ConfigDir is ~/.config/my-ticket, or $XDG_CONFIG_HOME/my-ticket.
+func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ".config") }
+
+// StateDir is ~/.local/state/my-ticket, or $XDG_STATE_HOME/my-ticket.
+func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")) }
+
+func xdgDir(env, fallback string) (string, error) {
+	if dir := os.Getenv(env); filepath.IsAbs(dir) {
+		return filepath.Join(dir, "my-ticket"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find home: %w", err)
+	}
+	return filepath.Join(home, fallback, "my-ticket"), nil
+}
+
+// Config is runner.toml. ADEs overrides detection when set.
+type Config struct {
+	URL   string
+	Token string
+	ID    string
+	Name  string
+	Tool  string
+	ADEs  []string
+}
+
+// LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
+func LoadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, errors.New("runner not registered; run mt runner register")
+	}
+	var cfg Config
+	for n, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, raw, ok := strings.Cut(line, "=")
+		if !ok {
+			return cfg, fmt.Errorf("runner.toml line %d: expected key = value", n+1)
+		}
+		key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
+		if key == "ades" {
+			list, err := parseList(raw)
+			if err != nil {
+				return cfg, fmt.Errorf("runner.toml line %d: %w", n+1, err)
+			}
+			cfg.ADEs = list
+			continue
+		}
+		value, err := strconv.Unquote(raw)
+		if err != nil {
+			return cfg, fmt.Errorf("runner.toml line %d: value must be a quoted string", n+1)
+		}
+		switch key {
+		case "url":
+			cfg.URL = value
+		case "token":
+			cfg.Token = value
+		case "id":
+			cfg.ID = value
+		case "name":
+			cfg.Name = value
+		case "tool":
+			cfg.Tool = value
+		}
+	}
+	if cfg.URL == "" || cfg.Token == "" {
+		return cfg, errors.New("runner not registered; run mt runner register")
+	}
+	if cfg.Tool == "" {
+		cfg.Tool = "herdr"
+	}
+	return cfg, nil
+}
+
+func parseList(raw string) ([]string, error) {
+	inner, ok := strings.CutPrefix(raw, "[")
+	if inner, ok = strings.CutSuffix(inner, "]"); !ok {
+		return nil, errors.New(`list must look like ["a", "b"]`)
+	}
+	list := []string{}
+	for _, item := range strings.Split(inner, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		value, err := strconv.Unquote(item)
+		if err != nil {
+			return nil, errors.New("list items must be quoted strings")
+		}
+		list = append(list, value)
+	}
+	return list, nil
+}
+
+// SaveConfig writes runner.toml with owner-only permissions.
+func SaveConfig(path string, cfg Config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create config folder: %w", err)
+	}
+	var b strings.Builder
+	for _, kv := range [][2]string{{"url", cfg.URL}, {"token", cfg.Token}, {"id", cfg.ID}, {"name", cfg.Name}, {"tool", cfg.Tool}} {
+		if kv[1] != "" {
+			fmt.Fprintf(&b, "%s = %s\n", kv[0], strconv.Quote(kv[1]))
+		}
+	}
+	if cfg.ADEs != nil {
+		quoted := make([]string, len(cfg.ADEs))
+		for i, ade := range cfg.ADEs {
+			quoted[i] = strconv.Quote(ade)
+		}
+		fmt.Fprintf(&b, "ades = [%s]\n", strings.Join(quoted, ", "))
+	}
+	return writePrivate(path, []byte(b.String()))
+}
+
+// DetectADEs lists the known ADEs (SPEC §3) found on PATH.
+func DetectADEs() []string {
+	found := []string{}
+	for _, ade := range []string{"claude", "pi", "agy", "codex"} {
+		if _, err := exec.LookPath(ade); err == nil {
+			found = append(found, ade)
+		}
+	}
+	return found
+}
+
+// LaunchdLabel names the launchd job that keeps `mt runner start` alive.
+const LaunchdLabel = "my-ticket.runner"
+
+// Plist builds the launchd agent for `mt runner start`. env carries PATH so
+// the agent finds ADEs that launchd's minimal PATH would miss.
+func Plist(program string, env map[string]string, logPath string) []byte {
+	var b strings.Builder
+	esc := func(s string) string {
+		var out strings.Builder
+		_ = xml.EscapeText(&out, []byte(s))
+		return out.String()
+	}
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + LaunchdLabel + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + esc(program) + `</string>
+		<string>runner</string>
+		<string>start</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+`)
+	if len(env) > 0 {
+		b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
+		keys := make([]string, 0, len(env))
+		for key := range env {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			b.WriteString("\t\t<key>" + esc(key) + "</key>\n\t\t<string>" + esc(env[key]) + "</string>\n")
+		}
+		b.WriteString("\t</dict>\n")
+	}
+	b.WriteString("\t<key>StandardOutPath</key>\n\t<string>" + esc(logPath) + "</string>\n")
+	b.WriteString("\t<key>StandardErrorPath</key>\n\t<string>" + esc(logPath) + "</string>\n")
+	b.WriteString("</dict>\n</plist>\n")
+	return []byte(b.String())
+}

@@ -1,0 +1,355 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"my-ticket/server/internal/adapter"
+)
+
+// FinishFunc runs the finish steps (test, merge, deploy) of a run in its worktree.
+type FinishFunc func(ctx context.Context, job Job, worktree string) error
+
+// NotImplementedFinish fails honestly until the finish steps exist (MY-46).
+func NotImplementedFinish(context.Context, Job, string) error {
+	return errors.New("머지 단계 미구현")
+}
+
+// Runner holds one runner's settings. Zero durations take the SPEC defaults.
+type Runner struct {
+	URL     string
+	Token   string
+	Name    string
+	Tool    string
+	ADEs    []string
+	State   State
+	Adapter adapter.Adapter
+	Finish  FinishFunc
+	Log     *slog.Logger
+	// PingEvery is the heartbeat interval (30s); Timeout is how long the
+	// server may stay silent before the runner reconnects (90s).
+	PingEvery time.Duration
+	Timeout   time.Duration
+	// Backoff is the first reconnect delay; it doubles up to MaxBackoff.
+	Backoff    time.Duration
+	MaxBackoff time.Duration
+	HTTPClient *http.Client
+}
+
+func (r *Runner) defaults() {
+	if r.PingEvery == 0 {
+		r.PingEvery = 30 * time.Second
+	}
+	if r.Timeout == 0 {
+		r.Timeout = 90 * time.Second
+	}
+	if r.Backoff == 0 {
+		r.Backoff = time.Second
+	}
+	if r.MaxBackoff == 0 {
+		r.MaxBackoff = 30 * time.Second
+	}
+	if r.Log == nil {
+		r.Log = slog.Default()
+	}
+	if r.Finish == nil {
+		r.Finish = NotImplementedFinish
+	}
+}
+
+// WebSocketURL turns the server URL into the runner socket address.
+func WebSocketURL(server string) (string, error) {
+	server = strings.TrimRight(server, "/")
+	switch {
+	case strings.HasPrefix(server, "https://"):
+		return "wss://" + strings.TrimPrefix(server, "https://") + "/api/runner/ws", nil
+	case strings.HasPrefix(server, "http://"):
+		return "ws://" + strings.TrimPrefix(server, "http://") + "/api/runner/ws", nil
+	}
+	return "", errors.New("server URL must start with http:// or https://")
+}
+
+// Run keeps a connection to the server until ctx ends. Agents keep running
+// while it is disconnected; the next hello reconciles their state.
+func (r *Runner) Run(ctx context.Context) error {
+	r.defaults()
+	if r.Adapter == nil {
+		return errors.New("runner has no adapter")
+	}
+	delay := r.Backoff
+	for {
+		connected, err := r.session(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if connected {
+			delay = r.Backoff
+		}
+		r.Log.Warn("runner disconnected", "error", err, "retry", delay)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, r.MaxBackoff)
+	}
+}
+
+type session struct {
+	r       *Runner
+	ws      *websocket.Conn
+	ctx     context.Context
+	mu      sync.Mutex
+	watches map[string]context.CancelFunc
+}
+
+func (r *Runner) session(ctx context.Context) (bool, error) {
+	address, err := WebSocketURL(r.URL)
+	if err != nil {
+		return false, err
+	}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+r.Token)
+	dialCtx, cancelDial := context.WithTimeout(ctx, r.Timeout)
+	ws, resp, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPHeader: header, HTTPClient: r.HTTPClient})
+	cancelDial()
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return false, errors.New("runner token rejected; run mt runner register")
+		}
+		return false, fmt.Errorf("connect to server: %w", err)
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(1 << 20)
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := &session{r: r, ws: ws, ctx: sctx, watches: map[string]context.CancelFunc{}}
+
+	files, err := r.State.List()
+	if err != nil {
+		return true, err
+	}
+	hello := Message{T: TypeHello, Name: r.Name, Tool: r.Tool, ADEs: r.ADEs, Version: Version}
+	for _, file := range files {
+		hello.Runs = append(hello.Runs, LocalRun{Run: file.Run, Terminal: file.Terminal})
+	}
+	if err := s.send(hello); err != nil {
+		return true, err
+	}
+	r.Log.Info("runner connected", "server", r.URL, "runs", len(files))
+	for _, file := range files {
+		if file.Terminal != "" {
+			s.watch(file.Run, file.Terminal)
+		}
+	}
+	go func() {
+		ticker := time.NewTicker(r.PingEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sctx.Done():
+				return
+			case <-ticker.C:
+				if err := s.send(Message{T: TypePing}); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		readCtx, cancelRead := context.WithTimeout(sctx, r.Timeout)
+		var msg Message
+		err := wsjson.Read(readCtx, ws, &msg)
+		cancelRead()
+		if err != nil {
+			return true, fmt.Errorf("read from server: %w", err)
+		}
+		s.handle(msg)
+	}
+}
+
+func (s *session) send(msg Message) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	if err := wsjson.Write(ctx, s.ws, msg); err != nil {
+		return fmt.Errorf("send %s: %w", msg.T, err)
+	}
+	return nil
+}
+
+func (s *session) report(msg Message) {
+	if err := s.send(msg); err != nil {
+		s.r.Log.Warn("report to server", "run", msg.Run, "error", err)
+	}
+}
+
+func (s *session) handle(msg Message) {
+	switch msg.T {
+	case TypePong:
+	case TypeStart:
+		if !validJob(msg.Job) {
+			s.r.Log.Warn("ignore invalid start")
+			return
+		}
+		s.start(*msg.Job, msg.Token)
+	case TypeCancel:
+		s.cancel(msg.Run)
+	case TypeDeliver:
+		s.deliver(msg.Run, msg.Body)
+	case TypeFinish:
+		if !validJob(msg.Job) {
+			s.r.Log.Warn("ignore invalid finish")
+			return
+		}
+		s.finish(*msg.Job)
+	case TypeError:
+		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
+	default:
+		s.r.Log.Warn("ignore unknown message", "type", msg.T)
+	}
+}
+
+func (s *session) start(job Job, token string) {
+	r := s.r
+	fail := func(reason string) {
+		r.Log.Warn("run failed to start", "run", job.Run, "issue", job.Issue, "reason", reason)
+		if err := r.State.Remove(job.Run); err != nil {
+			r.Log.Warn("remove run file", "run", job.Run, "error", err)
+		}
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
+	}
+	worktree := r.State.Worktree(job.Issue)
+	if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" {
+		// The server re-sent a start it could not confirm; keep the live terminal.
+		file.Token, file.URL = token, r.URL
+		if err := r.State.Save(file); err != nil {
+			fail("상태 파일 쓰기 실패: " + err.Error())
+			return
+		}
+		s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: file.Terminal})
+		s.watch(job.Run, file.Terminal)
+		return
+	}
+	if reason := checkRepo(s.ctx, job.Repo, worktree); reason != "" {
+		fail(reason)
+		return
+	}
+	if reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch); reason != "" {
+		fail(reason)
+		return
+	}
+	file := RunFile{
+		Run: job.Run, Issue: job.Issue, URL: r.URL, Token: token, Repo: job.Repo,
+		Worktree: worktree, Branch: job.Branch, BaseBranch: job.BaseBranch,
+	}
+	if err := r.State.Save(file); err != nil {
+		fail("상태 파일 쓰기 실패: " + err.Error())
+		return
+	}
+	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
+		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
+		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt, Worktree: worktree,
+	})
+	if err != nil {
+		fail("실행 도구 시작 실패: " + err.Error())
+		return
+	}
+	file.Terminal = terminal
+	if err := r.State.Save(file); err != nil {
+		r.Log.Warn("save terminal", "run", job.Run, "error", err)
+	}
+	r.Log.Info("run started", "run", job.Run, "issue", job.Issue, "terminal", terminal)
+	s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: terminal})
+	s.watch(job.Run, terminal)
+}
+
+func (s *session) watch(run, terminal string) {
+	s.mu.Lock()
+	if _, ok := s.watches[run]; ok {
+		s.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.watches[run] = cancel
+	s.mu.Unlock()
+	events, err := s.r.Adapter.Watch(ctx, terminal)
+	if err != nil {
+		s.r.Log.Warn("watch terminal", "run", run, "error", err)
+		s.unwatch(run)
+		return
+	}
+	go func() {
+		for event := range events {
+			switch event.Kind {
+			case adapter.Exited:
+				s.report(Message{T: TypeExited, Run: run})
+				return
+			case adapter.Failed:
+				s.report(Message{T: TypeState, Run: run, State: "failed", Error: event.Detail})
+			}
+		}
+	}()
+}
+
+func (s *session) unwatch(run string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cancel, ok := s.watches[run]; ok {
+		cancel()
+		delete(s.watches, run)
+	}
+}
+
+func (s *session) cancel(run string) {
+	s.unwatch(run)
+	file, err := s.r.State.Load(run)
+	if err != nil {
+		return
+	}
+	if file.Terminal != "" {
+		if err := s.r.Adapter.Cancel(s.ctx, file.Terminal); err != nil {
+			s.r.Log.Warn("cancel terminal", "run", run, "error", err)
+		}
+	}
+	// The worktree stays so the branch can be inspected or reworked.
+	if err := s.r.State.Remove(run); err != nil {
+		s.r.Log.Warn("remove run file", "run", run, "error", err)
+	}
+	s.r.Log.Info("run ended", "run", run, "issue", file.Issue)
+}
+
+func (s *session) deliver(run, body string) {
+	file, err := s.r.State.Load(run)
+	if err == nil && file.Terminal == "" {
+		err = errors.New("run has no terminal")
+	}
+	if err == nil {
+		err = s.r.Adapter.Deliver(s.ctx, file.Terminal, body)
+	}
+	if err != nil {
+		s.r.Log.Warn("deliver to terminal", "run", run, "error", err)
+		s.report(Message{T: TypeError, Run: run, Error: "전달 실패: " + err.Error()})
+	}
+}
+
+func (s *session) finish(job Job) {
+	if err := s.r.Finish(s.ctx, job, s.r.State.Worktree(job.Issue)); err != nil {
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
+	} else {
+		s.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+	}
+	s.unwatch(job.Run)
+	if err := s.r.State.Remove(job.Run); err != nil {
+		s.r.Log.Warn("remove run file", "run", job.Run, "error", err)
+	}
+}

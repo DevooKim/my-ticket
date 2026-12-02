@@ -1,0 +1,105 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var out, errout bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errout
+	if err := cmd.Run(); err != nil {
+		if msg := lastLine(errout.String()); msg != "" {
+			return "", &gitError{msg}
+		}
+		return "", err
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+type gitError struct{ msg string }
+
+func (e *gitError) Error() string { return e.msg }
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// resolved follows symlinks in the longest existing prefix of path.
+func resolved(path string) string {
+	path = filepath.Clean(path)
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolved(parent), filepath.Base(path))
+}
+
+func within(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// checkRepo returns a failure reason when path is not the top of a git work tree.
+func checkRepo(ctx context.Context, path, worktree string) string {
+	if path == "" {
+		return "저장소 경로 없음"
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return "저장소 폴더 없음: " + path
+	}
+	top, err := git(ctx, path, "rev-parse", "--show-toplevel")
+	if err != nil || top == "" {
+		return "git 저장소 아님: " + path
+	}
+	repo := resolved(path)
+	if resolved(top) != repo {
+		return "git 저장소 최상위 폴더 아님: " + path
+	}
+	if within(resolved(worktree), repo) {
+		return "상태 폴더가 저장소 안에 있음: " + path
+	}
+	return ""
+}
+
+// prepareWorktree makes or reuses the run worktree on its branch and returns a
+// failure reason, or "" when it is ready.
+func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) string {
+	if branch == "" || base == "" {
+		return "브랜치 정보 없음"
+	}
+	if _, err := os.Stat(worktree); err == nil {
+		// A rework reuses the same branch and worktree (SPEC §8.4).
+		head, err := git(ctx, worktree, "rev-parse", "--abbrev-ref", "HEAD")
+		if err == nil && head == branch {
+			return ""
+		}
+		return "워크트리 폴더가 이미 있음: " + worktree
+	}
+	if _, err := git(ctx, repo, "worktree", "prune"); err != nil {
+		return "워크트리 정리 실패: " + err.Error()
+	}
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
+		return "워크트리 폴더 만들기 실패: " + err.Error()
+	}
+	args := []string{"worktree", "add", worktree, branch}
+	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+			return "기준 브랜치 없음: " + base
+		}
+		args = []string{"worktree", "add", "-b", branch, worktree, base}
+	}
+	if _, err := git(ctx, repo, args...); err != nil {
+		return "워크트리 만들기 실패: " + err.Error()
+	}
+	return ""
+}

@@ -1,0 +1,142 @@
+// Package fake is an in-memory execution tool for tests. Its terminals live
+// in the Adapter value, so they survive a runner restart that reuses it.
+package fake
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"my-ticket/server/internal/adapter"
+)
+
+type terminal struct {
+	job       adapter.Job
+	alive     bool
+	delivered []string
+	events    chan adapter.Event
+	done      chan struct{}
+}
+
+type Adapter struct {
+	mu        sync.Mutex
+	terminals map[string]*terminal
+	// StartErr, when set, makes Start fail.
+	StartErr error
+}
+
+func New() *Adapter { return &Adapter{terminals: map[string]*terminal{}} }
+
+var _ adapter.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) Start(_ context.Context, job adapter.Job) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.StartErr != nil {
+		return "", a.StartErr
+	}
+	address := fmt.Sprintf("fake/%s/%d", job.Run, len(a.terminals)+1)
+	a.terminals[address] = &terminal{job: job, alive: true, events: make(chan adapter.Event, 16), done: make(chan struct{})}
+	return address, nil
+}
+
+func (a *Adapter) get(address string) (*terminal, error) {
+	t, ok := a.terminals[address]
+	if !ok {
+		return nil, errors.New("unknown terminal")
+	}
+	return t, nil
+}
+
+func (a *Adapter) Deliver(_ context.Context, address, text string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, err := a.get(address)
+	if err != nil {
+		return err
+	}
+	if !t.alive {
+		return errors.New("terminal has exited")
+	}
+	t.delivered = append(t.delivered, text)
+	return nil
+}
+
+func (a *Adapter) Cancel(_ context.Context, address string) error {
+	a.Exit(address)
+	return nil
+}
+
+func (a *Adapter) Watch(ctx context.Context, address string) (<-chan adapter.Event, error) {
+	a.mu.Lock()
+	t, ok := a.terminals[address]
+	a.mu.Unlock()
+	out := make(chan adapter.Event, 1)
+	if !ok {
+		out <- adapter.Event{Kind: adapter.Exited, Detail: "unknown terminal"}
+		close(out)
+		return out, nil
+	}
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.done:
+				select {
+				case out <- adapter.Event{Kind: adapter.Exited}:
+				case <-ctx.Done():
+				}
+				return
+			case event := <-t.events:
+				select {
+				case out <- event:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out, nil
+}
+
+// Exit ends a terminal as if the agent quit.
+func (a *Adapter) Exit(address string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t, ok := a.terminals[address]; ok && t.alive {
+		t.alive = false
+		close(t.done)
+	}
+}
+
+// Emit sends an event to the current watcher of a terminal.
+func (a *Adapter) Emit(address string, event adapter.Event) {
+	a.mu.Lock()
+	t, ok := a.terminals[address]
+	a.mu.Unlock()
+	if ok {
+		t.events <- event
+	}
+}
+
+// Terminal describes one started terminal.
+type Terminal struct {
+	Address   string
+	Job       adapter.Job
+	Alive     bool
+	Delivered []string
+}
+
+// Terminals lists every terminal ever started, for assertions.
+func (a *Adapter) Terminals() []Terminal {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]Terminal, 0, len(a.terminals))
+	for address, t := range a.terminals {
+		out = append(out, Terminal{Address: address, Job: t.job, Alive: t.alive, Delivered: append([]string(nil), t.delivered...)})
+	}
+	return out
+}
