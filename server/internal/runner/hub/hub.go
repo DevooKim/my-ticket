@@ -33,7 +33,8 @@ type Hub struct {
 	hash    func(string) []byte
 	// Timeout closes a runner that stays silent this long (90s).
 	Timeout time.Duration
-	// SeenEvery throttles last_seen_at writes from heartbeats (60s).
+	// SeenEvery throttles last_seen_at writes from 30s heartbeats to one a
+	// minute, which keeps it fresher than the 90s disconnect threshold.
 	SeenEvery time.Duration
 	Log       *slog.Logger
 
@@ -46,7 +47,7 @@ type Hub struct {
 func New(conn *sql.DB, store *mtsync.Store, hash func(string) []byte) *Hub {
 	return &Hub{
 		conn: conn, store: store, service: mutate.New(store), hash: hash,
-		Timeout: 90 * time.Second, SeenEvery: 60 * time.Second, Log: slog.Default(),
+		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, Log: slog.Default(),
 		sessions: map[string]*session{}, kick: make(chan struct{}, 1),
 	}
 }
