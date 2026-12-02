@@ -315,6 +315,7 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch {
+		case event.T == "ping":
 		case event.T == "change" && event.Entity == "notices" && strings.Contains(string(event.Row), `"resolved_at":"`):
 			notices++
 		case event.T == "run_event" && event.Run == first && event.ID != "" && event.N == 4 && event.Type == "answer" && event.Body == "watched answer":
