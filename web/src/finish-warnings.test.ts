@@ -17,4 +17,8 @@ describe('finishWarnings', () => {
   ])('%s', (_, finish, testCmd, deployCmd, bots, want) => {
     expect(finishWarnings(finish, testCmd, deployCmd, bots)).toEqual(want)
   })
+
+  it('a pull request is merged on GitHub, so nothing runs here', () => {
+    expect(finishWarnings('merge', '', '', [commitBot], 'github')).toEqual([])
+  })
 })

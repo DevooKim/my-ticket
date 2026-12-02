@@ -4,9 +4,9 @@ import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
-import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
-import { CopyCommand, useNow } from './run-block'
+import { CopyCommand, PullLink, useNow } from './run-block'
 import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
@@ -46,7 +46,16 @@ function IssueLink({ item, className }: { item: InboxItem; className: string }) 
   return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className}>{item.issue.title}</Link>
 }
 
-const approve = (item: InboxItem) => { void store.request('issue.approve', { id: item.issue.id }) }
+// A pull request is merged on GitHub: approving opens it and says so, and nothing is sent (SPEC §8.8).
+export const approve = (item: InboxItem) => {
+  const pull = pullRequest(item.run)
+  if (!pull) {
+    void store.request('issue.approve', { id: item.issue.id })
+    return
+  }
+  window.open(pull.url, '_blank', 'noopener,noreferrer')
+  store.notify('GitHub에서 머지하세요')
+}
 
 function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
   const [body, setBody] = useState('')
@@ -149,6 +158,7 @@ function NoticeDetail({ item }: { item: InboxItem }) {
       <section className="notice-qa"><h3>결과</h3><p>{summary}</p></section>
       <p className="notice-facts">
         {typeof item.run?.branch === 'string' && <span className="run-branch"><GitBranch /><span className="font-mono">{item.run.branch}</span></span>}
+        <PullLink run={item.run} />
         {reviewFacts(item).map(fact => <span key={fact}>{fact}</span>)}
       </p>
     </> : <p className="notice-body">{summary}</p>}
@@ -171,7 +181,9 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
       <NoticeHead item={item} />
       <h2><IssueLink item={item} className="notice-title" /></h2>
       <p className="notice-body">{cardSummary(item)}</p>
-      {meta && <p className="issue-key">{meta}</p>}
+      {(meta || pullRequest(item.run)) && <p className="issue-key">
+        {pullRequest(item.run) && <><PullLink run={item.run} />{meta && ' · '}</>}{meta}
+      </p>}
       <NoticeActions item={item} reworking={reworking} onReworking={setReworking} />
     </div>
   </article>

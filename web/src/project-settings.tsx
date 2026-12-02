@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
+import { api } from './api'
 import { Button } from './components/ui/button'
 import { Dot, colors, finishText } from './issue-ui'
 import { projectKeyProblem } from './project-key'
@@ -21,7 +22,23 @@ function ColorInput({ value, onChange }: { value: string; onChange: (value: stri
 }
 
 // What a project row holds when a field was never set.
-const projectDefaults: Readonly<Record<string, unknown>> = { finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false }
+const projectDefaults: Readonly<Record<string, unknown>> = {
+  finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false, github_repo: null, merge_via: 'local', merge_method: 'merge',
+}
+
+// The repository a runner reads from the project's origin; it only suggests the field's value (SPEC §8.8).
+function useOriginSuggestion(projectId: string | undefined, enabled: boolean): string {
+  const [suggestion, setSuggestion] = useState('')
+  useEffect(() => {
+    if (!projectId || !enabled) return
+    let current = true
+    api('GET', `/api/projects/${projectId}/github-origin`)
+      .then(body => { if (current && typeof body === 'object' && body !== null && 'repo' in body && typeof body.repo === 'string') setSuggestion(body.repo) })
+      .catch(() => { /* no runner online: nothing to suggest */ })
+    return () => { current = false }
+  }, [projectId, enabled])
+  return suggestion
+}
 
 function ProjectForm({ project }: { project?: Project }) {
   const projects = useRows('projects')
@@ -31,8 +48,12 @@ function ProjectForm({ project }: { project?: Project }) {
   const [finish, setFinish] = useState(String(project?.finish ?? 'review'))
   const [testCmd, setTestCmd] = useState(String(project?.test_cmd ?? ''))
   const [deployCmd, setDeployCmd] = useState(String(project?.deploy_cmd ?? ''))
+  const [mergeVia, setMergeVia] = useState(String(project?.merge_via ?? 'local'))
+  const [mergeMethod, setMergeMethod] = useState(String(project?.merge_method ?? 'merge'))
+  const [githubRepo, setGithubRepo] = useState(String(project?.github_repo ?? ''))
   const [busy, setBusy] = useState(false)
-  const warnings = finishWarnings(finish, testCmd, deployCmd, bots)
+  const suggestion = useOriginSuggestion(project?.id, mergeVia === 'github')
+  const warnings = finishWarnings(finish, testCmd, deployCmd, bots, mergeVia)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
@@ -40,6 +61,7 @@ function ProjectForm({ project }: { project?: Project }) {
     const fields = {
       name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish,
       test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null, push_after_merge: data.get('push_after_merge') === 'on',
+      merge_via: mergeVia, merge_method: mergeMethod, github_repo: githubRepo.trim() || null,
     }
     const problem = projectKeyProblem(String(data.get('key')), projects, project?.id)
     setKeyError(problem)
@@ -54,6 +76,9 @@ function ProjectForm({ project }: { project?: Project }) {
       setFinish('review')
       setTestCmd('')
       setDeployCmd('')
+      setMergeVia('local')
+      setMergeMethod('merge')
+      setGithubRepo('')
     }
     setBusy(false)
   }
@@ -68,6 +93,18 @@ function ProjectForm({ project }: { project?: Project }) {
     <label>테스트 명령<input className="field path-field" name="test_cmd" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
     <label>배포 명령<input className="field path-field" name="deploy_cmd" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
     <label className="check-label"><input type="checkbox" name="push_after_merge" defaultChecked={project?.push_after_merge === true} />머지 후 push</label>
+    <label>머지<select className="field" name="merge_via" value={mergeVia} onChange={event => setMergeVia(event.target.value)}>
+      <option value="local">로컬</option>
+      <option value="github">GitHub PR</option>
+    </select></label>
+    {mergeVia === 'github' && <>
+      <label>GitHub 저장소<input className="field path-field" name="github_repo" value={githubRepo} onChange={event => setGithubRepo(event.target.value)} placeholder="acme/web-app" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*/[A-Za-z0-9_.\-]+" autoComplete="off" spellCheck={false} required /></label>
+      {suggestion && suggestion !== githubRepo.trim() && <Button type="button" size="lg" variant="outline" className="font-mono" title="origin" aria-label={`origin의 저장소 ${suggestion} 입력`} onClick={() => setGithubRepo(suggestion)}>{suggestion}</Button>}
+      <label>머지 방식<select className="field" name="merge_method" value={mergeMethod} onChange={event => setMergeMethod(event.target.value)}>
+        <option value="merge">머지 커밋</option>
+        <option value="squash">스쿼시</option>
+      </select></label>
+    </>}
     {warnings.map(warning => <p key={warning} role="status" className="w-full text-status-ask">{warning}</p>)}
     <Button type="submit" size="lg" disabled={busy}>{project ? '저장' : '프로젝트 만들기'}</Button>
   </form>
@@ -130,7 +167,7 @@ export function Settings({ projectId }: { projectId?: string }) {
         <Link to="/settings" activeOptions={{ exact: true }} className="settings-link"><Plus />새 프로젝트</Link>
         {projects.map(item => <Link key={item.id} to="/settings/$projectId" params={{ projectId: item.id }} className="settings-link"><Dot color={item.color} />{item.name}</Link>)}
       </nav>
-      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish, project?.test_cmd, project?.deploy_cmd, project?.push_after_merge])} project={project} />
+      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish, project?.test_cmd, project?.deploy_cmd, project?.push_after_merge, project?.github_repo, project?.merge_via, project?.merge_method])} project={project} />
       {project && <div className="grid gap-3 border-t border-hair pt-4">
         <h3>저장소 경로</h3>
         {!runners.length && <p className="text-muted-foreground">러너 없음</p>}

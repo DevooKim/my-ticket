@@ -192,6 +192,8 @@ const rejections = new Map([
   ['parent would create a cycle', '상위 이슈가 서로를 가리킬 수 없습니다'],
   ['assignment overrides require a bot', '모델과 Effort는 봇에만 지정할 수 있습니다'],
   ['cannot override a fixed bot model or effort', '봇에 정해진 모델과 Effort는 바꿀 수 없습니다'],
+  ['pull request must be merged on GitHub', 'GitHub에서 머지하세요'],
+  ['github_repo is required to merge on GitHub', 'GitHub 저장소를 입력하세요'],
 ])
 
 export function rejectionText(error: string): string {

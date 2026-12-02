@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts } from './notices'
+import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts } from './notices'
 import type { Issue } from './store/model'
 
 const issue: Issue = { id: 'i1', project_id: 'p1', title: '목록 이미지 늦게 뜸', number: 41, status: 'in_review', created_at: '2026-12-01T00:00:00Z' }
@@ -47,4 +47,12 @@ test('phone cards keep a failure reason and the last lines of its output', () =>
   expect(cardSummary(failed!)).toBe('완료 단계 실패: 테스트 실패: make test (종료 코드 2)\n…\ncase 18\ncase 19\ncase 20')
   expect(cardSummary(asked!)).toBe(question)
   expect(cardSummary(short!)).toBe('테스트 실패\nFAIL x')
+})
+
+test('only an https pull request address is a link', () => {
+  expect(pullRequest({ pr_number: 12, pr_url: 'https://github.com/acme/web-app/pull/12' })).toEqual({ number: 12, url: 'https://github.com/acme/web-app/pull/12' })
+  expect(pullRequest({ pr_number: 12, pr_url: 'javascript:alert(1)' })).toBeUndefined()
+  expect(pullRequest({ pr_number: 12 })).toBeUndefined()
+  expect(pullRequest({ pr_url: 'https://github.com/acme/web-app/pull/12' })).toBeUndefined()
+  expect(pullRequest(undefined)).toBeUndefined()
 })

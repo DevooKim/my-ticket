@@ -68,8 +68,14 @@ export function noticeMeta(item: InboxItem, now: number): string {
   return [run ? `시도 ${String(run.attempt)}` : '', took].filter(Boolean).join(' · ')
 }
 
-// Details beside a review: branch, PR, what ran, and how long it took.
+// Details beside a review: what ran and how long it took (the branch and the PR link are drawn apart).
 export function reviewFacts(item: InboxItem): string[] {
   const { run } = item
-  return [run?.pr_number != null ? `PR #${String(run.pr_number)}` : '', run ? runSpec(run) : '', reviewTime(item) ?? ''].filter(Boolean)
+  return [run ? runSpec(run) : '', reviewTime(item) ?? ''].filter(Boolean)
+}
+
+// The pull request a run opened (SPEC §8.8). Only an https address is a link: the runner stores GitHub's own.
+export function pullRequest(run?: Row): { number: number; url: string } | undefined {
+  if (typeof run?.pr_number !== 'number' || typeof run.pr_url !== 'string' || !run.pr_url.startsWith('https://')) return undefined
+  return { number: run.pr_number, url: run.pr_url }
 }

@@ -6,7 +6,8 @@ import { IssueList } from './issue-list'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { useInbox } from './inbox'
 import { ActorName, ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
-import { RunDots, RunStateIcon } from './run-block'
+import { pullRequest } from './notices'
+import { PullLink, RunDots, RunStateIcon } from './run-block'
 import { runStateLabel } from './runs'
 import { useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Project, type Row, type Status } from './store/model'
@@ -108,10 +109,13 @@ function ProjectAside({ project }: { project: Project }) {
   return <>
     {pulls.length > 0 && <>
       <h2 className="project-aside-label">PR <span className="font-mono">{pulls.length}</span></h2>
-      {pulls.map(run => { const issue = issueOf(run); const target = link(run); return issue && target && <Link key={String(run.id)} {...target} className="glass-panel project-run">
-        <span className="flex min-w-0 items-center gap-2"><span className="issue-key">#{String(run.pr_number)}</span><span className="truncate font-medium">{issue.title}</span></span>
+      {pulls.map(run => { const issue = issueOf(run); const target = link(run); return issue && target && <div key={String(run.id)} className="glass-panel project-run">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="issue-key">{pullRequest(run) ? <PullLink run={run} short /> : `#${String(run.pr_number)}`}</span>
+          <Link {...target} className="truncate font-medium">{issue.title}</Link>
+        </span>
         <span className="text-[13px] leading-4 text-muted-foreground">{runStateLabel(run.state)}</span>
-      </Link> })}
+      </div> })}
     </>}
     {working.length > 0 && <>
       <h2 className="project-aside-label">실행 중 <span className="font-mono">{working.length}</span></h2>

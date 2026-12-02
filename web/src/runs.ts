@@ -91,8 +91,9 @@ export function latestRun(runs: readonly Row[]): Row | undefined {
 }
 
 // Runners test, merge and deploy for scope `commit` bots with the project's commands (SPEC §8.6).
-export function finishWarnings(finish: string, testCmd: string, deployCmd: string, bots: readonly Row[]): string[] {
-  if (finish === 'review' || !bots.some(bot => bot.enabled !== false && bot.scope !== 'deploy')) return []
+// A pull request is merged on GitHub, so the runner runs none of them.
+export function finishWarnings(finish: string, testCmd: string, deployCmd: string, bots: readonly Row[], mergeVia = 'local'): string[] {
+  if (finish === 'review' || mergeVia === 'github' || !bots.some(bot => bot.enabled !== false && bot.scope !== 'deploy')) return []
   const warnings: string[] = []
   if (!testCmd.trim()) warnings.push('테스트 명령이 없어 테스트 없이 머지합니다')
   if (finish === 'deploy' && !deployCmd.trim()) warnings.push('배포 명령이 없어 배포하지 않습니다')

@@ -8,6 +8,7 @@ import { ActorName } from './issue-ui'
 import {
   attachCommand, clock, eventLabel, isOpenRun, isWorkingRun, runDuration, runnerConnected, runSpec, runStateLabel,
 } from './runs'
+import { pullRequest } from './notices'
 import { store, useRunLog } from './store/hooks'
 import type { RunEvent } from './store/run-events'
 import type { Row } from './store/model'
@@ -47,6 +48,12 @@ export function RunStateIcon({ state }: { state: string }) {
   if (state === 'failed') return <FailGlyph />
   if (state === 'canceled') return <CanceledGlyph />
   return state === 'waiting_children' ? <BacklogGlyph /> : <TodoGlyph />
+}
+
+// The run's pull request on GitHub, in a new tab.
+export function PullLink({ run, short = false }: { run?: Row; short?: boolean }) {
+  const pull = pullRequest(run)
+  return pull && <a href={pull.url} target="_blank" rel="noreferrer noopener" className="underline decoration-faint underline-offset-4">{short ? '' : 'PR '}#{pull.number}</a>
 }
 
 export function CopyCommand({ command }: { command: string }) {
@@ -150,9 +157,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, actions }: { run: Row;
       {actions && <div className="run-notice">{actions}</div>}
       <div className="run-foot">
         {typeof run.branch === 'string' && run.branch && <span className="run-branch"><GitBranch /><span className="font-mono">{run.branch}</span></span>}
-        {run.pr_number != null && (typeof run.pr_url === 'string' && run.pr_url
-          ? <a href={run.pr_url} target="_blank" rel="noreferrer noopener" className="underline decoration-faint underline-offset-4">PR #{String(run.pr_number)}</a>
-          : <span>PR #{String(run.pr_number)}</span>)}
+        {run.pr_number != null && (pullRequest(run) ? <PullLink run={run} /> : <span>PR #{String(run.pr_number)}</span>)}
         {typeof run.started_at === 'string' && <time dateTime={run.started_at} className="text-faint">{stamp(run.started_at)}</time>}
         <span className="run-actions">
           {command && <CopyCommand command={command} />}

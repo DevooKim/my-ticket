@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/github-origin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get API projects by ID github origin */
+        get: operations["get-project-github-origin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/push": {
         parameters: {
             query?: never;
@@ -464,11 +481,13 @@ export interface components {
             deploy_cmd?: string;
             feedback?: string;
             finish: string;
+            github_repo?: string;
             instructions: string;
             into_parent?: boolean;
             issue: components["schemas"]["Issue"];
             parent?: components["schemas"]["Issue"];
             previous?: components["schemas"]["Attempt"];
+            pull_request?: boolean;
             push_after_merge: boolean;
             repo?: string;
             role: string;
@@ -603,6 +622,15 @@ export interface components {
             changes: components["schemas"]["Change"][] | null;
             /** Format: int64 */
             seq: number;
+        };
+        ProjectOriginBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/schemas/ProjectOriginBody.json
+             */
+            readonly $schema?: string;
+            repo: string;
         };
         PushEndpointInputBody: {
             /**
@@ -1052,6 +1080,55 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-project-github-origin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOriginBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
