@@ -38,7 +38,7 @@ func TestSyncAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, _, _ := newRouter(conn, nil, a)
+	router, _, _ := newRouter(conn, nil, a, t.TempDir())
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/sync/bootstrap"},
 		{http.MethodGet, "/api/sync/changes?since=0"},

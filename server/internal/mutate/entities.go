@@ -55,7 +55,17 @@ func (m *mutation) entity(kind, action string, args object) error {
 		if kind == "issue" {
 			return m.deleteIssue(id, args)
 		}
-		return m.delete(table, id, args)
+		if err := m.delete(table, id, args); err != nil {
+			return err
+		}
+		if kind == "comment" {
+			issueID, err := m.commentIssue(id)
+			if err != nil {
+				return err
+			}
+			return m.dropAttachments(issueID, id)
+		}
+		return nil
 	case "archive", "unarchive":
 		if kind == "project" && len(args) == 0 {
 			var archivedAt any
@@ -79,6 +89,9 @@ func (m *mutation) deleteIssue(id string, args object) error {
 	}
 	for _, issue := range append([]string{id}, children...) {
 		if err := m.delete("issues", issue, args); err != nil {
+			return err
+		}
+		if err := m.dropAttachments(issue, ""); err != nil {
 			return err
 		}
 		if err := m.cancelRuns("issue_id", issue); err != nil {
@@ -155,6 +168,9 @@ func (m *mutation) create(kind, table, id string, args object) error {
 	if err := m.record(table, id, "put"); err != nil {
 		return err
 	}
+	if kind == "comment" {
+		return m.claimAttachments(id, values["issue_id"].(string), values["body"].(string))
+	}
 	if kind == "issue" {
 		for _, blocker := range blockers {
 			relation, err := uuid.NewV7()
@@ -184,7 +200,17 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 	if err := m.update(table, id, values); err != nil {
 		return err
 	}
-	return m.record(table, id, "put")
+	if err := m.record(table, id, "put"); err != nil {
+		return err
+	}
+	if body, ok := values["body"].(string); ok && kind == "comment" {
+		issueID, err := m.commentIssue(id)
+		if err != nil {
+			return err
+		}
+		return m.claimAttachments(id, issueID, body)
+	}
+	return nil
 }
 
 func (m *mutation) delete(table, id string, args object) error {

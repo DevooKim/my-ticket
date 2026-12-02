@@ -1,0 +1,307 @@
+// Package attach stores image attachments under the data directory and serves them back.
+// Rows live in the synchronized `attachments` table; the bytes stay on disk, named by row id.
+package attach
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif" // register decoders for DecodeConfig
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/auth"
+	"my-ticket/server/internal/db"
+	mtsync "my-ticket/server/internal/sync"
+)
+
+const MaxSize = 10 << 20
+
+// Only raster images: SVG and HTML could run script when opened from our origin.
+var allowed = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true}
+
+type Files struct {
+	store *mtsync.Store
+	conn  *sql.DB
+	dir   string
+}
+
+func New(store *mtsync.Store, conn *sql.DB, dir string) *Files {
+	return &Files{store: store, conn: conn, dir: dir}
+}
+
+// Register mounts the routes; the router's auth middleware already guards everything under /api/.
+func (f *Files) Register(router chi.Router) {
+	router.Post("/api/attachments", f.upload)
+	router.Get("/api/attachments/{id}/file", f.download)
+}
+
+func (f *Files) path(id string) string { return filepath.Join(f.dir, id) }
+
+type uploaded struct {
+	ID       string `json:"id"`
+	IssueID  string `json:"issue_id"`
+	Filename string `json:"filename"`
+	Mime     string `json:"mime"`
+	Size     int64  `json:"size"`
+	Width    *int   `json:"width"`
+	Height   *int   `json:"height"`
+	URL      string `json:"url"`
+}
+
+func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
+	// A little headroom over the file limit for the multipart framing.
+	r.Body = http.MaxBytesReader(w, r.Body, MaxSize+(1<<20))
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "file too large (max 10MB)", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid multipart form", http.StatusBadRequest)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	issueID := r.FormValue("issue_id")
+	if _, err := uuid.Parse(issueID); err != nil {
+		http.Error(w, "issue_id is required", http.StatusBadRequest)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		http.Error(w, "file is required", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+	if header.Size > MaxSize {
+		http.Error(w, "file too large (max 10MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(file, MaxSize+1))
+	if err != nil {
+		http.Error(w, "cannot read file", http.StatusBadRequest)
+		return
+	}
+	if len(data) > MaxSize {
+		http.Error(w, "file too large (max 10MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
+	// The declared type is client-controlled; trust only what the bytes say.
+	kind := http.DetectContentType(data)
+	if !allowed[kind] {
+		http.Error(w, "only png, jpeg, webp and gif images are allowed", http.StatusUnsupportedMediaType)
+		return
+	}
+	width, height := dimensions(kind, data)
+	id, err := uuid.NewV7()
+	if err != nil {
+		f.fail(w, r, fmt.Errorf("generate attachment id: %w", err))
+		return
+	}
+	out := uploaded{
+		ID: id.String(), IssueID: issueID, Filename: cleanName(header.Filename, kind), Mime: kind,
+		Size: int64(len(data)), URL: "/api/attachments/" + id.String() + "/file",
+	}
+	if width > 0 && height > 0 {
+		out.Width, out.Height = &width, &height
+	}
+	if err := os.MkdirAll(f.dir, 0o750); err != nil {
+		f.fail(w, r, fmt.Errorf("create files directory: %w", err))
+		return
+	}
+	if err := os.WriteFile(f.path(out.ID), data, 0o640); err != nil {
+		f.fail(w, r, fmt.Errorf("write attachment file: %w", err))
+		return
+	}
+	found := true
+	err = f.store.Write(r.Context(), func(tx *sql.Tx) (bool, error) {
+		var one int
+		err := tx.QueryRowContext(r.Context(), "SELECT 1 FROM issues WHERE id = ? AND deleted_at IS NULL", issueID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			found = false
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("look up issue: %w", err)
+		}
+		if err := db.New(tx).CreateAttachment(r.Context(), db.CreateAttachmentParams{
+			ID: out.ID, IssueID: issueID, Filename: out.Filename, Mime: out.Mime, Size: out.Size,
+			Width: nullInt(out.Width), Height: nullInt(out.Height),
+		}); err != nil {
+			return false, fmt.Errorf("insert attachment: %w", err)
+		}
+		if _, err := mtsync.Record(r.Context(), tx, "attachments", out.ID, "put", "", auth.ActorID(r.Context())); err != nil {
+			return false, fmt.Errorf("record attachment: %w", err)
+		}
+		return true, nil
+	})
+	if err != nil || !found {
+		_ = os.Remove(f.path(out.ID))
+		if err != nil {
+			f.fail(w, r, err)
+			return
+		}
+		http.Error(w, "issue not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (f *Files) download(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+		http.NotFound(w, r)
+		return
+	}
+	row, err := db.New(f.conn).GetAttachment(r.Context(), id)
+	if err != nil || row.DeletedAt.Valid || !allowed[row.Mime] {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := os.Open(f.path(id))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", row.Mime)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": row.Filename}))
+	// Bytes never change for an id, but the response is behind login, so keep it out of shared caches.
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeContent(w, r, "", info.ModTime(), file)
+}
+
+func (f *Files) fail(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "attachment request", "error", err)
+	http.Error(w, "attachment request failed", http.StatusInternalServerError)
+}
+
+// Sweep removes files of attachments that were deleted with their issue or comment.
+func (f *Files) Sweep(ctx context.Context) error {
+	rows, err := f.conn.QueryContext(ctx, "SELECT id FROM attachments WHERE deleted_at IS NOT NULL")
+	if err != nil {
+		return fmt.Errorf("list deleted attachments: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scan deleted attachment: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate deleted attachments: %w", err)
+	}
+	for _, id := range ids {
+		if err := os.Remove(f.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove attachment file: %w", err)
+		}
+	}
+	return nil
+}
+
+// Run sweeps at start and after every committed change, so deleting a comment frees its files at once.
+func (f *Files) Run(ctx context.Context) {
+	for {
+		wake := f.store.Subscribe()
+		if err := f.Sweep(ctx); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "sweep attachments", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		}
+	}
+}
+
+func nullInt(v *int) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*v), Valid: true}
+}
+
+func dimensions(kind string, data []byte) (int, int) {
+	if kind == "image/webp" {
+		return webpSize(data)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}
+
+// webpSize reads the canvas size from the first chunk (lossy, lossless or extended).
+func webpSize(b []byte) (int, int) {
+	if len(b) < 30 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+		return 0, 0
+	}
+	switch string(b[12:16]) {
+	case "VP8 ":
+		if b[23] != 0x9d || b[24] != 0x01 || b[25] != 0x2a {
+			return 0, 0
+		}
+		return int(b[26]) | int(b[27]&0x3f)<<8, int(b[28]) | int(b[29]&0x3f)<<8
+	case "VP8L":
+		if b[20] != 0x2f {
+			return 0, 0
+		}
+		bits := uint32(b[21]) | uint32(b[22])<<8 | uint32(b[23])<<16 | uint32(b[24])<<24
+		return int(bits&0x3fff) + 1, int(bits>>14&0x3fff) + 1
+	case "VP8X":
+		return (int(b[24]) | int(b[25])<<8 | int(b[26])<<16) + 1, (int(b[27]) | int(b[28])<<8 | int(b[29])<<16) + 1
+	}
+	return 0, 0
+}
+
+var extensions = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+// cleanName keeps a readable base name: no path parts, no control characters, bounded length.
+func cleanName(name, kind string) string {
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`[]()<>"`, r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	for len(name) > 100 {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
+	}
+	if name == "" || name == "." || name == ".." || name == "/" {
+		return "image" + extensions[kind]
+	}
+	return name
+}

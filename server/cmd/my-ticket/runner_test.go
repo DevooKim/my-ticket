@@ -97,7 +97,7 @@ func newRunnerFixture(t *testing.T, finish string) *runnerFixture {
 		t.Fatal(err)
 	}
 	store := mtsync.New(conn)
-	router, _, h := newRouter(conn, store, a)
+	router, _, h := newRouter(conn, store, a, t.TempDir())
 	h.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	h.Timeout = 3 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())

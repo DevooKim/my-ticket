@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/api"
+	"my-ticket/server/internal/attach"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/backup"
 	"my-ticket/server/internal/db"
@@ -46,7 +47,7 @@ func main() {
 
 func run(ctx context.Context, openAPI bool) error {
 	if openAPI {
-		_, schema, _ := newRouter(nil, nil, nil)
+		_, schema, _ := newRouter(nil, nil, nil, "")
 		if err := json.NewEncoder(os.Stdout).Encode(schema.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
 		}
@@ -71,8 +72,9 @@ func run(ctx context.Context, openAPI bool) error {
 	if err := mutate.New(store).ResumeQueue(ctx); err != nil {
 		return fmt.Errorf("resume run queue: %w", err)
 	}
-	router, _, runners := newRouter(conn, store, authenticator)
+	router, _, runners := newRouter(conn, store, authenticator, filepath.Join(dataDir, "files"))
 	go runners.Run(ctx)
+	go attach.New(store, conn, filepath.Join(dataDir, "files")).Run(ctx)
 	go backup.Daily(ctx, conn, filepath.Join(dataDir, "backups"))
 	spa, err := web.Handler()
 	if err != nil {
@@ -129,7 +131,7 @@ func runBackup(ctx context.Context) error {
 	return nil
 }
 
-func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth) (*chi.Mux, huma.API, *hub.Hub) {
+func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, filesDir string) (*chi.Mux, huma.API, *hub.Hub) {
 	router := chi.NewRouter()
 	hash := func(string) []byte { return nil }
 	if authenticator != nil {
@@ -146,6 +148,8 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth) (*ch
 	schema := api.Register(router)
 	api.RegisterSync(router, schema, store)
 	api.RegisterV1(schema, store)
+	files := attach.New(store, conn, filesDir)
+	files.Register(router)
 	runners := hub.New(conn, store, hash)
 	hub.Register(router, schema, runners)
 	return router, schema, runners
