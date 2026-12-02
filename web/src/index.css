@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "./solid-glass.css";
+
+@font-face {
+  font-family: "SUIT Variable";
+  src: url("./fonts/SUIT-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", "SUIT Variable", system-ui, sans-serif;
+  --color-faint: var(--faint);
+  --color-status-ask: var(--status-ask);
+}
+
+.dark {
+  --faint: oklch(0.6 0 0);
+  --status-ask: oklch(0.77 0.15 62);
+}

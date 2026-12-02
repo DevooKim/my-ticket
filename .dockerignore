@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!server/
+!server/**
+!web/
+!web/**
+server/web/static/dist/
+web/node_modules/
+web/dist/
