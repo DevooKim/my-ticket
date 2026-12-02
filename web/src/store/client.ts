@@ -3,6 +3,7 @@ import {
   applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
+import { RunEvents } from './run-events'
 
 const lockKey = 'my-ticket:logged-out'
 const storageError = '기기 저장소를 사용할 수 없습니다'
@@ -78,6 +79,14 @@ export class LocalStore {
   private delay = 1000
   private sending = false
   private writes = Promise.resolve()
+  readonly runEvents = new RunEvents({
+    send: message => {
+      if (this.ws?.readyState !== WebSocket.OPEN) return false
+      this.ws.send(JSON.stringify(message))
+      return true
+    },
+    page: (run, after) => json(`/api/runs/${encodeURIComponent(run)}/events?after=${after}`, this.session.signal),
+  })
 
   getSnapshot = () => this.state
   subscribe = (listener: () => void) => {
@@ -162,12 +171,15 @@ export class LocalStore {
         opened = true
         this.delay = 1000
         this.publish({ online: true })
+        this.runEvents.socketOpened()
         void this.flush()
       }
       ws.onmessage = (event: MessageEvent<string>) => {
         if (signal.aborted) return
         try {
-          const change = readChange(JSON.parse(event.data))
+          const data: unknown = JSON.parse(event.data)
+          this.runEvents.message(data)
+          const change = readChange(data)
           if (!change) return
           inbox.push(change)
           batch ??= setTimeout(() => {
@@ -183,6 +195,7 @@ export class LocalStore {
       }
       ws.onclose = () => {
         if (signal.aborted) return
+        this.runEvents.socketClosed()
         this.reconnect()
         // Browsers do not expose the HTTP status of a failed WebSocket handshake.
         if (!opened) void json(`/api/sync/changes?since=${this.lastSeq}&limit=1`, signal).catch(error => {
@@ -274,6 +287,7 @@ export class LocalStore {
 
   notify = (message: string) => this.publish({ toast: message })
   dismissToast = () => this.publish({ toast: undefined })
+  notify = (reason: string) => this.publish({ toast: reason })
 
   private stop(loginRequired: boolean) {
     this.session.abort()
@@ -283,6 +297,7 @@ export class LocalStore {
     this.outbox.clear()
     this.accepted.clear()
     this.base = makeRows()
+    this.runEvents.reset()
     this.publish({ ready: false, online: false, loginRequired, toast: undefined }, true)
   }
 

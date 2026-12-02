@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { LocalStore } from './client'
 import { findIssue, live, openBlockers, type Comment, type Issue, type Project, type Relation, type Row, type Table } from './model'
 
@@ -54,4 +54,15 @@ export function useBlockers() {
   const relations = useRows('relations')
   const issues = useIssues()
   return useMemo(() => openBlockers(relations, issues), [relations, issues])
+}
+
+// Run events are fetched while `enabled`, and followed live while `live` is also set.
+export function useRunLog(run: string, enabled: boolean, live: boolean) {
+  useEffect(() => enabled ? store.runEvents.open(run, live) : undefined, [run, enabled, live])
+  return useSyncExternalStore(store.runEvents.subscribe, () => store.runEvents.get(run))
+}
+
+export function useIssueRuns(issueID: string) {
+  const runs = useRows('runs')
+  return useMemo(() => runs.filter(run => run.issue_id === issueID), [runs, issueID])
 }
