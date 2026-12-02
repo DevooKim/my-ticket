@@ -112,6 +112,7 @@
 .assign-panel .field, .detail-props .field { width: 100%; }
 /* A value in the property list, not a boxed input: the box shows only on hover and focus. */
 .detail-props dd .field { height: 28px; margin-left: -8px; width: calc(100% + 8px); font-size: 13px; padding: 0 8px; background: transparent; border-color: transparent; box-shadow: none; }
+.detail-props dd .field::-webkit-calendar-picker-indicator { display: none; }
 .detail-props dd .field:hover, .detail-props dd .field:focus-visible { background: var(--field); border-color: var(--field-edge); }
 .assign-fields { display: flex; flex-wrap: wrap; gap: 8px; }
 .assign-field { min-width: 0; flex: 0 1 200px; }

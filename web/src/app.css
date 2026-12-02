@@ -84,6 +84,7 @@
 .picker-popover { width: 240px; max-width: calc(100vw - 24px); border-radius: var(--radius-control); padding: 4px; }
 .picker-search { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid var(--hair); height: 36px; }
 .picker-search input { width: 100%; min-width: 0; font-size: 14px; padding: 4px; }
+.picker-search input:focus-visible { outline: none; }
 .picker-options { display: grid; gap: 2px; margin-top: 2px; max-height: min(288px, 40dvh); overflow: auto; overscroll-behavior: contain; }
 .picker-options button { display: flex; align-items: center; gap: 8px; min-height: 32px; border-radius: 8px; padding: 0 8px; text-align: left; }
 .solid-popup { font-size: 14px; line-height: 20px; }
