@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/github"
 )
 
 // latestRun is the newest attempt of an issue.
@@ -75,6 +76,14 @@ func (m *mutation) review(action string, args object) error {
 		return rejected("issue is not waiting for review")
 	}
 	if action == "approve" {
+		var pull bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+pullRequestIssue+` FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?`, id).Scan(&pull); err != nil {
+			return fmt.Errorf("read issue merge mode: %w", err)
+		}
+		if pull {
+			// The pull request is merged on GitHub (SPEC §8.8).
+			return rejected("pull request must be merged on GitHub")
+		}
 		// The agent or the runner merges at once, without waiting for a free
 		// run slot: the agent is already in its terminal, and the runner's
 		// merge is not an agent.
@@ -204,5 +213,72 @@ func (s *Service) ApprovalDelivered(ctx context.Context, runner, run, terminalAd
 			return err
 		}
 		return m.record("runs", run, "put")
+	})
+}
+
+// PullRequestWork is a run waiting for its pull request, with the summary
+// that becomes the pull request text.
+type PullRequestWork struct {
+	Run     string
+	Summary string
+}
+
+// PendingPullRequests lists runs of a runner that wait in review for their
+// pull request to be opened or found (SPEC §8.8).
+func PendingPullRequests(ctx context.Context, q rowsQuerier, runner string) ([]PullRequestWork, error) {
+	rows, err := q.QueryContext(ctx, `SELECT r.id, COALESCE(r.summary, '') FROM runs r JOIN issues i ON i.id = r.issue_id
+		JOIN projects p ON p.id = i.project_id
+		WHERE r.runner_id = ? AND r.state = 'reviewing' AND r.pr_number IS NULL AND r.deleted_at IS NULL AND `+pullRequestIssue+`
+		ORDER BY r.created_at, r.id`, runner)
+	if err != nil {
+		return nil, fmt.Errorf("read pending pull requests: %w", err)
+	}
+	defer rows.Close()
+	var out []PullRequestWork
+	for rows.Next() {
+		var w PullRequestWork
+		if err := rows.Scan(&w.Run, &w.Summary); err != nil {
+			return nil, fmt.Errorf("scan pending pull request: %w", err)
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending pull requests: %w", err)
+	}
+	return out, nil
+}
+
+// RunnerPullRequest records the pull request a runner opened or found for a
+// run, and says so in the run's history.
+func (s *Service) RunnerPullRequest(ctx context.Context, runner, run string, number int64, url, state, note string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		if terminal(current.State) {
+			return nil
+		}
+		var repo sql.NullString
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT p.github_repo FROM runs r JOIN issues i ON i.id = r.issue_id
+			JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&repo); err != nil {
+			return fmt.Errorf("read project repository: %w", err)
+		}
+		if !github.ValidURL(url, repo.String, int(number)) || (state != "open" && state != "merged" && state != "closed") {
+			return rejected("invalid pull request")
+		}
+		if err := m.update("runs", run, map[string]any{"pr_number": number, "pr_url": url, "pr_state": state}); err != nil {
+			return err
+		}
+		if err := m.record("runs", run, "put"); err != nil {
+			return err
+		}
+		if strings.TrimSpace(note) == "" {
+			return nil
+		}
+		return m.appendRunEvent(run, "action", note)
 	})
 }

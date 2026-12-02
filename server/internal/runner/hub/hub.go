@@ -41,6 +41,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	remotes  map[string]remoteQuery
 	kick     chan struct{}
 }
 
@@ -49,7 +50,7 @@ func New(conn *sql.DB, store *mtsync.Store, hash func(string) []byte) *Hub {
 	return &Hub{
 		conn: conn, store: store, service: mutate.New(store), hash: hash,
 		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, Log: slog.Default(),
-		sessions: map[string]*session{}, kick: make(chan struct{}, 1),
+		sessions: map[string]*session{}, remotes: map[string]remoteQuery{}, kick: make(chan struct{}, 1),
 	}
 }
 
@@ -69,7 +70,10 @@ type session struct {
 	answered map[string]bool
 	// approved holds approvals sent on this connection, confirmed the same way.
 	approved map[string]bool
-	seen     time.Time
+	// opened holds runs whose pull request was asked for on this connection;
+	// a new connection asks again until the pr report arrives.
+	opened map[string]bool
+	seen   time.Time
 }
 
 func (s *session) send(msg runner.Message) error {
@@ -208,6 +212,28 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		}
 		if err := s.send(runner.Message{T: runner.TypeApprove, Run: run, Job: wireJob(job)}); err != nil {
 			h.Log.WarnContext(ctx, "deliver approval to runner", "run", run, "error", err)
+		}
+	}
+	pulls, err := mutate.PendingPullRequests(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, w := range pulls {
+		s.mu.Lock()
+		due := s.live[w.Run] && !s.opened[w.Run]
+		if due {
+			s.opened[w.Run] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		job, err := mutate.LoadJob(ctx, h.conn, w.Run)
+		if err != nil {
+			return err
+		}
+		if err := s.send(runner.Message{T: runner.TypeOpenPR, Run: w.Run, Job: wireJob(job), Body: w.Summary}); err != nil {
+			h.Log.WarnContext(ctx, "ask runner for pull request", "run", w.Run, "error", err)
 		}
 	}
 	rows, err := h.conn.QueryContext(ctx, `SELECT id, state FROM runs WHERE runner_id = ? AND deleted_at IS NULL
@@ -410,7 +436,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -533,6 +559,18 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}
 		return err
+	case runner.TypePR:
+		if msg.PR == nil {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: "pr report needs a pull request"})
+		}
+		err := h.service.RunnerPullRequest(ctx, s.runner, msg.Run, msg.PR.Number, msg.PR.URL, msg.PR.State, msg.Body)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
+	case runner.TypeRemote:
+		h.answerRemote(s, msg)
+		return nil
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)
 		if msg.Run != "" && msg.Error != "" {

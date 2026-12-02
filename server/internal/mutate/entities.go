@@ -1,11 +1,15 @@
 package mutate
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
+
+	"my-ticket/server/internal/github"
 )
 
 func editable(kind string) map[string]field {
@@ -152,6 +156,9 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		if err := requireFields(values, "name", "key", "color"); err != nil {
 			return err
 		}
+		if err := m.checkGitHub(id, values, false); err != nil {
+			return err
+		}
 	case "label":
 		if err := requireFields(values, "name", "color"); err != nil {
 			return err
@@ -200,6 +207,11 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 	if kind == "comment" {
 		values["edited_at"] = m.now
 	}
+	if kind == "project" {
+		if err := m.checkGitHub(id, values, true); err != nil {
+			return err
+		}
+	}
 	if err := m.update(table, id, values); err != nil {
 		return err
 	}
@@ -212,6 +224,40 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 			return err
 		}
 		return m.claimAttachments(id, issueID, body)
+	}
+	return nil
+}
+
+// checkGitHub keeps a project's GitHub settings usable (SPEC §8.8): the
+// repository has the owner/name shape, and merging on GitHub needs one.
+// values holds the new fields; the stored row fills in the rest.
+func (m *mutation) checkGitHub(id string, values map[string]any, stored bool) error {
+	if repo, ok := values["github_repo"]; ok {
+		name, _ := repo.(string)
+		switch name = strings.TrimSpace(name); {
+		case name == "":
+			values["github_repo"] = nil
+		case github.ValidRepo(name):
+			values["github_repo"] = name
+		default:
+			return rejected("invalid github_repo")
+		}
+	}
+	var via, repo sql.NullString
+	if stored {
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT merge_via, github_repo FROM projects WHERE id = ? AND deleted_at IS NULL`, id).Scan(&via, &repo); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read project merge settings: %w", err)
+		}
+	}
+	if v, ok := values["merge_via"].(string); ok {
+		via = sql.NullString{String: v, Valid: true}
+	}
+	if v, ok := values["github_repo"]; ok {
+		name, _ := v.(string)
+		repo = sql.NullString{String: name, Valid: name != ""}
+	}
+	if via.String == "github" && repo.String == "" {
+		return rejected("github_repo is required to merge on GitHub")
 	}
 	return nil
 }

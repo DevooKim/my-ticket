@@ -144,20 +144,27 @@ func (m *mutation) changeRunState(id, state string) error {
 	return nil
 }
 
+// pullRequestIssue matches the top-level issues of projects that merge on
+// GitHub (SPEC §8.8) in a query over issues i and projects p. A sub-issue
+// still merges locally into its parent's branch.
+const pullRequestIssue = `p.merge_via = 'github' AND COALESCE(p.github_repo, '') != '' AND i.parent_id IS NULL`
+
 // doneState is where a run goes when its agent calls mt done: a review
 // project waits for the reviewer, unless the reviewer already approved this
 // run of a scope `deploy` bot, which has now merged by itself (SPEC §8.6).
-// A sub-issue that a bot reviews always waits for that bot (SPEC §9).
+// A sub-issue that a bot reviews always waits for that bot (SPEC §9). A pull
+// request waits in review whatever the finish mode: the person merges it on
+// GitHub until the runner can (SPEC §8.8).
 func (m *mutation) doneState(run string) (string, error) {
 	var finish string
-	var approved, botReviewed bool
+	var approved, botReviewed, pull bool
 	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish, EXISTS (SELECT 1 FROM run_approvals a WHERE a.run_id = r.id),
-		i.parent_id IS NOT NULL AND rv.kind = 'bot'
+		i.parent_id IS NOT NULL AND rv.kind = 'bot', `+pullRequestIssue+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
-		JOIN actors rv ON rv.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed); err != nil {
+		JOIN actors rv ON rv.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed, &pull); err != nil {
 		return "", fmt.Errorf("read run finish mode: %w", err)
 	}
-	if botReviewed || (finish == "review" && !approved) {
+	if pull || botReviewed || (finish == "review" && !approved) {
 		return "reviewing", nil
 	}
 	return "finishing", nil

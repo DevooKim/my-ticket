@@ -15,6 +15,7 @@ import (
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/github"
 )
 
 // Runner holds one runner's settings. Zero durations take the SPEC defaults.
@@ -27,7 +28,9 @@ type Runner struct {
 	State   State
 	Adapter adapter.Adapter
 	Finish  FinishFunc
-	Log     *slog.Logger
+	// GitHub runs gh for pull requests; the zero value uses the gh in PATH.
+	GitHub *github.Client
+	Log    *slog.Logger
 	// PingEvery is the heartbeat interval (30s); Timeout is how long the
 	// server may stay silent before the runner reconnects (90s).
 	PingEvery time.Duration
@@ -47,6 +50,8 @@ type Runner struct {
 	// finishing holds runs whose finish steps are under way, so a finish
 	// sent again after a reconnect does not run them twice at once.
 	finishing map[string]bool
+	// publishing is the same for runs whose pull request is being opened.
+	publishing map[string]bool
 }
 
 func (r *Runner) defaults() {
@@ -70,6 +75,9 @@ func (r *Runner) defaults() {
 	}
 	if r.Finish == nil {
 		r.Finish = Finish
+	}
+	if r.GitHub == nil {
+		r.GitHub = &github.Client{}
 	}
 }
 
@@ -250,6 +258,14 @@ func (s *session) handle(msg Message) {
 			return
 		}
 		s.approve(*msg.Job)
+	case TypeOpenPR:
+		if !validJob(msg.Job) {
+			s.r.Log.Warn("ignore invalid open_pr")
+			return
+		}
+		s.openPR(*msg.Job, msg.Body)
+	case TypeRemote:
+		go s.remote(msg)
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:

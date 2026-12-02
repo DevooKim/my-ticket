@@ -40,6 +40,11 @@ func Finish(ctx context.Context, job Job, worktree string, output func(string)) 
 		// parent's worktree; the parent's own finish tests, pushes and deploys.
 		return Merge(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
 	}
+	if b.PullRequest {
+		// A pull request is opened by openPR and merged on GitHub. Merging
+		// here would skip the review it exists for.
+		return errors.New("PR은 GitHub에서 머지함")
+	}
 	if b.Scope == "deploy" {
 		return Verify(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
 	}

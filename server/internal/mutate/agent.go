@@ -22,16 +22,16 @@ type rowsQuerier interface {
 func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, error) {
 	var b brief.Brief
 	var issueID, projectID, key string
-	var parent, feedback, testCmd, deployCmd, branch, base, repo sql.NullString
+	var parent, feedback, testCmd, deployCmd, branch, base, repo, mergeVia, githubRepo sql.NullString
 	var number sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
-		i.project_id, p.key, p.finish, p.test_cmd, p.deploy_cmd, p.push_after_merge, r.branch, r.base_branch,
+		i.project_id, p.key, p.finish, p.test_cmd, p.deploy_cmd, p.push_after_merge, r.branch, r.base_branch, p.merge_via, p.github_repo,
 		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
 		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions, `+intoParent+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &feedback, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
-		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &testCmd, &deployCmd, &b.Push, &branch, &base, &repo,
+		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &testCmd, &deployCmd, &b.Push, &branch, &base, &mergeVia, &githubRepo, &repo,
 		&b.Approved, &b.Bot, &b.Role, &b.Scope, &b.Instructions, &b.IntoParent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rejected("run not found")
@@ -46,6 +46,9 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	b.Feedback = feedback.String
 	b.TestCmd, b.DeployCmd = strings.TrimSpace(testCmd.String), strings.TrimSpace(deployCmd.String)
 	b.Branch, b.Base, b.Repo = branch.String, base.String, repo.String
+	if mergeVia.String == "github" && githubRepo.String != "" && !parent.Valid {
+		b.PullRequest, b.GithubRepo = true, githubRepo.String
+	}
 	var prev brief.Attempt
 	var summary, reason sql.NullString
 	err = q.QueryRowContext(ctx, `SELECT attempt, state, summary, error FROM runs WHERE issue_id = ? AND attempt < ?

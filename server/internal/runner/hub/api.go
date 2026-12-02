@@ -49,6 +49,7 @@ type runnerSelf struct {
 // Register mounts the runner socket and the runner token endpoints.
 func Register(router chi.Router, api huma.API, h *Hub) {
 	router.Get("/api/runner/ws", h.ServeWS)
+	h.registerOrigin(api)
 	huma.Post(api, "/api/runners", func(ctx context.Context, input *createRunnerInput) (*createdRunner, error) {
 		if err := h.requireHuman(ctx); err != nil {
 			return nil, err

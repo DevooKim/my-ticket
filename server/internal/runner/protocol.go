@@ -27,6 +27,9 @@ const (
 	TypeApproved = "approved"
 	// TypeOutput carries what a finish step printed, for the run history.
 	TypeOutput = "output"
+	// TypePR reports the pull request opened or found for a run (SPEC §8.8);
+	// Body is the line for the run history.
+	TypePR = "pr"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
@@ -36,8 +39,15 @@ const (
 	// TypeApprove hands an approval to a scope `deploy` bot, which merges by
 	// itself; it carries the job in case the terminal must start again.
 	TypeApprove = "approve"
+	// TypeOpenPR asks the runner to push a run's branch and open its pull
+	// request (or, for a scope `deploy` bot, to find it). Body is the run's
+	// summary, which becomes the pull request text.
+	TypeOpenPR = "open_pr"
 	// Either way: a problem that does not change a run's state.
 	TypeError = "error"
+	// TypeRemote asks which GitHub repository a path's origin points at
+	// (Body is the path), and answers with it (Body is `owner/name`, or empty).
+	TypeRemote = "remote"
 )
 
 // Message is one WebSocket frame in either direction. Only the fields that
@@ -58,6 +68,17 @@ type Message struct {
 	Error    string     `json:"error,omitempty"`
 	// Event is the run event a deliver carries, echoed back in delivered.
 	Event string `json:"event,omitempty"`
+	// ID pairs a remote answer with its question.
+	ID string `json:"id,omitempty"`
+	// PR is set on a pr report.
+	PR *PullRequest `json:"pr,omitempty"`
+}
+
+// PullRequest is a pull request as it is reported to the server.
+type PullRequest struct {
+	Number int64  `json:"number"`
+	URL    string `json:"url"`
+	State  string `json:"state"`
 }
 
 // LocalRun is a run the runner still holds, sent in hello to reconcile.

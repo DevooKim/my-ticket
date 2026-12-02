@@ -56,6 +56,11 @@ type Brief struct {
 	// IntoParent is set when the run's branch grew from the parent issue's
 	// branch: it is merged back there and nothing else (SPEC §9).
 	IntoParent bool `json:"into_parent,omitempty"`
+	// PullRequest is set for a top-level issue of a project that merges on
+	// GitHub (SPEC §8.8): the work goes out as a pull request on GithubRepo,
+	// not as a local merge. Sub-issues still merge locally into their parent.
+	PullRequest bool   `json:"pull_request,omitempty"`
+	GithubRepo  string `json:"github_repo,omitempty"`
 }
 
 // Attempt is how an earlier run of the same issue ended.
@@ -214,6 +219,12 @@ func reach(b Brief) string {
 	if b.IntoParent {
 		return "구현하고 커밋한 뒤 `mt done`을 부른다. 확인자가 승인하면 러너가 상위 이슈의 브랜치에 머지한다."
 	}
+	if b.PullRequest {
+		if b.Scope == "deploy" {
+			return "구현하고 커밋한 뒤 브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. 머지는 GitHub에서 한다."
+		}
+		return "구현하고 커밋한 뒤 `mt done`을 부른다. 러너가 브랜치를 push하고 PR을 연다. 머지는 GitHub에서 한다."
+	}
 	if b.Scope == "deploy" {
 		switch {
 		case b.Finish == "merge" || b.Finish == "deploy":
@@ -263,8 +274,25 @@ func steps(b Brief) string {
 	return strings.Join(parts, " ")
 }
 
+// pullRequestCommands tell a scope `deploy` bot how to hand its branch to GitHub.
+func pullRequestCommands(b Brief) []string {
+	branch := orDefault(b.Branch, "<이 브랜치>")
+	items := []string{
+		"push: `git push origin " + branch + "`. 이 브랜치만 push한다.",
+		"PR: `gh pr create --repo " + b.GithubRepo + " --base " + orDefault(b.Base, "<기준 브랜치>") + " --head " + branch +
+			" --title \"<이슈 번호> <제목>\"`. 본문은 요약으로 쓰고 서버 주소나 개인 경로는 넣지 않는다.",
+	}
+	if cmd := strings.TrimSpace(b.TestCmd); cmd != "" {
+		items = append(items, "테스트 명령: `"+cmd+"`. PR을 열기 전에 이 워크트리에서 돌린다. 실패하면 PR을 열지 않는다.")
+	}
+	return append(items, "머지하지 않고 배포하지 않는다. 워크트리와 브랜치는 지우지 않는다. 러너가 이 브랜치의 PR을 찾아 기록한다.")
+}
+
 // commands tell a scope `deploy` bot how to merge and which commands to run.
 func commands(b Brief) []string {
+	if b.PullRequest {
+		return pullRequestCommands(b)
+	}
 	base := orDefault(b.Base, "기준")
 	merge := "머지: `" + base + "` 브랜치가 체크아웃된 곳에서 `git merge --no-ff " + orDefault(b.Branch, "<이 브랜치>") + "`."
 	if b.Repo != "" {
