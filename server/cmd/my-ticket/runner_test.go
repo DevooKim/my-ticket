@@ -330,10 +330,11 @@ func TestRunnerRunsQueuedIssueToTheEnd(t *testing.T) {
 		Tool, ADEs string
 		LastSeenAt *string `json:"last_seen_at"`
 	}
-	f.call(http.MethodGet, "/api/runner", f.token, nil, &self)
-	if self.Tool != "fake" || self.ADEs != `["claude"]` || self.LastSeenAt == nil {
-		t.Fatalf("runner hello not recorded: %+v", self)
-	}
+	// The socket counts as connected a moment before its hello is stored.
+	eventually(t, func() bool {
+		f.call(http.MethodGet, "/api/runner", f.token, nil, &self)
+		return self.Tool == "fake" && self.ADEs == `["claude"]` && self.LastSeenAt != nil
+	}, func() string { return fmt.Sprintf("runner hello not recorded: %+v", self) })
 
 	issue := f.assign(seedBot)
 	run := f.waitState(issue, "running")
