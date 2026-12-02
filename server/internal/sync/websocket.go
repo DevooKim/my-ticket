@@ -159,7 +159,7 @@ func (s *Store) writeWatchedEvents(ctx context.Context, conn *websocket.Conn, wa
 		}
 		for _, event := range events {
 			if err := writeMessage(ctx, conn, runEventMessage{
-				T: "run_event", Run: run, N: event.N, Type: event.Type, Body: event.Body,
+				T: "run_event", Run: run, ID: event.ID, N: event.N, Type: event.Type, Body: event.Body,
 			}); err != nil {
 				return false, err
 			}
@@ -171,8 +171,10 @@ func (s *Store) writeWatchedEvents(ctx context.Context, conn *websocket.Conn, wa
 }
 
 type runEventMessage struct {
-	T    string `json:"t"`
-	Run  string `json:"run"`
+	T   string `json:"t"`
+	Run string `json:"run"`
+	// ID is a UUIDv7, so clients can show when the line was written.
+	ID   string `json:"id"`
 	N    int64  `json:"n"`
 	Type string `json:"type"`
 	Body string `json:"body"`

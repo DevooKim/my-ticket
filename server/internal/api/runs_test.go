@@ -297,11 +297,12 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 	var event struct {
 		T    string `json:"t"`
 		Run  string `json:"run"`
+		ID   string `json:"id"`
 		N    int64  `json:"n"`
 		Type string `json:"type"`
 		Body string `json:"body"`
 	}
-	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.N != 4 || event.Type != "answer" || event.Body != "watched answer" {
+	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.ID == "" || event.N != 4 || event.Type != "answer" || event.Body != "watched answer" {
 		t.Fatalf("incorrect watched event: %+v, %v", event, err)
 	}
 	change(t, router, "run.cancel", map[string]any{"id": first})
