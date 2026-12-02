@@ -1,0 +1,299 @@
+import { deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
+import {
+  applyChanges, makeRows, object, replay, rowID, sequence, settle, tables, uuid7,
+  type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
+} from './model'
+
+const lockKey = 'my-ticket:logged-out'
+const storageError = '기기 저장소를 사용할 수 없습니다'
+
+type Snapshot = {
+  rows: Rows
+  ready: boolean
+  loginRequired: boolean
+  online: boolean
+  pending: number
+  toast: string | undefined
+}
+
+class LoginRequired extends Error {}
+
+async function json(path: string, signal: AbortSignal, body?: { mutations: Mutation[] }): Promise<unknown> {
+  const response = await fetch(path, {
+    cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  if (response.status === 401) throw new LoginRequired()
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
+function bootstrap(data: unknown) {
+  if (!object(data) || !sequence(data.seq) || !object(data.rows)) throw new Error('Invalid bootstrap')
+  const rows: Partial<Record<Table, Row[]>> = {}
+  for (const table of tables) {
+    const list = data.rows[table]
+    if (!Array.isArray(list) || !list.every(object)) throw new Error('Invalid bootstrap rows')
+    rows[table] = list
+  }
+  return { seq: data.seq, rows }
+}
+
+function readChange(data: unknown): Change | undefined {
+  if (!object(data) || data.t !== 'change') return
+  const entity = tables.find(table => table === data.entity)
+  if (!entity || !sequence(data.seq) || typeof data.id !== 'string' ||
+      (data.op !== 'put' && data.op !== 'delete') || !object(data.row) || rowID(entity, data.row) !== data.id) {
+    throw new Error('Invalid change')
+  }
+  return { entity, seq: data.seq, id: data.id, op: data.op, row: data.row }
+}
+
+function readResults(data: unknown, sent: Mutation[]): Result[] {
+  if (!object(data) || !Array.isArray(data.results) || data.results.length !== sent.length) throw new Error('Invalid results')
+  return data.results.map((value: unknown, index): Result => {
+    if (!object(value) || value.id !== sent[index]?.id || typeof value.id !== 'string') throw new Error('Invalid result')
+    const { id, seq } = value
+    if (value.ok === true && (seq === undefined || sequence(seq))) return { id, ok: true, seq }
+    if (value.ok === false && typeof value.error === 'string') return { id, ok: false, error: value.error }
+    throw new Error('Invalid result')
+  })
+}
+
+export class LocalStore {
+  private base = makeRows()
+  private lastSeq: number | undefined
+  private outbox = new Map<string, Pending>()
+  private accepted = new Map<string, number>()
+  private state: Snapshot = {
+    rows: this.base, ready: false, loginRequired: localStorage.getItem(lockKey) !== null,
+    online: false, pending: 0, toast: undefined,
+  }
+  private listeners = new Set<() => void>()
+  private session = new AbortController()
+  private db?: IDBDatabase
+  private ws?: WebSocket
+  private retry?: ReturnType<typeof setTimeout>
+  private delay = 1000
+  private sending = false
+  private writes = Promise.resolve()
+
+  getSnapshot = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private publish(next: Partial<Snapshot>, rowsChanged = false) {
+    this.state = {
+      ...this.state, ...next, pending: this.outbox.size,
+      rows: rowsChanged ? replay(this.base, this.outbox.values()) : this.state.rows,
+    }
+    for (const listener of this.listeners) listener()
+  }
+
+  async start() {
+    const { signal } = this.session
+    if (this.state.loginRequired) return
+    window.addEventListener('storage', event => {
+      if (event.key === lockKey && event.newValue !== null) this.stop(true)
+    }, { signal })
+    window.addEventListener('offline', () => this.ws?.close(), { signal })
+    try {
+      const db = await openCache()
+      if (signal.aborted) { db.close(); return }
+      this.db = db
+      db.onversionchange = () => this.stop(true)
+      const { lastSeq, outbox, rows } = await loadCache(db)
+      if (signal.aborted) return
+      this.lastSeq = lastSeq
+      this.base = makeRows(rows)
+      this.outbox = new Map(outbox.map(entry => [entry.request.id, entry]))
+      this.publish({ ready: lastSeq !== undefined }, true)
+      void this.connect()
+    } catch {
+      if (!signal.aborted) this.publish({ toast: storageError })
+    }
+  }
+
+  private reconnect() {
+    if (this.session.signal.aborted || this.retry !== undefined) return
+    this.publish({ online: false })
+    this.retry = setTimeout(() => {
+      this.retry = undefined
+      void this.connect()
+    }, this.delay)
+    this.delay = Math.min(this.delay * 2, 30_000)
+  }
+
+  private async connect() {
+    const { signal } = this.session
+    if (signal.aborted || !this.db) return
+    if (!navigator.onLine) { this.reconnect(); return }
+    try {
+      if (this.lastSeq === undefined) {
+        const { seq, rows } = bootstrap(await json('/api/sync/bootstrap', signal))
+        if (signal.aborted) return
+        const base = makeRows(rows)
+        await saveBootstrap(this.db, seq, rows)
+        if (signal.aborted) return
+        this.lastSeq = seq
+        this.base = base
+        this.publish({ ready: true }, true)
+      }
+      const url = new URL(`/api/sync/ws?since=${this.lastSeq}`, location.href)
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      const ws = new WebSocket(url)
+      this.ws = ws
+      let opened = false
+      const inbox: Change[] = []
+      let batch: ReturnType<typeof setTimeout> | undefined
+      ws.onopen = () => {
+        if (signal.aborted) return
+        opened = true
+        this.delay = 1000
+        this.publish({ online: true })
+        void this.flush()
+      }
+      ws.onmessage = (event: MessageEvent<string>) => {
+        if (signal.aborted) return
+        try {
+          const change = readChange(JSON.parse(event.data))
+          if (!change) return
+          inbox.push(change)
+          batch ??= setTimeout(() => {
+            batch = undefined
+            const changes = inbox.splice(0)
+            void this.write(async () => {
+              if (this.ws === ws) await this.receive(changes)
+            }).catch(() => {})
+          }, 16)
+        } catch {
+          ws.close()
+        }
+      }
+      ws.onclose = () => {
+        if (signal.aborted) return
+        this.reconnect()
+        // Browsers do not expose the HTTP status of a failed WebSocket handshake.
+        if (!opened) void json(`/api/sync/changes?since=${this.lastSeq}&limit=1`, signal).catch(error => {
+          if (error instanceof LoginRequired && this.ws === ws) this.stop(true)
+        })
+      }
+    } catch (error) {
+      if (error instanceof LoginRequired) this.stop(true)
+      else this.reconnect()
+    }
+  }
+
+  private write(operation: () => Promise<void>) {
+    const run = this.writes.then(async () => {
+      if (!this.session.signal.aborted) await operation()
+    })
+    this.writes = run.catch(() => {
+      if (this.session.signal.aborted) return
+      this.publish({ toast: storageError })
+      // Do not checkpoint later frames from a stream whose earlier write failed.
+      const failed = this.ws
+      this.ws = undefined
+      failed?.close()
+    })
+    return run
+  }
+
+  private async receive(changes: Change[]) {
+    if (!this.db) return
+    const fresh = changes.filter(change => change.seq > (this.lastSeq ?? -1))
+    const last = fresh.at(-1)
+    if (!last) return
+    const settled = [...this.accepted].filter(([, seq]) => seq <= last.seq).map(([id]) => id)
+    await saveChanges(this.db, fresh, last.seq, settled)
+    if (this.session.signal.aborted) return
+    this.lastSeq = last.seq
+    this.base = applyChanges(this.base, fresh)
+    settle(this.outbox, this.accepted, last.seq)
+    this.publish({}, true)
+  }
+
+  async request(name: string, args: Row) {
+    const id = uuid7()
+    const entry = { request: { id, name, args: structuredClone(args) }, at: new Date().toISOString() }
+    try {
+      await this.write(async () => {
+        if (!this.db || !this.state.ready) throw new Error('Store is not ready')
+        await enqueue(this.db, entry)
+        if (this.session.signal.aborted) return
+        this.outbox.set(id, entry)
+        this.publish({}, true)
+      })
+    } catch {
+      return false
+    }
+    void this.flush()
+    return !this.session.signal.aborted
+  }
+
+  private async flush() {
+    const { signal } = this.session
+    if (signal.aborted || this.ws?.readyState !== WebSocket.OPEN || this.sending) return
+    this.sending = true
+    try {
+      while (!signal.aborted && this.ws?.readyState === WebSocket.OPEN) {
+        const mutations = []
+        for (const { request } of this.outbox.values()) {
+          if (!this.accepted.has(request.id)) mutations.push(request)
+          if (mutations.length === 100) break
+        }
+        if (!mutations.length) break
+        const results = readResults(await json('/api/mutations', signal, { mutations }), mutations)
+        await this.write(async () => {
+          if (!this.db) return
+          const seq = this.lastSeq ?? 0
+          await removeOutbox(this.db, results.filter(result => !result.ok || (result.seq ?? 0) <= seq).map(result => result.id))
+          if (signal.aborted) return
+          const reasons = results.map(result => settle(this.outbox, this.accepted, seq, result)).filter(reason => reason !== undefined)
+          this.publish(reasons.length ? { toast: reasons.join('\n') } : {}, true)
+        })
+      }
+    } catch (error) {
+      if (error instanceof LoginRequired) this.stop(true)
+      else this.ws?.close()
+    } finally {
+      this.sending = false
+    }
+  }
+
+  dismissToast = () => this.publish({ toast: undefined })
+
+  private stop(loginRequired: boolean) {
+    this.session.abort()
+    clearTimeout(this.retry)
+    this.ws?.close()
+    this.db?.close()
+    this.outbox.clear()
+    this.accepted.clear()
+    this.base = makeRows()
+    this.publish({ ready: false, online: false, loginRequired, toast: undefined }, true)
+  }
+
+  async logout() {
+    localStorage.setItem(lockKey, '1')
+    this.stop(false)
+    try {
+      await deleteCache()
+      this.publish({ loginRequired: true })
+    } catch {
+      this.publish({ toast: storageError })
+    }
+  }
+}
+
+export async function login(password: string) {
+  const response = await fetch('/api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  if (!response.ok) return false
+  localStorage.removeItem(lockKey)
+  return true
+}
