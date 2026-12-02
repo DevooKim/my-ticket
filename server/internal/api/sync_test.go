@@ -227,7 +227,7 @@ func TestSyncEntityLifecycle(t *testing.T) {
 	}
 	var snapshot mtsync.Snapshot
 	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
-	if len(snapshot.Rows) != 15 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 2 || snapshot.Rows["runs"] == nil {
+	if len(snapshot.Rows) != 15 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
 		t.Fatalf("bad bootstrap table set: %v", snapshot.Rows)
 	}
 }

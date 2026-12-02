@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modernc.org/sqlite"
@@ -26,7 +27,7 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 			}
 			defer conn.Close()
 
-			for table, want := range map[string]int{"actors": 2, "bots": 1, "settings": 1, "projects": 0} {
+			for table, want := range map[string]int{"actors": 3, "bots": 2, "settings": 1, "projects": 0} {
 				var got int
 				if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&got); err != nil || got != want {
 					t.Fatalf("%s count = %d, want %d (err: %v)", table, got, want, err)
@@ -40,12 +41,26 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 				t.Fatalf("human name = %q, err = %v", humanName, err)
 			}
 			if err := conn.QueryRowContext(ctx, `SELECT a.name, b.ade, b.model, b.effort, b.role, b.scope, b.enabled
-				FROM bots b JOIN actors a ON a.id = b.actor_id WHERE a.kind = 'bot'`).
+				FROM bots b JOIN actors a ON a.id = b.actor_id WHERE a.name = 'claude-opus'`).
 				Scan(&botName, &ade, &model, &effort, &role, &scope, &enabled); err != nil {
 				t.Fatal(err)
 			}
 			if botName != "claude-opus" || ade != "claude" || model != "opus" || effort.Valid || role != "worker" || scope != "commit" || !enabled {
 				t.Fatalf("unexpected seed bot: %q %q %q %v %q %q %v", botName, ade, model, effort, role, scope, enabled)
+			}
+
+			// The orchestrator is the same agent with the orchestrator role, and
+			// clients that synced before it was added read it from the change log.
+			var orchRole, orchModel, orchInstructions string
+			if err := conn.QueryRowContext(ctx, `SELECT b.role, b.model, b.instructions FROM bots b JOIN actors a ON a.id = b.actor_id
+				WHERE a.name = 'orchestrator'`).Scan(&orchRole, &orchModel, &orchInstructions); err != nil ||
+				orchRole != "orchestrator" || orchModel != "opus" || !strings.Contains(orchInstructions, "mt approve") {
+				t.Fatalf("orchestrator bot: %q %q %v", orchRole, orchModel, err)
+			}
+			var logged int
+			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM changes WHERE entity_id = '01938240-6c00-7000-8000-000000000003'
+				AND json_extract(row, '$.deleted_at') IS NULL`).Scan(&logged); err != nil || logged != 2 {
+				t.Fatalf("orchestrator changes = %d, %v", logged, err)
 			}
 
 			queries := db.New(conn)

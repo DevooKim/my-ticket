@@ -220,6 +220,14 @@ type RunEvent struct {
 	Body  string
 }
 
+type RunNews struct {
+	ID          string
+	RunID       string
+	Body        string
+	CreatedAt   string
+	DeliveredAt sql.NullString
+}
+
 type RunNudge struct {
 	RunID  string
 	SentAt string
