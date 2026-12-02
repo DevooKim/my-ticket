@@ -363,8 +363,25 @@ func TestFailedRunWaitsForRetry(t *testing.T) {
 	if run := runFor(t, conn, issue, 2); run.Attempt != 2 || run.State != "starting" {
 		t.Fatalf("retried run %+v", run)
 	}
-	var open int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM notices WHERE issue_id = ? AND resolved_at IS NULL`, issue).Scan(&open); err != nil || open != 0 {
-		t.Fatalf("open notices %d: %v", open, err)
+	openNotices := func() int {
+		var open int
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM notices WHERE issue_id = ? AND resolved_at IS NULL`, issue).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+		return open
+	}
+	if open := openNotices(); open != 0 {
+		t.Fatalf("open notices after retry: %d", open)
+	}
+	// Closing the issue answers a failure too.
+	if err := service.FailRun(t.Context(), runFor(t, conn, issue, 2).ID, mutate.ReasonNoRepo); err != nil {
+		t.Fatal(err)
+	}
+	if open := openNotices(); open != 1 {
+		t.Fatalf("open notices after the second failure: %d", open)
+	}
+	patch(t, router, "issue", issue, map[string]any{"status": "canceled"})
+	if open := openNotices(); open != 0 {
+		t.Fatalf("open notices after canceling the issue: %d", open)
 	}
 }

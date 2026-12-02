@@ -97,6 +97,9 @@ func (m *mutation) deleteIssue(id string, args object) error {
 		if err := m.cancelRuns("issue_id", issue); err != nil {
 			return err
 		}
+		if err := m.resolveNotices(`issue_id = ?`, issue); err != nil {
+			return err
+		}
 		if err := m.scheduleDependents(issue); err != nil {
 			return err
 		}

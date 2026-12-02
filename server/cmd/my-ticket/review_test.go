@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/brief"
@@ -363,4 +364,46 @@ func fmtNotices(list []notice) string {
 		parts = append(parts, n.Type+"/"+n.Body+"/"+map[bool]string{true: "terminal", false: "ask"}[n.InTerminal]+"/"+map[bool]string{true: "resolved", false: "open"}[n.Resolved])
 	}
 	return strings.Join(parts, "; ")
+}
+
+// A rework that waits for a run slot keeps the terminal across a runner
+// restart and takes it over once it starts; if it is canceled instead, the
+// kept terminal is closed.
+func TestQueuedReworkKeepsTheTerminal(t *testing.T) {
+	for _, tc := range []string{"started later", "canceled while queued"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newRunnerFixture(t, "review")
+			repo, _ := reviewRepo(t)
+			f.setRepo(repo)
+			stop := f.startRunner([]string{"claude"}, nil)
+			issue, _, _, _ := f.toReview("a.txt", "a\n")
+			address := f.run(issue).Terminal.String
+			f.mutate("setting.set", map[string]any{"key": "max_running", "value": 1})
+			other, _, otherToken := f.agentRun()
+
+			f.mutate("issue.rework", map[string]any{"id": issue, "body": "고쳐 주세요"})
+			queued := f.waitState(issue, "queued")
+			stop()
+			f.startRunner([]string{"claude"}, nil)
+			time.Sleep(200 * time.Millisecond)
+			if !f.terminal(address).Alive {
+				t.Fatal("kept terminal closed by the reconnect")
+			}
+
+			if tc == "canceled while queued" {
+				f.mutate("run.cancel", map[string]any{"id": queued.ID})
+				eventually(t, func() bool { return !f.terminal(address).Alive }, func() string { return "kept terminal left running" })
+				return
+			}
+			f.call(http.MethodPost, "/api/agent/fail", otherToken, map[string]string{"body": "그만"}, nil, http.StatusNoContent)
+			f.waitState(other, "failed")
+			next := f.waitState(issue, "running")
+			if next.ID != queued.ID || next.Terminal.String != address {
+				t.Fatalf("rework run %+v, want terminal %s", next, address)
+			}
+			if term := f.terminal(address); !term.Alive || !slices.Equal(term.Delivered, []string{brief.Rework("고쳐 주세요")}) {
+				t.Fatalf("terminal %+v", term)
+			}
+		})
+	}
 }

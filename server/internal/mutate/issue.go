@@ -231,6 +231,12 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 			return err
 		}
 	}
+	if statusChanged && (status == "done" || status == "canceled") {
+		// Nothing is left to retry once the person closed the issue.
+		if err := m.resolveNotices(`issue_id = ? AND type = 'failed'`, id); err != nil {
+			return err
+		}
+	}
 	if statusChanged && (status == "done" || old.Status == "done") {
 		if err := m.scheduleDependents(id); err != nil {
 			return err

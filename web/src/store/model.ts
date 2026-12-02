@@ -182,6 +182,9 @@ const rejections = new Map([
   ['issue cannot start a run', '실행을 시작할 수 없습니다'],
   ['run is not waiting for an answer', '답변 대기 중이 아닙니다'],
   ['only the latest failed run can be retried', '마지막 실패한 실행만 재실행할 수 있습니다'],
+  ['issue is not open', '열린 이슈가 아닙니다'],
+  ['issue has no run', '실행이 없습니다'],
+  ['notice not found', '확인함 항목이 없습니다'],
 ])
 
 export function rejectionText(error: string): string {
