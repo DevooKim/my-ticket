@@ -4,8 +4,8 @@ import { Settings } from 'lucide-react'
 import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { RunStateIcon, useNow } from './run-block'
 import { RunMark, toolName } from './run-marks'
-import { adeName, botSpec, eventLabel, formatDuration, maxRunning, openBlockers, runDuration, runnerADEs, runnerConnected } from './runs'
-import { useRunLog, useRows } from './store/hooks'
+import { adeName, botSpec, eventLabel, formatDuration, maxRunning, runDuration, runnerADEs, runnerConnected } from './runs'
+import { useBlockers, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
 
 const doing = new Set(['starting', 'running', 'waiting', 'waiting_children', 'finishing'])
@@ -59,7 +59,7 @@ export function Bots() {
   const actors = useRows('actors')
   const bots = useRows('bots')
   const runners = useRows('runners')
-  const relations = useRows('relations')
+  const blockers = useBlockers()
   const settings = useRows('settings')
   const now = useNow()
   const issueMap = useMemo(() => new Map(issues.map(issue => [issue.id, issue])), [issues])
@@ -72,7 +72,7 @@ export function Bots() {
   const blocked = useMemo(() => issues.filter(issue => issue.status === 'todo' && typeof issue.assignee_id === 'string'
     && botMap.get(issue.assignee_id)?.enabled !== false && botMap.has(issue.assignee_id)
     && !runs.some(run => run.issue_id === issue.id && run.state !== 'succeeded' && run.state !== 'failed' && run.state !== 'canceled')
-    && openBlockers(issue.id, relations, issueMap).length > 0), [botMap, issueMap, issues, relations, runs])
+    && blockers.has(issue.id)), [botMap, blockers, issues, runs])
   const limit = maxRunning(settings)
   const sorted = [...bots].sort((a, b) => String(actorMap.get(String(a.actor_id))?.name).localeCompare(String(actorMap.get(String(b.actor_id))?.name)))
   const anyRunner = runners.length > 0
@@ -95,17 +95,18 @@ export function Bots() {
             <StatusIcon status="todo" /><IssueKey issue={issue} project={project} /><span className="truncate font-medium">{issue.title}</span>
             <span className="ml-auto">{actorMap.get(String(run.bot_id)) && <ActorName actor={actorMap.get(String(run.bot_id))} badge />}</span>
           </Link>
+          {blockers.has(issue.id) && <p className="bot-hint">선행 이슈 {blockers.get(issue.id)?.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>}
         </article>
       })}
       {blocked.map(issue => {
         const project = projectMap.get(issue.project_id)
-        const blockers = openBlockers(issue.id, relations, issueMap).map(id => issueMap.get(id)).filter(item => item !== undefined)
+        const open = blockers.get(issue.id) ?? []
         return <article key={issue.id} className="glass-panel bot-card">
           <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
             <StatusIcon status="todo" /><IssueKey issue={issue} project={project} /><span className="truncate font-medium">{issue.title}</span>
             <span className="ml-auto">{actorMap.get(String(issue.assignee_id)) && <ActorName actor={actorMap.get(String(issue.assignee_id))} badge />}</span>
           </Link>
-          <p className="bot-hint">선행 이슈 {blockers.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>
+          <p className="bot-hint">선행 이슈 {open.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>
         </article>
       })}
       {!queued.length && !blocked.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { attachCommand, botSpec, formatDuration, latestRun, maxRunning, openBlockers, runDuration, runnerADEs, runnerConnected, runSpec } from './runs'
+import { attachCommand, botSpec, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -65,15 +65,4 @@ test('picks the newest attempt', () => {
   ]
   expect(latestRun(runs)?.id).toBe('c')
   expect(latestRun([])).toBeUndefined()
-})
-
-test('lists blockers that are not done', () => {
-  const issues = new Map([['x', { status: 'in_progress' }], ['y', { status: 'done' }], ['z', { status: 'todo' }]])
-  const relations = [
-    { issue_id: 'x', other_id: 'me', type: 'blocks' },
-    { issue_id: 'y', other_id: 'me', type: 'blocks' },
-    { issue_id: 'z', other_id: 'me', type: 'related' },
-    { issue_id: 'me', other_id: 'z', type: 'blocks' },
-  ]
-  expect(openBlockers('me', relations, issues)).toEqual(['x'])
 })

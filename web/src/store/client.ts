@@ -287,7 +287,6 @@ export class LocalStore {
 
   notify = (message: string) => this.publish({ toast: message })
   dismissToast = () => this.publish({ toast: undefined })
-  notify = (reason: string) => this.publish({ toast: reason })
 
   private stop(loginRequired: boolean) {
     this.session.abort()

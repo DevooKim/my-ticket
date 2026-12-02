@@ -89,11 +89,3 @@ export function latestRun(runs: readonly Row[]): Row | undefined {
   return runs.reduce<Row | undefined>((best, run) => !best || Number(run.attempt) > Number(best.attempt)
     || (Number(run.attempt) === Number(best.attempt) && String(run.created_at) > String(best.created_at)) ? run : best, undefined)
 }
-
-// `blocks` relations read "issue_id blocks other_id"; an issue waits while any blocker is not done.
-export function openBlockers(issueId: string, relations: readonly Row[], issues: ReadonlyMap<string, Row>): string[] {
-  return relations
-    .filter(relation => relation.type === 'blocks' && relation.other_id === issueId)
-    .map(relation => String(relation.issue_id))
-    .filter(id => { const blocker = issues.get(id); return blocker !== undefined && blocker.status !== 'done' })
-}
