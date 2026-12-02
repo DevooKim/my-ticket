@@ -1,6 +1,6 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { LocalStore } from './client'
-import { findIssue, live, type Comment, type Issue, type Project, type Row, type Table } from './model'
+import { findIssue, live, openBlockers, type Comment, type Issue, type Project, type Relation, type Row, type Table } from './model'
 
 export const store = new LocalStore()
 
@@ -8,7 +8,7 @@ export function useStore() {
   return useSyncExternalStore(store.subscribe, store.getSnapshot)
 }
 
-type TableRow<T extends Table> = T extends 'issues' ? Issue : T extends 'comments' ? Comment : T extends 'projects' ? Project : Row
+type TableRow<T extends Table> = T extends 'issues' ? Issue : T extends 'comments' ? Comment : T extends 'projects' ? Project : T extends 'relations' ? Relation : Row
 
 function useTable<T extends Table>(table: T) {
   // The table selects the server row schema; optimistic rows keep the same display fields.
@@ -47,4 +47,11 @@ export function useIssueByRef(ref: string) {
 export function useActivities(issueID: string) {
   const activities = useRows('activities')
   return useMemo(() => activities.filter(activity => activity.issue_id === issueID), [activities, issueID])
+}
+
+// Open blockers per blocked issue; an entry disappears once every blocker is done.
+export function useBlockers() {
+  const relations = useRows('relations')
+  const issues = useIssues()
+  return useMemo(() => openBlockers(relations, issues), [relations, issues])
 }

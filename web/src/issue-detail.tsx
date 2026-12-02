@@ -5,7 +5,9 @@ import { Button } from './components/ui/button'
 import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
 import { Markdown } from './markdown'
-import { store, useActivities, useComments, useIssueByRef, useIssues, useRows } from './store/hooks'
+import { BlockedNotice, Relations } from './relations'
+import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
+import { store, useActivities, useComments, useIssueByRef, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { buildTimeline, describeActivity, stamp } from './timeline'
 
@@ -144,24 +146,6 @@ function Timeline({ issue, actors }: { issue: Issue; actors: readonly Row[] }) {
   </ol>
 }
 
-function SubIssues({ issue }: { issue: Issue }) {
-  const issues = useIssues()
-  const projects = useRows('projects')
-  const children = issues.filter(item => item.parent_id === issue.id)
-  if (!children.length) return null
-  const projectMap = new Map(projects.map(project => [project.id, project]))
-  const done = children.filter(item => item.status === 'done').length
-  return <section className="sub-issues">
-    <h2 className="text-[13px] text-faint">하위 이슈 <span className="font-mono">{done}/{children.length}</span></h2>
-    <ul>{children.map(item => {
-      const project = projectMap.get(item.project_id)
-      return <li key={item.id}><Link to="/issue/$ref" params={{ ref: issueRef(item, project) }}>
-        <StatusIcon status={item.status} /><span className="issue-key">{issueNumber(item, project)}</span><span className="truncate">{item.title}</span>
-      </Link></li>
-    })}</ul>
-  </section>
-}
-
 function Properties({ issue, project, actors }: { issue: Issue; project?: Project; actors: readonly Row[] }) {
   const phone = usePhone()
   const projects = useRows('projects')
@@ -211,6 +195,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
   const router = useRouter()
   const phone = usePhone()
   const [confirming, setConfirming] = useState(false)
+  const subIssues = useSubIssues(issue).length
   const project = projects.find(item => item.id === issue.project_id)
   const ref = issueRef(issue, project)
   // Land on the canonical address: lowercase keys, ids once a number exists, and the new key after a project move.
@@ -237,16 +222,20 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
         <Sheet title="이슈를 삭제할까요?" open={confirming} onOpenChange={setConfirming}
           trigger={<Button variant="ghost" size="icon" className="detail-delete mobile-control" aria-label="이슈 삭제"><Trash2 /></Button>}>
           <p className="text-muted-foreground"><span className="issue-key">{issueNumber(issue, project)}</span> {issue.title}</p>
+          {subIssues > 0 && <p className="text-muted-foreground">하위 이슈 {subIssues}개도 함께 삭제됩니다</p>}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" className="mobile-control" onClick={() => setConfirming(false)}>취소</Button>
             <Button variant="destructive" className="mobile-control" onClick={remove}>삭제</Button>
           </div>
         </Sheet>
       </nav>
+      <ParentLink issue={issue} />
       <Title issue={issue} />
+      <BlockedNotice issue={issue} />
       {phone && <Properties issue={issue} project={project} actors={actors} />}
       <Description issue={issue} />
       <SubIssues issue={issue} />
+      <Relations issue={issue} />
       <Timeline issue={issue} actors={actors} />
       <CommentBox issue={issue} />
     </div>

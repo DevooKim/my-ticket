@@ -104,6 +104,10 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
           put(table, id, { ...prior, ...patch, id, ...(moved && { number: null }) })
         } else if (action === 'delete') {
           put(table, id, { ...prior, deleted_at: at })
+          // The server deletes sub-issues with their parent.
+          if (table === 'issues') {
+            for (const [childID, child] of view('issues')) if (child.parent_id === id && live(child)) put('issues', childID, { ...child, deleted_at: at })
+          }
         } else if (table === 'projects' && (action === 'archive' || action === 'unarchive')) {
           put(table, id, { ...prior, archived_at: action === 'archive' ? at : null })
         }
@@ -126,6 +130,42 @@ export function settle(pending: Map<string, Pending>, accepted: Map<string, numb
       pending.delete(id)
     }
   }
+}
+
+export type Relation = Row & { readonly id: string; readonly issue_id: string; readonly other_id: string; readonly type: 'blocks' | 'related' }
+
+// Same rule as the server's start check: a blocker only stops blocking once it is done.
+export function openBlockers(relations: readonly Relation[], issues: readonly Issue[]): Map<string, Issue[]> {
+  const byId = new Map(issues.map(issue => [issue.id, issue]))
+  const blockers = new Map<string, Issue[]>()
+  for (const relation of relations) {
+    const blocker = byId.get(relation.issue_id)
+    if (relation.type !== 'blocks' || !blocker || blocker.status === 'done' || !byId.has(relation.other_id)) continue
+    const list = blockers.get(relation.other_id) ?? []
+    blockers.set(relation.other_id, list)
+    if (!list.includes(blocker)) list.push(blocker)
+  }
+  return blockers
+}
+
+// "LIB-24에 막힘" for an open issue with unfinished blockers.
+export function blockedText(issue: Issue, blockers: readonly Issue[] | undefined, projects: ReadonlyMap<string, Project>): string | undefined {
+  if (!blockers?.length || issue.status === 'done' || issue.status === 'canceled') return undefined
+  return `${blockers.map(blocker => issueNumber(blocker, projects.get(blocker.project_id))).join(', ')}에 막힘`
+}
+
+const rejections = new Map([
+  ['blocking relation would create a cycle', '서로 막는 관계는 만들 수 없습니다'],
+  ['an issue cannot be related to itself', '자기 자신과는 관계를 만들 수 없습니다'],
+  ['relation already exists', '이미 있는 관계입니다'],
+  ['sub-issues cannot have sub-issues', '하위 이슈에는 하위 이슈를 만들 수 없습니다'],
+  ["a sub-issue must stay in its parent's project", '하위 이슈는 상위 이슈와 같은 프로젝트에 있어야 합니다'],
+  ['an issue with sub-issues cannot change its project', '하위 이슈가 있는 이슈는 프로젝트를 바꿀 수 없습니다'],
+  ['an issue with sub-issues cannot become a sub-issue', '하위 이슈가 있는 이슈는 하위 이슈가 될 수 없습니다'],
+])
+
+export function rejectionText(error: string): string {
+  return rejections.get(error) ?? error
 }
 
 export function issueNumber(issue: Issue, project?: Project) {

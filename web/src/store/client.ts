@@ -1,6 +1,6 @@
 import { deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
 import {
-  applyChanges, makeRows, object, replay, rowID, sequence, settle, tables, uuid7,
+  applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
 
@@ -260,7 +260,7 @@ export class LocalStore {
           const seq = this.lastSeq ?? 0
           await removeOutbox(this.db, results.filter(result => !result.ok || (result.seq ?? 0) <= seq).map(result => result.id))
           if (signal.aborted) return
-          const reasons = results.map(result => settle(this.outbox, this.accepted, seq, result)).filter(reason => reason !== undefined)
+          const reasons = results.map(result => settle(this.outbox, this.accepted, seq, result)).filter(reason => reason !== undefined).map(rejectionText)
           this.publish(reasons.length ? { toast: reasons.join('\n') } : {}, true)
         })
       }

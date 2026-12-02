@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, relativeTime, replay, settle, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, openBlockers, rejectionText, relativeTime, replay, settle, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -75,4 +75,36 @@ test('formats list row times like the mockup', () => {
   expect([30_000, 2 * 60_000, 59 * 60_000, 3_600_000, 23 * 3_600_000, 30 * 3_600_000, 3 * 86_400_000, 8 * 86_400_000, 45 * 86_400_000]
     .map(ago)).toEqual(['방금', '2분', '59분', '1시간', '23시간', '어제', '3일', '1주', '1개월'])
   expect(relativeTime('not a date', now)).toBe('')
+})
+
+const task = (id: string, status: Issue['status'], extra: Record<string, unknown> = {}): Issue => ({ ...issue, id, status, ...extra })
+const blocks = (id: string, from: string, to: string) => ({ id, issue_id: from, other_id: to, type: 'blocks' as const })
+
+test('an issue stays blocked until every blocker is done, and deleted issues stop blocking', () => {
+  const issues = [task('a', 'in_progress'), task('b', 'todo'), task('c', 'canceled'), task('d', 'todo')]
+  const relations = [blocks('r1', 'a', 'b'), blocks('r2', 'c', 'b'), blocks('r3', 'a', 'd'), { id: 'r4', issue_id: 'c', other_id: 'd', type: 'related' as const }]
+  const blockers = openBlockers(relations, issues)
+  expect(blockers.get('b')?.map(item => item.id)).toEqual(['a', 'c'])
+  expect(blockers.get('d')?.map(item => item.id)).toEqual(['a'])
+  const finished = openBlockers(relations, [task('a', 'done'), ...issues.slice(1)])
+  expect(finished.get('b')?.map(item => item.id)).toEqual(['c'])
+  expect(finished.has('d')).toBe(false)
+  expect(openBlockers(relations, issues.filter(item => item.id !== 'a')).get('b')?.map(item => item.id)).toEqual(['c'])
+})
+
+test('replay applies relations and removes sub-issues together with their parent', () => {
+  const base = makeRows({ issues: [task('parent', 'todo'), task('child', 'todo', { parent_id: 'parent' }), task('other', 'todo')] })
+  const linked = replay(base, [pending('link', 'relation.create', { id: 'r', issue_id: 'other', other_id: 'parent', type: 'blocks' })])
+  expect(linked.relations.get('r')).toMatchObject({ issue_id: 'other', type: 'blocks' })
+  const unlinked = replay(linked, [pending('unlink', 'relation.delete', { id: 'r' })])
+  expect(live(unlinked.relations.get('r'))).toBe(false)
+  const removed = replay(base, [pending('delete', 'issue.delete', { id: 'parent' })])
+  expect(live(removed.issues.get('parent'))).toBe(false)
+  expect(live(removed.issues.get('child'))).toBe(false)
+  expect(live(removed.issues.get('other'))).toBe(true)
+})
+
+test('server rejection reasons read in Korean and unknown ones pass through', () => {
+  expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
+  expect(rejectionText('something else')).toBe('something else')
 })

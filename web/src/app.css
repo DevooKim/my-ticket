@@ -199,6 +199,22 @@ select.field option { background: var(--background); }
 .sub-issues ul { margin-left: 7px; padding-left: 16px; border-left: 1px solid var(--hair); }
 .sub-issues a { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; color: var(--muted-foreground); font-size: 13px; }
 .sub-issues a:hover { color: var(--foreground); }
+.sub-issue-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.sub-issue-form .field { flex: 1 1 200px; color: var(--foreground); }
+.detail-add { display: inline-flex; align-items: center; gap: 6px; }
+.detail-add svg { width: 14px; height: 14px; }
+.detail-parent { display: flex; align-items: center; gap: 8px; min-width: 0; margin-block: -4px; color: var(--muted-foreground); font-size: 13px; }
+.detail-parent:hover { color: var(--foreground); }
+.detail-blocked { display: flex; align-items: center; gap: 8px; margin-block: -4px; color: var(--status-ask); font-size: 13px; line-height: 16px; }
+.detail-blocked svg { width: 14px; height: 14px; flex: none; }
+.issue-blocked { color: var(--status-ask); }
+.issue-note > span + span::before { content: "·"; margin-inline: 6px; color: var(--faint); }
+.relations { display: grid; gap: 4px; }
+.relations li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; color: var(--muted-foreground); font-size: 13px; }
+.relations li a { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.relations li a:hover { color: var(--foreground); }
+.relation-kind { flex: none; width: 32px; color: var(--faint); }
+.relation-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timeline { display: grid; gap: 4px; }
 .activity { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 16px; color: var(--muted-foreground); }
 .activity .actor-tag { display: inline-block; margin-right: 8px; vertical-align: middle; }
@@ -233,7 +249,7 @@ select.field option { background: var(--background); }
   .detail-back { min-height: 44px; }
   .detail-delete { margin-left: 0; }
   .detail-description .row-control { display: none; }
-  .detail-empty, .sub-issues a { min-height: 36px; }
+  .detail-empty, .sub-issues a, .relations li, .relations li a { min-height: 36px; }
 }
 
 /* Installed iPhone app: the status bar is transparent, so keep content below it and above the home indicator. */

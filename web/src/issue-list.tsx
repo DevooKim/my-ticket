@@ -3,8 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { CircleUserRound, Folder, ListFilter, Signal, Tag } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
-import { store, useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
+import { store, useBlockers, useIssues, useRows } from './store/hooks'
+import { blockedText, issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
 const pageSize = 60
 const all = { id: '*', label: '전체' }
@@ -46,8 +46,8 @@ export function useLabelLinks() {
 
 type SubIssues = { done: number; total: number }
 
-function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues }: {
-  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues
+function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues, blocked }: {
+  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
@@ -57,7 +57,10 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
-      {subIssues && <span className="issue-note">하위 이슈 {subIssues.done}/{subIssues.total}</span>}
+      {(subIssues || blocked) && <span className="issue-note">
+        {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
+        {blocked && <span className="issue-blocked">{blocked}</span>}
+      </span>}
       {project && !scoped && <span className="issue-project"><ProjectName project={project} /></span>}
     </Link>
     <div className="issue-controls">
@@ -97,6 +100,15 @@ export function IssueList({ projectId }: { projectId?: string }) {
     }
     return counts
   }, [issues])
+  const blockers = useBlockers()
+  const blocked = useMemo(() => {
+    const texts = new Map<string, string>()
+    for (const issue of issues) {
+      const text = blockedText(issue, blockers.get(issue.id), projectMap)
+      if (text) texts.set(issue.id, text)
+    }
+    return texts
+  }, [blockers, issues, projectMap])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
   const filtered = useMemo(() => sorted.filter(issue => (!projectId || issue.project_id === projectId)
     && matchesFilters(issue, filters, labelLinks.get(issue.id))), [filters, labelLinks, projectId, sorted])
@@ -138,7 +150,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}
