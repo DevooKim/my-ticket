@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Settings } from 'lucide-react'
-import { ActorName, StatusIcon } from './issue-ui'
+import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { RunStateIcon, useNow } from './run-block'
 import { RunMark, toolName } from './run-marks'
 import { adeName, botSpec, eventLabel, formatDuration, maxRunning, openBlockers, runDuration, runnerADEs, runnerConnected } from './runs'
@@ -21,6 +21,10 @@ function LastLine({ run }: { run: Row }) {
   return <p className="bot-last" title={last.body}>{eventLabel(last.type)}: {text}</p>
 }
 
+function IssueKey({ issue, project }: { issue: Issue; project?: Project }) {
+  return <span className="inline-flex flex-none items-center gap-2">{project && <Dot color={project.color} />}<span className="issue-key">{issueNumber(issue, project)}</span></span>
+}
+
 function RunCard({ run, issue, project, bot, kids, actors, projects }: {
   run: Row; issue?: Issue; project?: Project; bot?: Row; kids: readonly Issue[]; actors: ReadonlyMap<string, Row>; projects: ReadonlyMap<string, Project>
 }) {
@@ -31,7 +35,7 @@ function RunCard({ run, issue, project, bot, kids, actors, projects }: {
   return <article className="glass-panel bot-card">
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
       <RunStateIcon state={state} />
-      <span className="issue-key">{issueNumber(issue, project)}</span>
+      <IssueKey issue={issue} project={project} />
       <span className="truncate font-medium">{issue.title}</span>
       <span className="ml-auto flex items-center gap-2">{bot && <ActorName actor={bot} badge />}{duration && <span className="issue-key">{duration}</span>}</span>
     </Link>
@@ -40,7 +44,7 @@ function RunCard({ run, issue, project, bot, kids, actors, projects }: {
     {kids.length > 0 && <ul className="bot-kids">{kids.map(kid => {
       const assignee = actors.get(String(kid.assignee_id))
       return <li key={kid.id}><Link to="/issue/$ref" params={{ ref: issueRef(kid, projects.get(kid.project_id)) }}>
-        <StatusIcon status={kid.status} /><span className="issue-key">{issueNumber(kid, projects.get(kid.project_id))}</span>
+        <StatusIcon status={kid.status} /><IssueKey issue={kid} project={projects.get(kid.project_id)} />
         <span className="truncate text-muted-foreground">{kid.title}</span>
         {assignee && <span className="ml-auto"><ActorName actor={assignee} badge /></span>}
       </Link></li>
@@ -88,7 +92,7 @@ export function Bots() {
         const project = projectMap.get(String(issue?.project_id))
         return issue && <article key={String(run.id)} className="glass-panel bot-card">
           <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
-            <StatusIcon status="todo" /><span className="issue-key">{issueNumber(issue, project)}</span><span className="truncate font-medium">{issue.title}</span>
+            <StatusIcon status="todo" /><IssueKey issue={issue} project={project} /><span className="truncate font-medium">{issue.title}</span>
             <span className="ml-auto">{actorMap.get(String(run.bot_id)) && <ActorName actor={actorMap.get(String(run.bot_id))} badge />}</span>
           </Link>
         </article>
@@ -98,7 +102,7 @@ export function Bots() {
         const blockers = openBlockers(issue.id, relations, issueMap).map(id => issueMap.get(id)).filter(item => item !== undefined)
         return <article key={issue.id} className="glass-panel bot-card">
           <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
-            <StatusIcon status="todo" /><span className="issue-key">{issueNumber(issue, project)}</span><span className="truncate font-medium">{issue.title}</span>
+            <StatusIcon status="todo" /><IssueKey issue={issue} project={project} /><span className="truncate font-medium">{issue.title}</span>
             <span className="ml-auto">{actorMap.get(String(issue.assignee_id)) && <ActorName actor={actorMap.get(String(issue.assignee_id))} badge />}</span>
           </Link>
           <p className="bot-hint">선행 이슈 {blockers.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>
@@ -109,6 +113,7 @@ export function Bots() {
     <div className="bots-col">
       <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><Link to="/settings" hash="bots"><Settings /><span className="sr-only">봇 설정</span></Link></h2>
       <div className="glass-panel bots-list">
+        {bots.length > 0 && <div className="bots-row bots-head" aria-hidden="true"><span /><span>봇</span><span>역할</span></div>}
         {sorted.map(bot => {
           const actor = actorMap.get(String(bot.actor_id))
           const run = running.find(item => item.bot_id === bot.actor_id)
