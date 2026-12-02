@@ -339,6 +339,7 @@ queued → starting → running ⇄ waiting(질문 대기)
 - **실행 도구는 러너마다 하나**를 쓴다. 러너 설정(`~/.config/my-ticket/runner.toml`)의 `tool = "herdr"`로 정하고, 서버에 알린다. 봇에는 실행 도구를 적지 않는다. v1은 러너가 한 대라 my-ticket 전체에 하나다.
 - 러너는 자기 기기에 깔린 ADE 목록을 서버에 알린다. 없는 ADE의 봇은 그 러너로 가지 않는다.
 - 자동 시작: `mt runner install`이 launchd 항목을 만든다.
+  - 항목에는 `PATH`와 설정·상태 폴더(`MT_CONFIG_DIR`, `MT_STATE_DIR`)만 넘긴다. `XDG_*`는 넘기지 않는다. 실행 도구(`hc`)도 이 값을 읽어 다른 Herdr 코어를 찾을 수 있다.
 
 **워크트리와 브랜치**
 
