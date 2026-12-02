@@ -1,8 +1,10 @@
-import { deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
+import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
 import {
   applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
+import { leavePush } from '../push'
+import { clearRecent } from '../recent'
 import { RunEvents } from './run-events'
 import { abandon, SilenceWatch } from './silence'
 
@@ -320,6 +322,25 @@ export class LocalStore {
   }
 
   async logout() {
+    // Other tabs queue into the same database, and this tab's memory does not know about it. Deleting the database
+    // would drop what they have not sent.
+    if (this.db) {
+      try {
+        const waiting = Math.max(this.outbox.size, await countOutbox(this.db))
+        if (waiting > 0) {
+          this.publish({ toast: `전송 대기 ${waiting}개` })
+          return
+        }
+      } catch {
+        this.publish({ toast: storageError })
+        return
+      }
+    }
+    // This needs the session, so it comes before the logout request.
+    if (!await leavePush()) {
+      this.publish({ toast: '로그아웃 실패' })
+      return
+    }
     try {
       const response = await fetch('/api/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Logout failed')
@@ -328,6 +349,7 @@ export class LocalStore {
       return
     }
     localStorage.setItem(lockKey, '1')
+    clearRecent()
     this.stop(true)
     try {
       await deleteCache()

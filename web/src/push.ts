@@ -121,6 +121,34 @@ export function usePush() {
   return { state, enable, disable }
 }
 
+type Subscription = { endpoint: string; unsubscribe: () => Promise<boolean> }
+export type PushWorker = { pushManager: { getSubscription: () => Promise<Subscription | null> } }
+
+// Ends this device's push subscription before a logout. After the session is gone the server can no longer be asked,
+// and a subscription left behind would keep showing issue titles on a device nobody is signed in on.
+export async function dropSubscription(worker: PushWorker | undefined, call: typeof api = api): Promise<boolean> {
+  try {
+    const subscription = await worker?.pushManager.getSubscription()
+    if (!subscription) return true
+    // Server first, as in disable(): once it has forgotten the endpoint nothing is sent, whatever the browser does next.
+    await call('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint })
+    await subscription.unsubscribe().catch(() => false)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// A page without a worker (dev server, unsupported browser) has no subscription, and must not wait for one.
+export async function leavePush(): Promise<boolean> {
+  if (!supported()) return true
+  try {
+    return await dropSubscription(await navigator.serviceWorker.getRegistration())
+  } catch {
+    return false
+  }
+}
+
 type BadgeNavigator = Navigator & { setAppBadge?: (count?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
 
 // Shows the number of open inbox items on the app icon, on devices that have an app badge.

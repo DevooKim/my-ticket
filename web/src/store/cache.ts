@@ -41,6 +41,10 @@ export async function loadCache(db: IDBDatabase) {
   return { lastSeq, outbox, rows: Object.fromEntries(entries) }
 }
 
+export function countOutbox(db: IDBDatabase) {
+  return result(db.transaction('outbox').objectStore('outbox').count())
+}
+
 export function enqueue(db: IDBDatabase, entry: Pending) {
   const tx = db.transaction('outbox', 'readwrite')
   tx.objectStore('outbox').add(entry)

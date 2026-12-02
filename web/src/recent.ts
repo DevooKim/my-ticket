@@ -21,6 +21,15 @@ export function pushRecent(id: string) {
   }
 }
 
+// Logging out leaves nothing on the device that says which issues were opened.
+export function clearRecent() {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Nothing was stored that could be removed.
+  }
+}
+
 export function useRecordRecent(id: string | undefined) {
   useEffect(() => {
     if (id !== undefined) pushRecent(id)
