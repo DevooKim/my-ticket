@@ -132,6 +132,11 @@ func (m *mutation) changeRunState(id, state string) error {
 	if err := m.runNotices(run, state); err != nil {
 		return err
 	}
+	if state == "canceled" {
+		if err := m.cancelChildren(run.IssueID); err != nil {
+			return err
+		}
+	}
 	if issueStatus != "" {
 		m.actor = run.BotID
 		return m.patchIssue(run.IssueID, map[string]any{"status": issueStatus})
@@ -142,14 +147,17 @@ func (m *mutation) changeRunState(id, state string) error {
 // doneState is where a run goes when its agent calls mt done: a review
 // project waits for the reviewer, unless the reviewer already approved this
 // run of a scope `deploy` bot, which has now merged by itself (SPEC §8.6).
+// A sub-issue that a bot reviews always waits for that bot (SPEC §9).
 func (m *mutation) doneState(run string) (string, error) {
 	var finish string
-	var approved bool
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish, EXISTS (SELECT 1 FROM run_approvals a WHERE a.run_id = r.id)
-		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&finish, &approved); err != nil {
+	var approved, botReviewed bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish, EXISTS (SELECT 1 FROM run_approvals a WHERE a.run_id = r.id),
+		i.parent_id IS NOT NULL AND rv.kind = 'bot'
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
+		JOIN actors rv ON rv.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed); err != nil {
 		return "", fmt.Errorf("read run finish mode: %w", err)
 	}
-	if finish == "review" && !approved {
+	if botReviewed || (finish == "review" && !approved) {
 		return "reviewing", nil
 	}
 	return "finishing", nil

@@ -81,10 +81,14 @@ func (m *mutation) review(action string, args object) error {
 		m.skipSlots = true
 		defer func() { m.skipSlots = false }()
 		var scope string
-		if err := m.tx.QueryRowContext(m.ctx, `SELECT scope FROM bots WHERE actor_id = ?`, run.BotID).Scan(&scope); err != nil {
+		var child bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT b.scope, `+intoParent+` FROM runs r JOIN issues i ON i.id = r.issue_id
+			JOIN bots b ON b.actor_id = r.bot_id WHERE r.id = ?`, run.ID).Scan(&scope, &child); err != nil {
 			return fmt.Errorf("read bot scope: %w", err)
 		}
-		if scope != "deploy" {
+		// A sub-issue's branch only goes back into its parent's branch,
+		// which the runner does for every scope.
+		if scope != "deploy" || child {
 			return m.changeRunState(run.ID, "finishing")
 		}
 		// A scope `deploy` bot merges by itself (SPEC §8.6). The runner types

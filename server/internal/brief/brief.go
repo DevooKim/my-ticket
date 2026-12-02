@@ -28,7 +28,9 @@ type Brief struct {
 	Comments []Comment `json:"comments"`
 	Parent   *Issue    `json:"parent,omitempty"`
 	// Siblings are the parent's other children; only `mt context` shows them.
-	Siblings     []Issue `json:"siblings"`
+	Siblings []Issue `json:"siblings"`
+	// Children are the issue's own sub-issues, for the bot that split it.
+	Children     []Issue `json:"children"`
 	Bot          string  `json:"bot"`
 	Role         string  `json:"role"`
 	Scope        string  `json:"scope"`
@@ -51,6 +53,9 @@ type Brief struct {
 	Repo   string `json:"repo,omitempty"`
 	// Approved is set once the reviewer approved a scope `deploy` bot's run.
 	Approved bool `json:"approved,omitempty"`
+	// IntoParent is set when the run's branch grew from the parent issue's
+	// branch: it is merged back there and nothing else (SPEC §9).
+	IntoParent bool `json:"into_parent,omitempty"`
 }
 
 // Attempt is how an earlier run of the same issue ended.
@@ -76,6 +81,44 @@ func Approval(b Brief) string {
 func Rework(feedback string) string {
 	return "수정 요청: " + strings.TrimSpace(feedback) + "\n고친 뒤 커밋하고 `mt done --summary`를 다시 부른다."
 }
+
+// News of a sub-issue is typed into the terminal of the bot that reviews it
+// (SPEC §9). Each line names the command that handles it.
+
+// NewsReview says a sub-issue called mt done and waits for its reviewer.
+func NewsReview(key, branch, summary string) string {
+	text := "하위 이슈 " + key + " 확인 필요: " + strings.TrimSpace(summary)
+	if branch != "" {
+		text += "\n브랜치 `" + branch + "`."
+	}
+	return text + "\n승인은 `mt approve " + key + "`, 수정 요청은 `mt rework " + key + " \"의견\"`."
+}
+
+// NewsFailed says a sub-issue's run failed.
+func NewsFailed(key, reason string) string {
+	return "하위 이슈 " + key + " 실패: " + strings.TrimSpace(reason) +
+		"\n다시 맡기려면 `mt issue update " + key + " --status canceled`로 닫고 새 하위 이슈를 만든다. 정할 수 없으면 `mt ask`로 사람에게 묻는다."
+}
+
+// NewsQuestion relays a sub-issue's mt ask.
+func NewsQuestion(key, question string) string {
+	return "하위 이슈 " + key + " 질문: " + strings.TrimSpace(question) +
+		"\n답은 `mt answer " + key + " \"답\"`. 답할 수 없으면 `mt ask`로 사람에게 묻는다."
+}
+
+// NewsDialog says a sub-issue's terminal waits on a dialog that only a
+// person can answer there.
+func NewsDialog(key, body string) string {
+	const wait = "터미널에서 확인 필요"
+	text := "하위 이슈 " + key + " " + wait
+	if body = strings.TrimSpace(body); body != "" && body != wait {
+		text += ": " + body
+	}
+	return text + "\n사람이 그 터미널에서 답해야 한다. `mt ask`로 사람에게 알린다."
+}
+
+// NewsAllDone wakes the bot once its last open sub-issue is closed.
+const NewsAllDone = "하위 이슈가 모두 끝났다. 전체를 점검하고 `mt done --summary`를 부른다."
 
 // parentLimit keeps the parent summary short; `mt context` has room for the rest.
 const parentLimit = 600
@@ -137,6 +180,12 @@ func (b Brief) render(full bool) string {
 			out.WriteString(desc + "\n")
 		}
 	}
+	if len(b.Children) > 0 {
+		out.WriteString("\n## 하위 이슈\n")
+		for _, c := range b.Children {
+			out.WriteString("- " + line(c) + "\n")
+		}
+	}
 	if full && len(b.Siblings) > 0 {
 		out.WriteString("\n## 형제 이슈\n")
 		for _, s := range b.Siblings {
@@ -147,7 +196,7 @@ func (b Brief) render(full bool) string {
 		out.WriteString("\n## 봇 지시문\n" + text + "\n")
 	}
 	out.WriteString("\n## 어디까지\n" + reach(b) + "\n")
-	if b.Scope == "deploy" {
+	if b.mergesItself() {
 		out.WriteString("\n## 머지와 명령\n")
 		for _, item := range commands(b) {
 			out.WriteString("- " + item + "\n")
@@ -160,8 +209,11 @@ func (b Brief) render(full bool) string {
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// reach says where the agent's part ends (SPEC §8.6).
+// reach says where the agent's part ends (SPEC §8.6, §9).
 func reach(b Brief) string {
+	if b.IntoParent {
+		return "구현하고 커밋한 뒤 `mt done`을 부른다. 확인자가 승인하면 러너가 상위 이슈의 브랜치에 머지한다."
+	}
 	if b.Scope == "deploy" {
 		switch {
 		case b.Finish == "merge" || b.Finish == "deploy":
@@ -172,14 +224,23 @@ func reach(b Brief) string {
 		return "구현하고 커밋한 뒤 `mt done`을 부른다. 확인자가 승인하면 이 터미널에 \"승인됨\"이 들어온다. 그때 " +
 			steps(b) + " `mt done`을 다시 부른다."
 	}
+	start := "구현하고 커밋한 뒤 `mt done`을 부른다. "
+	if b.Role == "orchestrator" {
+		start = "하위 이슈로 나눠 맡기고 결과를 확인한다. 하위 이슈가 모두 완료되면 전체를 점검하고 `mt done`을 부른다. "
+	}
 	switch b.Finish {
 	case "merge":
-		return "구현하고 커밋한 뒤 `mt done`을 부른다. 테스트와 머지는 러너가 한다."
+		return start + "테스트와 머지는 러너가 한다."
 	case "deploy":
-		return "구현하고 커밋한 뒤 `mt done`을 부른다. 테스트, 머지, 배포는 러너가 한다."
+		return start + "테스트, 머지, 배포는 러너가 한다."
 	}
-	return "구현하고 커밋한 뒤 `mt done`을 부른다. 사람이 확인하고 승인하면 러너가 머지한다."
+	return start + "사람이 확인하고 승인하면 러너가 머지한다."
 }
+
+// mergesItself reports whether the bot runs the finish steps itself: a scope
+// `deploy` bot does, except on a sub-issue, which only goes back into its
+// parent's branch.
+func (b Brief) mergesItself() bool { return b.Scope == "deploy" && !b.IntoParent }
 
 // Deploys reports whether a scope `deploy` bot deploys: always in a deploy
 // project, never in a merge project, and in a review project only when the
@@ -234,21 +295,34 @@ func orDefault(value, fallback string) string {
 	return value
 }
 
-// Rules are the fixed rules of SPEC §8.7.
+// Rules are the fixed rules of SPEC §8.7 and, for an orchestrator, §9.
 func Rules(b Brief) []string {
 	first := "이 워크트리 안에서만 작업한다. push하지 않는다."
-	if b.Scope == "deploy" {
+	if b.mergesItself() {
 		// The merge and the push are spelled out under 머지와 명령.
 		first = "구현은 이 워크트리 안에서 한다."
 	}
-	rules := []string{
-		first,
-		"먼저 `mt skill`을 읽는다. 진행은 `mt log`로 남긴다.",
-		"정해야 할 것이 있으면 추측하지 말고 `mt ask`로 묻고 턴을 끝낸다.",
-		"끝나면 커밋하고 `mt done --summary`를 부른다.",
-		"요약, 질문, 기록은 짧게 쓴다. \"썸네일 320px로 변경. 테스트 통과\"처럼 쓰고 설명조 문장을 늘어놓지 않는다.",
+	orchestrator := b.Role == "orchestrator"
+	if orchestrator {
+		first = "코드를 직접 고치지 않는다. 고칠 것이 있으면 하위 이슈를 만들거나 `mt rework`로 돌려보낸다."
+		if !b.mergesItself() {
+			first += " push하지 않는다."
+		}
 	}
-	if b.Role != "orchestrator" {
+	rules := []string{first, "먼저 `mt skill`을 읽는다. 진행은 `mt log`로 남긴다."}
+	if orchestrator {
+		rules = append(rules,
+			"하위 이슈의 설명을 작업 지시서로 쓴다. 순서가 필요하면 `--blocked-by`를 건다.",
+			"하위 이슈를 다 만들었으면 턴을 끝낸다. 하위 이슈의 소식은 이 터미널에 들어온다.")
+	}
+	rules = append(rules, "정해야 할 것이 있으면 추측하지 말고 `mt ask`로 묻고 턴을 끝낸다.")
+	if orchestrator {
+		rules = append(rules, "하위 이슈가 모두 완료되면 전체를 점검하고 `mt done --summary`를 부른다.")
+	} else {
+		rules = append(rules, "끝나면 커밋하고 `mt done --summary`를 부른다.")
+	}
+	rules = append(rules, "요약, 질문, 기록은 짧게 쓴다. \"썸네일 320px로 변경. 테스트 통과\"처럼 쓰고 설명조 문장을 늘어놓지 않는다.")
+	if !orchestrator {
 		rules = append(rules, "다른 에이전트를 띄우지 않는다.")
 	}
 	return rules
@@ -297,6 +371,42 @@ mt fail "이유"
 
 mt skill
   이 설명서.
+
+## 하위 이슈를 확인하는 봇 (오케스트레이터)
+
+mt bot list
+  맡길 수 있는 봇과 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위.
+
+mt issue create --project 키 --parent KEY --assign 봇 --status todo --title "제목" --desc "작업 지시서"
+    [--model m] [--effort e] [--blocked-by KEY,KEY]
+  하위 이슈를 만든다. 만든 봇이 그 하위 이슈의 확인자다. 설명이 작업 지시서다.
+  --model, --effort는 모델이나 effort를 비워 둔 봇에게만 쓴다. 일의 크기에 맞춰 정한다.
+  --blocked-by를 건 하위 이슈는 앞의 것이 완료된 뒤에 시작한다.
+  하위 이슈의 하위 이슈는 만들 수 없다.
+
+mt issue show KEY
+mt issue list --parent KEY
+  하위 이슈와 상태를 본다.
+
+mt approve KEY
+  하위 이슈를 승인한다. 러너가 하위 브랜치를 이 이슈의 브랜치에 머지한다.
+
+mt rework KEY "의견"
+  하위 이슈에 수정을 요청한다. 같은 브랜치에서 다시 일한다.
+
+mt answer KEY "답"
+  하위 이슈의 질문에 답한다.
+
+하위 이슈를 다 만들었으면 턴을 끝낸다. 실행은 하위 이슈 대기가 된다. 하위 이슈의 소식이
+이 터미널에 한 줄로 들어오고 실행은 다시 실행 중이 된다.
+
+  하위 이슈 KEY 확인 필요: 요약     결과를 보고 mt approve 또는 mt rework
+  하위 이슈 KEY 질문: 질문          mt answer로 답한다. 모르면 mt ask로 사람에게 묻는다
+  하위 이슈 KEY 실패: 이유          닫고 새 하위 이슈를 만들거나 mt ask로 묻는다
+  하위 이슈가 모두 끝났다.          전체를 점검하고 mt done --summary
+
+하위 브랜치의 변경은 이 워크트리에서 git diff HEAD...mt/<하위 이슈 키 소문자>로 본다.
+코드를 직접 고치지 않는다. 하위 이슈가 모두 완료되기 전에는 mt done이 거절된다.
 
 ## 흐름
 

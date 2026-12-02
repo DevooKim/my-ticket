@@ -236,6 +236,9 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 		if err := m.resolveNotices(`issue_id = ? AND type = 'failed'`, id); err != nil {
 			return err
 		}
+		if err := m.childClosed(id); err != nil {
+			return err
+		}
 	}
 	if statusChanged && (status == "done" || old.Status == "done") {
 		if err := m.scheduleDependents(id); err != nil {

@@ -56,6 +56,20 @@ func TestFirstMessage(t *testing.T) {
 		}, false, []string{"구현하고 커밋한 뒤 테스트하고 머지하고 배포한 뒤 `mt done`을 부른다.", "배포 명령: `./deploy.sh`"}, []string{"배포하지 않는다"}},
 		{"bare issue", func(b Brief) Brief { return Brief{Issue: Issue{Key: "WEB-1", Title: "제목"}, Role: "worker"} }, false,
 			[]string{"WEB-1 제목\n\n## 어디까지\n"}, []string{"## 댓글", "## 부모 이슈", "## 봇 지시문"}},
+		{"sub-issue goes back into its parent's branch, whatever the scope", func(b Brief) Brief {
+			b = deployBot(b, "deploy")
+			b.IntoParent = true
+			return b
+		}, false, []string{"확인자가 승인하면 러너가 상위 이슈의 브랜치에 머지한다.", "- 이 워크트리 안에서만 작업한다. push하지 않는다."},
+			[]string{"## 머지와 명령", "배포"}},
+		{"orchestrator splits and reviews", func(b Brief) Brief {
+			b.Role, b.Parent, b.Siblings = "orchestrator", nil, nil
+			b.Children = []Issue{{Key: "WEB-43", Title: "정렬 API", Status: "in_review"}}
+			return b
+		}, false, []string{"## 하위 이슈\n- WEB-43 정렬 API [확인 필요]", "하위 이슈로 나눠 맡기고 결과를 확인한다.",
+			"- 코드를 직접 고치지 않는다. 고칠 것이 있으면 하위 이슈를 만들거나 `mt rework`로 돌려보낸다. push하지 않는다.",
+			"`--blocked-by`를 건다.", "- 하위 이슈가 모두 완료되면 전체를 점검하고 `mt done --summary`를 부른다."},
+			[]string{"끝나면 커밋하고", "다른 에이전트"}},
 		{"context shows siblings and the whole parent", func(b Brief) Brief { return b }, true,
 			[]string{"## 형제 이슈\n- WEB-42 캐시 [할 일]", long}, nil},
 	}
@@ -97,5 +111,20 @@ func TestApproval(t *testing.T) {
 	b.DeployCmd, b.Push = "./deploy.sh", true
 	if got := Approval(b); got != "승인됨. 테스트하고 머지하고 push하고 배포한 뒤 `mt done --summary`를 다시 부른다." {
 		t.Fatalf("approval %q", got)
+	}
+}
+
+func TestNews(t *testing.T) {
+	for _, tt := range []struct{ got, want string }{
+		{NewsReview("WEB-43", "mt/web-43", "정렬 추가 "), "하위 이슈 WEB-43 확인 필요: 정렬 추가\n브랜치 `mt/web-43`.\n승인은 `mt approve WEB-43`, 수정 요청은 `mt rework WEB-43 \"의견\"`."},
+		{NewsQuestion("WEB-43", "기준?"), "하위 이슈 WEB-43 질문: 기준?\n답은 `mt answer WEB-43 \"답\"`. 답할 수 없으면 `mt ask`로 사람에게 묻는다."},
+		{NewsDialog("WEB-43", "터미널에서 확인 필요"), "하위 이슈 WEB-43 터미널에서 확인 필요\n사람이 그 터미널에서 답해야 한다. `mt ask`로 사람에게 알린다."},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("news %q, want %q", tt.got, tt.want)
+		}
+	}
+	if got := NewsFailed("WEB-43", "테스트 실패"); !strings.HasPrefix(got, "하위 이슈 WEB-43 실패: 테스트 실패\n") || !strings.Contains(got, "--status canceled") {
+		t.Errorf("failure news %q", got)
 	}
 }

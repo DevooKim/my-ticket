@@ -27,12 +27,12 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
 		i.project_id, p.key, p.finish, p.test_cmd, p.deploy_cmd, p.push_after_merge, r.branch, r.base_branch,
 		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
-		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions
+		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions, `+intoParent+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &feedback, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
 		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &testCmd, &deployCmd, &b.Push, &branch, &base, &repo,
-		&b.Approved, &b.Bot, &b.Role, &b.Scope, &b.Instructions)
+		&b.Approved, &b.Bot, &b.Role, &b.Scope, &b.Instructions, &b.IntoParent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rejected("run not found")
 	}
@@ -78,8 +78,11 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 
 	b.Siblings = []brief.Issue{}
 	if !parent.Valid {
-		return b, nil
+		// Only a top-level issue has sub-issues (SPEC §9).
+		b.Children, err = briefIssues(ctx, q, `i.parent_id = ?`, issueID)
+		return b, err
 	}
+	b.Children = []brief.Issue{}
 	issues, err := briefIssues(ctx, q, `i.id = ?`, parent.String)
 	if err != nil {
 		return b, err
@@ -162,6 +165,13 @@ func (s *Service) AgentAsk(ctx context.Context, run, body string) error {
 		if err != nil {
 			return err
 		}
+		if state == "waiting_children" {
+			// The agent is evidently at work again.
+			if err := m.resume(run); err != nil {
+				return err
+			}
+			state = "running"
+		}
 		if state != "running" && state != "waiting" {
 			return rejected("run is not running")
 		}
@@ -197,8 +207,18 @@ func (s *Service) AgentDone(ctx context.Context, run, summary string) (string, e
 		if err != nil {
 			return err
 		}
+		if state == "waiting_children" {
+			// The agent is evidently at work again.
+			if err := m.resume(run); err != nil {
+				return err
+			}
+			state = "running"
+		}
 		if state != "running" {
 			return rejected("run is " + state + ", not running")
+		}
+		if err := m.childrenNotDone(run); err != nil {
+			return err
 		}
 		if next, err = m.doneState(run); err != nil {
 			return err
@@ -345,11 +365,14 @@ const (
 	IdleIgnored = "ignored"
 	IdleNudge   = "nudge"
 	IdleFailed  = "failed"
+	// IdleChildren: an orchestrator ended its turn and waits for its sub-issues.
+	IdleChildren = "waiting_children"
 )
 
 // RunIdle handles an agent that stopped while its run is running: the first
-// time it is reminded, the next time the run fails (SPEC §8.3). Runs waiting
-// for an answer, under review or finishing are left alone.
+// time it is reminded, the next time the run fails (SPEC §8.3). An
+// orchestrator with open sub-issues waits for them instead (SPEC §9). Runs
+// waiting for an answer, under review or finishing are left alone.
 func (s *Service) RunIdle(ctx context.Context, runner, run string) (string, error) {
 	outcome := IdleIgnored
 	err := s.runWrite(ctx, func(m *mutation) error {
@@ -362,6 +385,15 @@ func (s *Service) RunIdle(ctx context.Context, runner, run string) (string, erro
 		}
 		if current.State != "running" {
 			return nil
+		}
+		if waits, err := m.waitsForChildren(run); err != nil {
+			return err
+		} else if waits {
+			outcome = IdleChildren
+			if err := m.changeRunState(run, "waiting_children"); err != nil {
+				return err
+			}
+			return m.promote()
 		}
 		res, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_nudges (run_id, sent_at) VALUES (?, ?) ON CONFLICT (run_id) DO NOTHING`, run, m.now)
 		if err != nil {

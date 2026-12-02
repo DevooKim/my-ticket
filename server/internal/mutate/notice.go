@@ -29,8 +29,11 @@ func (m *mutation) noticeFor(run string) (string, bool, error) {
 // wait for one answer).
 func (m *mutation) openNotice(kind, run, body string, inTerminal, join bool) error {
 	issue, person, err := m.noticeFor(run)
-	if err != nil || !person {
+	if err != nil {
 		return err
+	}
+	if !person {
+		return m.childNews(kind, issue, run, body, inTerminal)
 	}
 	body = strings.TrimSpace(body)
 	var id, prior string

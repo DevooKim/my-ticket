@@ -64,7 +64,7 @@ type session struct {
 	ready    bool
 	live     map[string]bool
 	finished map[string]bool
-	// answered holds answer events sent on this connection; the runner
+	// answered holds answer and news events sent on this connection; the runner
 	// confirms each one, and a new connection sends unconfirmed ones again.
 	answered map[string]bool
 	// approved holds approvals sent on this connection, confirmed the same way.
@@ -168,6 +168,24 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		}
 		if err := s.send(runner.Message{T: runner.TypeDeliver, Run: a.Run, Body: brief.Answer(a.Body), Event: a.Event}); err != nil {
 			h.Log.WarnContext(ctx, "deliver answer to runner", "run", a.Run, "error", err)
+		}
+	}
+	news, err := mutate.PendingNews(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, n := range news {
+		s.mu.Lock()
+		due := s.live[n.Run] && !s.answered[n.ID]
+		if due {
+			s.answered[n.ID] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		if err := s.send(runner.Message{T: runner.TypeDeliver, Run: n.Run, Body: n.Body, Event: n.ID}); err != nil {
+			h.Log.WarnContext(ctx, "deliver news to runner", "run", n.Run, "error", err)
 		}
 	}
 	approvals, err := mutate.PendingApprovals(ctx, h.conn, s.runner)
@@ -490,7 +508,15 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		}
 		return nil
 	case runner.TypeDelivered:
-		err := h.service.AnswerDelivered(ctx, s.runner, msg.Run, msg.Event)
+		news, err := mutate.IsNews(ctx, h.conn, msg.Event)
+		if err != nil {
+			return err
+		}
+		if news {
+			err = h.service.NewsDelivered(ctx, s.runner, msg.Run, msg.Event)
+		} else {
+			err = h.service.AnswerDelivered(ctx, s.runner, msg.Run, msg.Event)
+		}
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}

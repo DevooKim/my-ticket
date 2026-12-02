@@ -35,6 +35,11 @@ const (
 // checks that its branch reached the base branch and cleans up.
 func Finish(ctx context.Context, job Job, worktree string, output func(string)) error {
 	b := job.Brief
+	if b.IntoParent {
+		// A sub-issue goes back into its parent's branch, checked out in the
+		// parent's worktree; the parent's own finish tests, pushes and deploys.
+		return Merge(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
+	}
 	if b.Scope == "deploy" {
 		return Verify(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
 	}
