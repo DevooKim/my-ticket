@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"my-ticket/server/internal/runner"
+)
+
+func runnerCLI(t *testing.T, server *httptest.Server) (*cli, *bytes.Buffer) {
+	t.Helper()
+	dir := t.TempDir()
+	var out bytes.Buffer
+	return &cli{
+		in: strings.NewReader(""), out: &out, errout: &out, client: server.Client(),
+		configPath: filepath.Join(dir, "config", "config.toml"),
+		runnerPath: filepath.Join(dir, "config", "runner.toml"),
+		stateDir:   filepath.Join(dir, "state"),
+		agentsDir:  filepath.Join(dir, "LaunchAgents"),
+		newAdapter: newAdapter,
+		launchctl:  func(context.Context, ...string) error { return nil },
+		executable: func() (string, error) { return "/fake/bin/mt", nil },
+	}, &out
+}
+
+func TestRunnerRegister(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/runners" && r.Header.Get("Authorization") == "Bearer human-token":
+			var body struct{ Name string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Name != "mac" {
+				t.Errorf("runner name %q", body.Name)
+			}
+			w.WriteHeader(201)
+			fmt.Fprint(w, `{"id":"r1","name":"mac","token":"minted-token"}`)
+		case r.URL.Path == "/api/runner" && strings.HasSuffix(r.Header.Get("Authorization"), "-token"):
+			fmt.Fprint(w, `{"id":"r1","name":"mac","connected":false}`)
+		default:
+			http.Error(w, "unauthorized", 401)
+		}
+	}))
+	defer server.Close()
+	ctx := context.Background()
+
+	c, _ := runnerCLI(t, server)
+	if err := c.run(ctx, []string{"runner", "register", "--url", server.URL, "--token", "given-token", "--tool", "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := runner.LoadConfig(c.runnerPath)
+	if err != nil || cfg.Token != "given-token" || cfg.ID != "r1" || cfg.Tool != "fake" || cfg.URL != server.URL {
+		t.Fatalf("saved config: %+v %v", cfg, err)
+	}
+	if info, err := os.Stat(c.runnerPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("runner.toml mode: %v %v", info, err)
+	}
+
+	c, _ = runnerCLI(t, server)
+	if err := c.run(ctx, []string{"runner", "register"}); err == nil || !strings.Contains(err.Error(), "mt login") {
+		t.Fatalf("register without credentials: %v", err)
+	}
+	if err := c.save(config{URL: server.URL, Token: "human-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"runner", "register", "--name", "mac"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := runner.LoadConfig(c.runnerPath); err != nil || cfg.Token != "minted-token" || cfg.Tool != "herdr" {
+		t.Fatalf("minted config: %+v %v", cfg, err)
+	}
+	if err := c.run(ctx, []string{"runner", "register", "--token", "wrong"}); err == nil {
+		t.Fatal("registered with a rejected token")
+	}
+}
+
+func TestRunnerInstallWritesPlist(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	c, out := runnerCLI(t, server)
+	var calls [][]string
+	c.launchctl = func(_ context.Context, args ...string) error { calls = append(calls, args); return nil }
+	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil {
+		t.Fatal("installed an unregistered runner")
+	}
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "fake", ADEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/fake/ade/bin:/usr/bin")
+	if err := c.run(context.Background(), []string{"runner", "install"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(c.agentsDir, runner.LaunchdLabel+".plist")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"<string>/fake/bin/mt</string>", "<string>/fake/ade/bin:/usr/bin</string>", filepath.Join(c.stateDir, "runner.log")} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("plist lacks %s", want)
+		}
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	if len(calls) != 2 || !slices.Equal(calls[0], []string{"bootout", domain + "/" + runner.LaunchdLabel}) ||
+		!slices.Equal(calls[1], []string{"bootstrap", domain, path}) {
+		t.Fatalf("launchctl calls: %v", calls)
+	}
+	if !strings.Contains(out.String(), path) {
+		t.Fatal(out.String())
+	}
+}
+
+func TestRunnerStatusAndStartErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":"r1","name":"mac","connected":true,"last_seen_at":"2026-01-01T00:00:00.000Z"}`)
+	}))
+	defer server.Close()
+	c, out := runnerCLI(t, server)
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Name: "mac", Tool: "herdr", ADEs: []string{"claude"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (runner.State{Dir: c.stateDir}).Save(runner.RunFile{Run: "01938240-6c00-7000-8000-0000000000aa", Issue: "TEST-1", Worktree: "/fake/wt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(context.Background(), []string{"runner", "status"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Runner: mac", "connected", "TEST-1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status lacks %q: %s", want, out.String())
+		}
+	}
+	if err := c.run(context.Background(), []string{"runner", "start"}); err == nil || !strings.Contains(err.Error(), "herdr") {
+		t.Fatalf("start without an adapter: %v", err)
+	}
+}
+
+func TestProjectRepoCommands(t *testing.T) {
+	var mu sync.Mutex
+	var sent []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/sync/bootstrap":
+			fmt.Fprint(w, `{"rows":{
+				"projects":[{"id":"p1","key":"TEST","deleted_at":null}],
+				"runners":[{"id":"r1","name":"mac","deleted_at":null},{"id":"r0","name":"old","deleted_at":"x"}],
+				"project_repos":[{"id":"repo1","project_id":"p1","runner_id":"r1","deleted_at":null}]}}`)
+		case "/api/mutations":
+			var body struct{ Mutations []map[string]any }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sent = append(sent, body.Mutations...)
+			mu.Unlock()
+			fmt.Fprint(w, `{"results":[{"id":"x","ok":true,"seq":1}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c, _ := runnerCLI(t, server)
+	if err := c.save(config{URL: server.URL, Token: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	if err := c.run(ctx, []string{"project", "repo", "set", "test", repo}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"project", "repo", "remove", "TEST", "--runner", "mac"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"project", "repo", "set", "NOPE", repo}); err == nil {
+		t.Fatal("unknown project accepted")
+	}
+	if err := c.run(ctx, []string{"project", "repo", "set", "TEST", repo, "--runner", "old"}); err == nil {
+		t.Fatal("deleted runner accepted")
+	}
+	if len(sent) != 2 {
+		t.Fatalf("mutations: %+v", sent)
+	}
+	set, remove := sent[0], sent[1]
+	args := set["args"].(map[string]any)
+	if set["name"] != "project.repo.set" || args["project_id"] != "p1" || args["runner_id"] != "r1" || args["path"] != repo {
+		t.Fatalf("set: %+v", set)
+	}
+	if remove["name"] != "project.repo.remove" || remove["args"].(map[string]any)["id"] != "repo1" {
+		t.Fatalf("remove: %+v", remove)
+	}
+}

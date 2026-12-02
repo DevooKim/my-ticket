@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/runner"
 )
 
 type config struct {
@@ -29,6 +32,12 @@ type cli struct {
 	errout     io.Writer
 	client     *http.Client
 	configPath string
+	runnerPath string
+	stateDir   string
+	agentsDir  string
+	newAdapter func(tool string) (adapter.Adapter, error)
+	launchctl  func(ctx context.Context, args ...string) error
+	executable func() (string, error)
 }
 
 func newCLI() (*cli, error) {
@@ -36,7 +45,23 @@ func newCLI() (*cli, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find home: %w", err)
 	}
-	return &cli{in: os.Stdin, out: os.Stdout, errout: os.Stderr, configPath: filepath.Join(home, ".config", "my-ticket", "config.toml"), client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	configDir, err := runner.ConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	stateDir, err := runner.StateDir()
+	if err != nil {
+		return nil, err
+	}
+	return &cli{
+		in: os.Stdin, out: os.Stdout, errout: os.Stderr,
+		configPath: filepath.Join(configDir, "config.toml"),
+		runnerPath: filepath.Join(configDir, "runner.toml"),
+		stateDir:   stateDir,
+		agentsDir:  filepath.Join(home, "Library", "LaunchAgents"),
+		newAdapter: newAdapter, launchctl: launchctl, executable: os.Executable,
+		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}, nil
 }
 func (c *cli) load() (config, error) {
 	data, err := os.ReadFile(c.configPath)
@@ -279,12 +304,18 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		}
 		return c.login(ctx, opts, jsonOut)
 	}
+	if p[0] == "runner" {
+		return c.runnerCommand(ctx, p, opts, jsonOut)
+	}
 	cfg, err := c.load()
 	if err != nil {
 		return err
 	}
 	if !validURL(cfg.URL) {
 		return errors.New("invalid server URL; run mt login")
+	}
+	if p[0] == "project" && len(p) >= 2 && p[1] == "repo" {
+		return c.projectRepo(ctx, cfg, p, opts, jsonOut)
 	}
 	method, path := "GET", ""
 	var body any

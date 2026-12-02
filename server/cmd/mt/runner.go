@@ -1,0 +1,388 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/adapter/fake"
+	"my-ticket/server/internal/runner"
+)
+
+// newAdapter maps runner.toml's tool to its adapter; each tool adds a case.
+func newAdapter(tool string) (adapter.Adapter, error) {
+	switch tool {
+	case "fake":
+		// In-memory terminals for checking the runner without an execution tool.
+		return fake.New(), nil
+	}
+	return nil, fmt.Errorf("no adapter for tool %q; set tool in runner.toml", tool)
+}
+
+func launchctl(ctx context.Context, args ...string) error {
+	out, err := exec.CommandContext(ctx, "launchctl", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("launchctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
+	if len(p) != 2 {
+		return errors.New("usage: mt runner register|start|status|install")
+	}
+	allowed := map[string][]string{
+		"register": {"url", "token", "name", "tool"},
+		"start":    {}, "status": {}, "install": {},
+	}
+	keys, ok := allowed[p[1]]
+	if !ok {
+		return errors.New("usage: mt runner register|start|status|install")
+	}
+	for k := range opts {
+		if !slices.Contains(keys, k) {
+			return fmt.Errorf("unknown option --%s", k)
+		}
+	}
+	switch p[1] {
+	case "register":
+		return c.runnerRegister(ctx, opts, jsonOut)
+	case "start":
+		return c.runnerStart(ctx)
+	case "status":
+		return c.runnerStatus(ctx, jsonOut)
+	default:
+		return c.runnerInstall(ctx, jsonOut)
+	}
+}
+
+func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOut bool) error {
+	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
+	if previous, err := runner.LoadConfig(c.runnerPath); err == nil {
+		cfg.ADEs = previous.ADEs
+		if cfg.Tool == "" {
+			cfg.Tool = previous.Tool
+		}
+	}
+	if cfg.Tool == "" {
+		cfg.Tool = "herdr"
+	}
+	if cfg.Token == "" {
+		// Without a token, mint one with the `mt login` credentials.
+		human, err := c.load()
+		if err != nil {
+			return errors.New("pass --token, or run mt login first to create one")
+		}
+		if cfg.URL == "" {
+			cfg.URL = human.URL
+		}
+		if cfg.URL != human.URL {
+			return errors.New("--url differs from mt login; pass --token")
+		}
+		name := opts["name"]
+		if name == "" {
+			host, err := os.Hostname()
+			if err != nil || host == "" {
+				host = "runner"
+			}
+			name = strings.TrimSuffix(host, ".local")
+		}
+		data, _, err := c.call(ctx, human, "POST", "/api/runners", map[string]string{"name": name}, nil)
+		if err != nil {
+			return err
+		}
+		var created struct{ Token string }
+		if err := json.Unmarshal(data, &created); err != nil || created.Token == "" {
+			return errors.New("server did not return a runner token")
+		}
+		cfg.Token = created.Token
+	}
+	if !validURL(cfg.URL) {
+		return errors.New("invalid server URL; use HTTPS or localhost")
+	}
+	data, _, err := c.call(ctx, config{URL: cfg.URL, Token: cfg.Token}, "GET", "/api/runner", nil, nil)
+	if err != nil {
+		return fmt.Errorf("check runner token: %w", err)
+	}
+	var self struct{ ID, Name string }
+	if err := json.Unmarshal(data, &self); err != nil {
+		return fmt.Errorf("read runner: %w", err)
+	}
+	cfg.ID, cfg.Name = self.ID, self.Name
+	if err := runner.SaveConfig(c.runnerPath, cfg); err != nil {
+		return err
+	}
+	if jsonOut {
+		return json.NewEncoder(c.out).Encode(map[string]string{"id": cfg.ID, "name": cfg.Name, "tool": cfg.Tool})
+	}
+	fmt.Fprintf(c.out, "Registered runner %s (tool: %s).\n", cfg.Name, cfg.Tool)
+	return nil
+}
+
+func (c *cli) runnerConfig() (runner.Config, error) {
+	cfg, err := runner.LoadConfig(c.runnerPath)
+	if err != nil {
+		return cfg, err
+	}
+	if !validURL(cfg.URL) {
+		return cfg, errors.New("invalid server URL in runner.toml; run mt runner register")
+	}
+	if cfg.ADEs == nil {
+		cfg.ADEs = runner.DetectADEs()
+	}
+	return cfg, nil
+}
+
+func (c *cli) runnerStart(ctx context.Context) error {
+	cfg, err := c.runnerConfig()
+	if err != nil {
+		return err
+	}
+	tool, err := c.newAdapter(cfg.Tool)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	r := &runner.Runner{
+		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs,
+		State: runner.State{Dir: c.stateDir}, Adapter: tool,
+		Log: slog.New(slog.NewTextHandler(c.errout, nil)),
+	}
+	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)
+	return r.Run(ctx)
+}
+
+func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
+	cfg, err := c.runnerConfig()
+	if err != nil {
+		return err
+	}
+	files, err := runner.State{Dir: c.stateDir}.List()
+	if err != nil {
+		return err
+	}
+	status := map[string]any{
+		"name": cfg.Name, "id": cfg.ID, "url": cfg.URL, "tool": cfg.Tool, "ades": cfg.ADEs, "state": c.stateDir,
+	}
+	var server struct {
+		Connected  bool    `json:"connected"`
+		LastSeenAt *string `json:"last_seen_at"`
+	}
+	data, _, callErr := c.call(ctx, config{URL: cfg.URL, Token: cfg.Token}, "GET", "/api/runner", nil, nil)
+	if callErr == nil {
+		callErr = json.Unmarshal(data, &server)
+	}
+	if callErr == nil {
+		status["connected"], status["last_seen_at"] = server.Connected, server.LastSeenAt
+	} else {
+		status["server_error"] = callErr.Error()
+	}
+	runs := []map[string]string{}
+	for _, f := range files {
+		runs = append(runs, map[string]string{"run": f.Run, "issue": f.Issue, "worktree": f.Worktree, "terminal": f.Terminal})
+	}
+	status["runs"] = runs
+	if jsonOut {
+		enc := json.NewEncoder(c.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(status)
+	}
+	fmt.Fprintf(c.out, "Runner: %s\nServer: %s\nTool: %s\nADEs: %s\nState: %s\n", cfg.Name, cfg.URL, cfg.Tool, strings.Join(cfg.ADEs, ", "), c.stateDir)
+	if callErr != nil {
+		fmt.Fprintf(c.out, "Connection: unknown (%v)\n", callErr)
+	} else {
+		seen := "never"
+		if server.LastSeenAt != nil {
+			seen = *server.LastSeenAt
+		}
+		connected := "disconnected"
+		if server.Connected {
+			connected = "connected"
+		}
+		fmt.Fprintf(c.out, "Connection: %s (last seen %s)\n", connected, seen)
+	}
+	fmt.Fprintf(c.out, "Runs: %d\n", len(files))
+	for _, f := range files {
+		fmt.Fprintf(c.out, "  %s  %s  %s\n", f.Issue, f.Run, f.Worktree)
+	}
+	return nil
+}
+
+func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
+	if _, err := c.runnerConfig(); err != nil {
+		return err
+	}
+	program, err := c.executable()
+	if err != nil {
+		return fmt.Errorf("find mt binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(program); err == nil {
+		program = resolved
+	}
+	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
+		return fmt.Errorf("create state folder: %w", err)
+	}
+	env := map[string]string{"PATH": os.Getenv("PATH")}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if value := os.Getenv(key); value != "" {
+			env[key] = value
+		}
+	}
+	plist := runner.Plist(program, env, filepath.Join(c.stateDir, "runner.log"))
+	if err := os.MkdirAll(c.agentsDir, 0o755); err != nil {
+		return fmt.Errorf("create LaunchAgents folder: %w", err)
+	}
+	path := filepath.Join(c.agentsDir, runner.LaunchdLabel+".plist")
+	if err := os.WriteFile(path, plist, 0o644); err != nil {
+		return fmt.Errorf("write launchd plist: %w", err)
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	// Reinstalling replaces a loaded job; bootout fails harmlessly when none is loaded.
+	_ = c.launchctl(ctx, "bootout", domain+"/"+runner.LaunchdLabel)
+	if err := c.launchctl(ctx, "bootstrap", domain, path); err != nil {
+		return err
+	}
+	if jsonOut {
+		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": runner.LaunchdLabel})
+	}
+	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\n", path)
+	return nil
+}
+
+type snapshotRows struct {
+	Rows struct {
+		Projects     []map[string]any `json:"projects"`
+		Runners      []map[string]any `json:"runners"`
+		ProjectRepos []map[string]any `json:"project_repos"`
+	} `json:"rows"`
+}
+
+func liveRows(rows []map[string]any) []map[string]any {
+	out := []map[string]any{}
+	for _, row := range rows {
+		if row["deleted_at"] == nil {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (c *cli) projectRepo(ctx context.Context, cfg config, p []string, opts map[string]string, jsonOut bool) error {
+	usage := errors.New("usage: mt project repo set KEY [PATH] [--runner NAME] | mt project repo remove KEY [--runner NAME]")
+	if len(p) < 4 || (p[2] != "set" && p[2] != "remove") || (p[2] == "set" && len(p) > 5) || (p[2] == "remove" && len(p) != 4) {
+		return usage
+	}
+	for k := range opts {
+		if k != "runner" {
+			return fmt.Errorf("unknown option --%s", k)
+		}
+	}
+	data, _, err := c.call(ctx, cfg, "GET", "/api/sync/bootstrap", nil, nil)
+	if err != nil {
+		return err
+	}
+	var snap snapshotRows
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("read projects: %w", err)
+	}
+	var project map[string]any
+	for _, row := range liveRows(snap.Rows.Projects) {
+		if strings.EqualFold(fmt.Sprint(row["key"]), p[3]) {
+			project = row
+		}
+	}
+	if project == nil {
+		return fmt.Errorf("project %s not found", p[3])
+	}
+	runners := liveRows(snap.Rows.Runners)
+	var target map[string]any
+	want := opts["runner"]
+	if want == "" {
+		if local, err := runner.LoadConfig(c.runnerPath); err == nil {
+			want = local.ID
+		}
+	}
+	for _, row := range runners {
+		if want != "" && (row["id"] == want || row["name"] == want) {
+			target = row
+		}
+	}
+	if target == nil && opts["runner"] == "" && len(runners) == 1 {
+		target = runners[0]
+	}
+	if target == nil {
+		return errors.New("runner not found; pass --runner NAME")
+	}
+	mutation := map[string]any{}
+	var path string
+	if p[2] == "set" {
+		path = "."
+		if len(p) == 5 {
+			path = p[4]
+		}
+		if path, err = filepath.Abs(path); err != nil {
+			return fmt.Errorf("resolve path: %w", err)
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate ID: %w", err)
+		}
+		mutation["name"] = "project.repo.set"
+		mutation["args"] = map[string]any{"id": id.String(), "project_id": project["id"], "runner_id": target["id"], "path": path}
+	} else {
+		var repo map[string]any
+		for _, row := range liveRows(snap.Rows.ProjectRepos) {
+			if row["project_id"] == project["id"] && row["runner_id"] == target["id"] {
+				repo = row
+			}
+		}
+		if repo == nil {
+			return fmt.Errorf("%s has no repository on runner %v", project["key"], target["name"])
+		}
+		mutation["name"] = "project.repo.remove"
+		mutation["args"] = map[string]any{"id": repo["id"]}
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate ID: %w", err)
+	}
+	mutation["id"] = id.String()
+	data, _, err = c.call(ctx, cfg, "POST", "/api/mutations", map[string]any{"mutations": []any{mutation}}, nil)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Results []struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil || len(result.Results) != 1 {
+		return errors.New("unexpected server response")
+	}
+	if !result.Results[0].OK {
+		return fmt.Errorf("%s; check the command and try again", result.Results[0].Error)
+	}
+	if jsonOut {
+		return json.NewEncoder(c.out).Encode(map[string]any{"project": project["key"], "runner": target["name"], "path": path})
+	}
+	if path == "" {
+		fmt.Fprintf(c.out, "Removed %v repository on runner %v.\n", project["key"], target["name"])
+	} else {
+		fmt.Fprintf(c.out, "%v repository on runner %v: %s\n", project["key"], target["name"], path)
+	}
+	return nil
+}

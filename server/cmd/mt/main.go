@@ -26,7 +26,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | password-hash")
+		fmt.Fprintln(os.Stdout, "Usage: mt login | issue list|show|create|update | comment | bot list | project repo set|remove | runner register|start|status|install | password-hash")
 		return
 	}
 	c, err := newCLI()
