@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts } from './notices'
+import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts } from './notices'
 import type { Issue } from './store/model'
 
 const issue: Issue = { id: 'i1', project_id: 'p1', title: '목록 이미지 늦게 뜸', number: 41, status: 'in_review', created_at: '2026-12-01T00:00:00Z' }
@@ -33,4 +33,18 @@ test('meta lines follow the mockup: branch and time, wait time, attempt and time
   expect(question && noticeMeta(question, now)).toBe('8분 대기 중')
   expect(failed && noticeMeta(failed, now)).toBe('시도 2 · 6분')
   expect([review, question, failed, dialog].map(item => item !== undefined && inTerminal(item))).toEqual([false, false, false, true])
+})
+
+test('phone cards keep a failure reason and the last lines of its output', () => {
+  const output = Array.from({ length: 20 }, (_, i) => `case ${i + 1}`).join('\n')
+  const long = `완료 단계 실패: 테스트 실패: make test (종료 코드 2)\n${output}`
+  const question = `첫 질문\n${output}`
+  const [failed, asked, short] = inboxItems([
+    notice('a', 'failed', '2026-12-03T10:03:00Z', { body: long }),
+    notice('b', 'question', '2026-12-03T10:02:00Z', { body: question }),
+    notice('c', 'failed', '2026-12-03T10:01:00Z', { body: '테스트 실패\nFAIL x' }),
+  ], [issue], [], [], [run])
+  expect(cardSummary(failed!)).toBe('완료 단계 실패: 테스트 실패: make test (종료 코드 2)\n…\ncase 18\ncase 19\ncase 20')
+  expect(cardSummary(asked!)).toBe(question)
+  expect(cardSummary(short!)).toBe('테스트 실패\nFAIL x')
 })

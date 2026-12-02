@@ -4,7 +4,7 @@ import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
-import { inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts, type InboxItem, type NoticeKind } from './notices'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
 import { CopyCommand, useNow } from './run-block'
 import { attachCommand } from './runs'
@@ -170,7 +170,7 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
     <div className="swipe-surface notice-card-body">
       <NoticeHead item={item} />
       <h2><IssueLink item={item} className="notice-title" /></h2>
-      <p className="notice-body">{noticeSummary(item)}</p>
+      <p className="notice-body">{cardSummary(item)}</p>
       {meta && <p className="issue-key">{meta}</p>}
       <NoticeActions item={item} reworking={reworking} onReworking={setReworking} />
     </div>

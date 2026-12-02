@@ -36,6 +36,14 @@ export function noticeSummary(item: InboxItem): string {
   return text(item.notice.body) || text(item.run?.summary) || text(item.run?.error)
 }
 
+// A failure reason can carry 20 lines of command output; a phone card keeps the reason and the last lines.
+export function cardSummary(item: InboxItem): string {
+  const summary = noticeSummary(item)
+  const lines = summary.split('\n')
+  if (item.notice.type !== 'failed' || lines.length <= 5) return summary
+  return [lines[0], '…', ...lines.slice(-3)].join('\n')
+}
+
 // A question the terminal itself asks (a permission or trust dialog) can only be answered there.
 export const inTerminal = (item: InboxItem) => item.notice.type === 'question' && item.notice.in_terminal === true
 
