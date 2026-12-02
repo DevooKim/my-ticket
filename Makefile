@@ -32,6 +32,7 @@ check:
 	$(MAKE) build
 
 gen:
+	cd server && go tool sqlc generate
 	mkdir -p bin
 	cd server && go run ./cmd/my-ticket -openapi > ../bin/openapi.json
 	cd web && pnpm exec openapi-typescript ../bin/openapi.json -o src/generated/api.ts

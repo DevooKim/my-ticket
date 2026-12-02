@@ -15,11 +15,11 @@ make dev
 
 ```sh
 make check  # lint + test + build
-make gen    # Huma OpenAPI에서 웹 API 타입 생성
+make gen    # sqlc Go 쿼리와 OpenAPI 웹 타입 생성
 ./bin/my-ticket
 ```
 
-빌드 결과는 `bin/my-ticket`(API + 내장 웹), `bin/mt`(CLI 뼈대)다. 서버의 기본 포트는 8080이며 `MT_ADDR`로 수신 주소를, `PORT`로 기본 주소의 포트만 바꿀 수 있다. `make dev`는 두 서버를 로컬에서만 열며 `MT_ADDR` 대신 `PORT`를 쓴다. 환경 변수 목록은 [`.env.example`](.env.example)에 있다. `.env`는 자동으로 읽지 않는다.
+빌드 결과는 `bin/my-ticket`(API + 내장 웹), `bin/mt`(CLI 뼈대)다. 서버의 기본 포트는 8080이며 `MT_ADDR`로 수신 주소를, `PORT`로 기본 주소의 포트만 바꿀 수 있다. `make dev`는 두 서버를 로컬에서만 열며 `MT_ADDR` 대신 `PORT`를 쓴다. 서버는 시작할 때 `MT_DATA_DIR`(기본 `./data`)에 `my-ticket.db`를 만들고 마이그레이션을 적용한다. 환경 변수 목록은 [`.env.example`](.env.example)에 있다. `.env`는 자동으로 읽지 않는다.
 
 ## Docker
 

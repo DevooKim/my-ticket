@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -8,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/api"
+	"my-ticket/server/internal/db"
 	"my-ticket/server/web"
 )
 
@@ -20,12 +23,12 @@ func main() {
 	openAPI := flag.Bool("openapi", false, "write the OpenAPI schema to stdout")
 	flag.Parse()
 
-	if err := run(*openAPI); err != nil {
+	if err := run(context.Background(), *openAPI); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(openAPI bool) error {
+func run(ctx context.Context, openAPI bool) error {
 	router := chi.NewRouter()
 	api := api.Register(router)
 	if openAPI {
@@ -40,6 +43,16 @@ func run(openAPI bool) error {
 		return err
 	}
 	router.NotFound(spa.ServeHTTP)
+
+	dataDir := os.Getenv("MT_DATA_DIR")
+	if dataDir == "" {
+		dataDir = "data"
+	}
+	conn, err := db.Open(ctx, filepath.Join(dataDir, "my-ticket.db"))
+	if err != nil {
+		return fmt.Errorf("initialize database: %w", err)
+	}
+	defer conn.Close()
 
 	addr := os.Getenv("MT_ADDR")
 	if addr == "" {
