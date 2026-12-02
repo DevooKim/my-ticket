@@ -32,4 +32,28 @@ docker run --rm -p 8080:8080 my-ticket:local
 
 기본은 빌드 머신의 아키텍처다. `make docker PLATFORM=linux/amd64` 또는 `PLATFORM=linux/arm64`로 지정할 수 있다. 영속 데이터 경로는 `/data`다.
 
+## 홈 서버 배포
+
+rootless podman과 `podman compose`, systemd 사용자 유닛으로 돌린다. 구성은 `Tailscale(:443, tailnet 안에서만) → Caddy(:8080) → app(:8080)`이다. Funnel은 쓰지 않고, Caddy는 서버의 `127.0.0.1`에만 포트를 연다. 데이터는 저장소 아래 `data/`(git 제외)에 둔다. `data/app`은 컨테이너의 `/data`(DB, 백업)이고 `data/tailscale`은 Tailscale 로그인 상태다.
+
+```sh
+git clone <저장소> && cd my-ticket
+scripts/manage.sh build      # 서버에서 이미지를 빌드한다 (localhost/my-ticket:latest)
+scripts/manage.sh password   # 비밀번호를 표준 입력으로 받아 해시만 .env(0600)에 쓴다. 처음이면 MT_SESSION_KEY도 만든다
+scripts/manage.sh install    # systemd 사용자 유닛 my-ticket.service를 만들고 켠다
+systemctl --user start my-ticket
+```
+
+`.env`의 `TS_AUTHKEY`가 비어 있고 저장된 Tailscale 로그인이 없으면 `up`은 app과 Caddy만 띄운다. 이때는 서버 안에서 `http://127.0.0.1:18035`(`MT_LOCAL_PORT`)으로만 열린다. Tailscale에 붙일 때는 Tailscale 관리 화면에서 임시(ephemeral)가 아닌 인증 키를 만들어 `.env`의 `TS_AUTHKEY=`에 넣고 `systemctl --user restart my-ticket`을 실행한다. 기기 이름은 `TS_HOSTNAME`(기본 `my-ticket`)이고, 태그가 필요하면 `TS_EXTRA_ARGS=--advertise-tags=tag:<이름>`을 넣는다. 그다음 `https://<기기 이름>.<tailnet>.ts.net`으로 연다. tailnet에서 HTTPS 인증서가 켜져 있어야 한다. 로그인 상태는 `data/tailscale`에 남으므로 키는 처음 한 번만 쓰인다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `scripts/manage.sh up` / `down` | 올리기, 내리기 (유닛이 부팅 때 `up`을 부른다) |
+| `scripts/manage.sh deploy` | `git pull --ff-only`, 이미지 빌드, 다시 띄우기 |
+| `scripts/manage.sh ps` / `logs [서비스]` | 상태와 로그 |
+| `scripts/manage.sh backup` | 지금 백업을 하나 만든다 |
+| `scripts/manage.sh restore <파일>` | app을 멈추고 백업 파일로 DB를 바꾼 뒤 다시 띄운다. 이전 DB는 `data/app/before-restore-<시각>/`에 남는다 |
+
+서버는 하루에 한 번 `VACUUM INTO`로 `data/app/backups/my-ticket-<UTC 시각>.db`를 만들고 최근 7개만 남긴다. 시작할 때 가장 최근 백업이 하루보다 오래됐으면 바로 하나 만든다. 백업 파일은 그대로 SQLite DB라서 새 데이터 폴더에 `my-ticket.db`라는 이름으로 두고 띄우면 그 시점의 데이터로 시작한다.
+
 Solid Glass는 [DeepLethe의 MIT 테마](web/public/licenses/solid-glass.txt)다.
