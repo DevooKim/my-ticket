@@ -43,8 +43,8 @@ export function useLabelLinks() {
   }, [links, labels])
 }
 
-function IssueRow({ issue, project, actor, labels, actors, labelOptions }: {
-  issue: Issue; project?: Project; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]
+function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions }: {
+  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
@@ -54,7 +54,7 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions }: {
     <div className="issue-line" title={issue.title}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
-      {project && <span className="issue-project"><ProjectName project={project} /></span>}
+      {project && !scoped && <span className="issue-project"><ProjectName project={project} /></span>}
     </div>
     <div className="issue-controls">
       <Picker label={`${issue.title} 우선순위`} choices={priorityChoices} selected={String(priority)} className="row-control" trigger={<><Signal /><span className="row-value">{priorities[priority]}</span></>} onSelect={id => { if (Number(id) !== priority) patch(issue, { priority: Number(id) }) }} />
@@ -105,7 +105,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
   const control = (field: keyof Filters, label: string, options: readonly Choice[], icon: React.ReactNode) => (
     <Picker label={label} choices={[all, ...options]} selected={filters[field]} trigger={<>{icon}{options.find(option => option.id === filters[field])?.label ?? label}</>} onSelect={id => { setFilters({ ...filters, [field]: id }); setPage(0) }} />
   )
-  return <div className="issue-list">
+  return <div className="issue-list" data-scoped={projectId != null || undefined}>
     {query == null && <div className="issue-toolbar">
       {!projectId && <div className="segmented" aria-label="묶기">
         <button type="button" aria-pressed={grouping === 'status'} onClick={() => { setGrouping('status'); setPage(0) }}>상태별</button>
@@ -128,7 +128,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">{needle ? '검색 결과 없음' : '이슈 없음'}</p>}

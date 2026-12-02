@@ -47,7 +47,7 @@ export function QuickCreate({ preferredProject, trigger, onCreated }: { preferre
     if (pathname !== `/projects/${project.id}` && pathname !== '/issues') void navigate({ to: '/issues' })
   }
 
-  return <Sheet title="새 이슈" open={open} onOpenChange={setOpen} trigger={trigger} panelClass="create-sheet">
+  return <Sheet title="새 이슈" open={open} onOpenChange={setOpen} trigger={trigger} panelClass="create-sheet" quiet>
     {project ? <form onSubmit={submit} className="grid gap-4">
       <input className="field create-title" name="title" aria-label="제목" placeholder="제목" autoComplete="off" required value={title} onChange={event => setTitle(event.target.value)} />
       <div className="flex flex-wrap items-center gap-2">

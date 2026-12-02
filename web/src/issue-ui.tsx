@@ -49,8 +49,8 @@ function subscribePhone(change: () => void) {
 const isPhone = () => matchMedia(phoneQuery).matches
 const serverDesktop = () => false
 
-export function Sheet({ title, open, onOpenChange, trigger, children, panelClass = '' }: {
-  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger: ReactElement; children: ReactNode; panelClass?: string
+export function Sheet({ title, open, onOpenChange, trigger, children, panelClass = '', quiet = false }: {
+  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger: ReactElement; children: ReactNode; panelClass?: string; quiet?: boolean
 }) {
   return <Drawer.Root open={open} onOpenChange={onOpenChange} swipeDirection="down">
     <Drawer.Trigger render={trigger} />
@@ -59,7 +59,7 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
       <Drawer.Viewport className="sheet-viewport">
         <Drawer.Popup className={`sheet-popup solid-popup bg-popover ${panelClass}`}>
           <div className="sheet-handle" aria-hidden="true" />
-          <div className="flex items-center justify-between gap-4">
+          <div className={quiet ? 'sr-only' : 'flex items-center justify-between gap-4'}>
             <Drawer.Title className="text-xl font-medium">{title}</Drawer.Title>
             <Drawer.Close render={<Button variant="ghost" size="icon" className="mobile-control" aria-label="닫기"><X /></Button>} />
           </div>
