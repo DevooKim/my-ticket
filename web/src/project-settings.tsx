@@ -3,6 +3,9 @@ import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Dot, colors, finishText } from './issue-ui'
+import { projectKeyProblem } from './project-key'
+import { BotSettings, ConcurrencySetting } from './settings-bots'
+import { RunnerSettings, TokenSettings } from './settings-access'
 import { store, useRows, useStore } from './store/hooks'
 import { uuid7, type Project, type Row } from './store/model'
 
@@ -16,6 +19,8 @@ function ColorInput({ value, onChange }: { value: string; onChange: (value: stri
 }
 
 function ProjectForm({ project }: { project?: Project }) {
+  const projects = useRows('projects')
+  const [keyError, setKeyError] = useState<string>()
   const [color, setColor] = useState(String(project?.color ?? colors[0][1]))
   const [busy, setBusy] = useState(false)
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -23,7 +28,9 @@ function ProjectForm({ project }: { project?: Project }) {
     const form = event.currentTarget
     const data = new FormData(form)
     const fields = { name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish: String(data.get('finish')) }
-    if (!fields.name || !/^[A-Z]{2,5}$/.test(fields.key)) return
+    const problem = projectKeyProblem(String(data.get('key')), projects, project?.id)
+    setKeyError(problem)
+    if (!fields.name || problem) return
     const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== (project?.[key] ?? (key === 'finish' ? 'review' : undefined))))
     setBusy(true)
     if (project) {
@@ -36,7 +43,8 @@ function ProjectForm({ project }: { project?: Project }) {
   }
   return <form onSubmit={submit} className="settings-form">
     <label>이름<input className="field" name="name" defaultValue={project?.name} required /></label>
-    <label>키<input className="field key-field" name="key" defaultValue={project?.key} minLength={2} maxLength={5} pattern="[A-Za-z]{2,5}" autoCapitalize="characters" required /></label>
+    <label>키<input className="field key-field" name="key" defaultValue={project?.key} minLength={2} maxLength={5} pattern="[A-Za-z]{2,5}" autoCapitalize="characters" aria-invalid={keyError !== undefined} aria-describedby={keyError ? 'key-error' : undefined} onChange={() => setKeyError(undefined)} required /></label>
+    {keyError && <p id="key-error" role="alert" className="w-full text-destructive">{keyError}</p>}
     <ColorInput value={color} onChange={setColor} />
     <label>완료 시<select className="field" name="finish" defaultValue={String(project?.finish ?? 'review')}>
       {[...finishText].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -112,6 +120,10 @@ export function Settings({ projectId }: { projectId?: string }) {
         })}
       </div>}
     </section>
+    <BotSettings />
+    <RunnerSettings />
+    <TokenSettings />
+    <ConcurrencySetting />
     <section className="glass-panel settings-section">
       <h2>라벨</h2>
       <LabelForm />
