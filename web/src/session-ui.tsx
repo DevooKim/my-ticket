@@ -74,11 +74,13 @@ export function UpdatePrompt() {
 }
 
 export function MutationToast() {
-  const { toast } = useStore()
+  const { toast, toastInfo } = useStore()
   if (!toast) return null
   return (
     <div className="mutation-toast fixed inset-x-4 bottom-24 z-[60] ml-auto flex items-start gap-2 rounded-xl border border-border bg-popover p-4 text-sm md:bottom-4 md:left-auto md:max-w-md">
-      <p role="alert" className="whitespace-pre-line text-destructive">실패: {toast}</p>
+      {toastInfo
+        ? <p role="status" className="whitespace-pre-line">{toast}</p>
+        : <p role="alert" className="whitespace-pre-line text-destructive">실패: {toast}</p>}
       <Button variant="ghost" size="icon" aria-label="닫기" onClick={store.dismissToast}><X aria-hidden strokeWidth={1.5} /></Button>
     </div>
   )

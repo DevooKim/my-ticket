@@ -20,7 +20,7 @@ test('approving a pull request opens it and says to merge there, without a reque
   vi.stubGlobal('window', { open })
   approve(item({ id: 'r1', pr_number: 12, pr_url: 'https://github.com/acme/web-app/pull/12' }))
   expect(open).toHaveBeenCalledWith('https://github.com/acme/web-app/pull/12', '_blank', 'noopener,noreferrer')
-  expect(notify).toHaveBeenCalledWith('GitHub에서 머지하세요')
+  expect(notify).toHaveBeenCalledWith('GitHub에서 머지하세요', true)
   expect(request).not.toHaveBeenCalled()
 })
 

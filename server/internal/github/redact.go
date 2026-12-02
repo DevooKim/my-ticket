@@ -29,17 +29,18 @@ func Hidden(server string, paths ...string) []string {
 	return hide
 }
 
-// Redact replaces every hidden value, and anything shaped like a home
-// directory path, a tailnet name or an IP address, with an ellipsis.
+// Redact replaces anything shaped like a home directory path, a tailnet name
+// or an IP address, and then every hidden value, with an ellipsis. The shapes
+// go first so a home path goes whole, not just its prefix.
 func Redact(text string, hide []string) string {
+	for _, re := range []*regexp.Regexp{tailnet, ipAddress, homePath} {
+		text = re.ReplaceAllString(text, hiddenText)
+	}
 	hide = slices.DeleteFunc(slices.Clone(hide), func(s string) bool { return len(strings.TrimSpace(s)) < 3 })
 	// Longest first, so a path is not left half replaced by its parent.
 	slices.SortFunc(hide, func(a, b string) int { return len(b) - len(a) })
 	for _, value := range hide {
 		text = strings.ReplaceAll(text, value, hiddenText)
-	}
-	for _, re := range []*regexp.Regexp{tailnet, ipAddress, homePath} {
-		text = re.ReplaceAllString(text, hiddenText)
 	}
 	return text
 }

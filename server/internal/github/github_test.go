@@ -151,11 +151,12 @@ func TestTitle(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
-	hide := Hidden("https://my-ticket.example.ts.net:8443/", "/work/state/web-41", "/srv/repos/web-app")
+	hide := Hidden("https://my-ticket.example.ts.net:8443/", "/work/state/web-41", "/srv/repos/web-app", "/Users/someone")
 	tests := []struct{ name, in, want string }{
-		{"server address", "서버 https://my-ticket.example.ts.net:8443/issue/WEB-41 확인", "서버 …/issue/WEB-41 확인"},
+		{"server address", "서버 https://my-ticket.example.ts.net:8443/issue/WEB-41 확인", "서버 … 확인"},
 		{"runner paths", "고침: /work/state/web-41/src/a.ts, /srv/repos/web-app/README", "고침: …/src/a.ts, …/README"},
 		{"home path", "로그: /Users/someone/Dev/app/out.log 와 /home/dev/.cache/x", "로그: … 와 …"},
+		{"home directory hidden by value", "로그: /Users/someone/Dev/app/out.log", "로그: …"},
 		{"tailnet name", "http://box.tail1234.ts.net:3000/x", "…"},
 		{"ip address", "접속 192.168.0.12:8080/api 실패", "접속 … 실패"},
 		{"clean text", "썸네일 320px로 변경. 테스트 통과", "썸네일 320px로 변경. 테스트 통과"},

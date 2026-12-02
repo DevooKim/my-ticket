@@ -54,7 +54,7 @@ export const approve = (item: InboxItem) => {
     return
   }
   window.open(pull.url, '_blank', 'noopener,noreferrer')
-  store.notify('GitHub에서 머지하세요')
+  store.notify('GitHub에서 머지하세요', true)
 }
 
 function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {

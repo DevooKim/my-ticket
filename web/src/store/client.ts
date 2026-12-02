@@ -16,6 +16,8 @@ type Snapshot = {
   online: boolean
   pending: number
   toast: string | undefined
+  // A toast is a failure unless this says it only informs.
+  toastInfo: boolean
 }
 
 class LoginRequired extends Error {}
@@ -70,7 +72,7 @@ export class LocalStore {
   private accepted = new Map<string, number>()
   private state: Snapshot = {
     rows: this.base, ready: false, loginRequired: localStorage.getItem(lockKey) !== null,
-    online: false, pending: 0, toast: undefined,
+    online: false, pending: 0, toast: undefined, toastInfo: false,
   }
   private listeners = new Set<() => void>()
   private session = new AbortController()
@@ -301,8 +303,8 @@ export class LocalStore {
     }
   }
 
-  notify = (message: string) => this.publish({ toast: message })
-  dismissToast = () => this.publish({ toast: undefined })
+  notify = (message: string, info = false) => this.publish({ toast: message, toastInfo: info })
+  dismissToast = () => this.publish({ toast: undefined, toastInfo: false })
 
   private stop(loginRequired: boolean) {
     this.session.abort()
