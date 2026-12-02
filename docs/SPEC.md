@@ -268,6 +268,7 @@ POST /api/mutations
 - 같은 칸을 여러 기기가 고치면 서버에 나중에 닿은 것이 이긴다. 요청은 바뀐 칸만 담는다.
 - 댓글, 활동 기록, 실행 기록은 덧붙이기만 하므로 충돌하지 않는다.
 - 요청 이름(v1): `issue.create|update|delete`, `comment.create|update|delete`, `label.*`, `relation.create|delete`, `project.*`, `bot.*`, `notice.read|resolve`, `issue.approve`, `issue.rework`, `run.answer`, `run.retry`(재실행), `run.cancel`, `setting.set`.
+- `issue.create`와 `issue.update`는 `blocked_by`(막는 이슈 ID 목록)를 받아 같은 요청 안에서 `blocks` 관계를 만든다. 요청의 다른 칸이 거절되면 관계도 남지 않는다.
 - REST API(`/api/v1/...`)와 `mt` CLI도 같은 처리기를 거친다. 그래서 봇이 바꾼 것도 같은 변경 기록으로 흐른다.
 
 ### 7.4 웹 쪽 저장소

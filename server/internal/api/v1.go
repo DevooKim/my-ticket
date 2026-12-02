@@ -188,15 +188,9 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 		if err = v1Prepare(ctx, store, in.Body); err != nil {
 			return nil, err
 		}
-		for _, blocker := range blockers {
-			relation, err := uuid.NewV7()
-			if err != nil {
-				return nil, syncError(ctx, err)
-			}
-			args := map[string]any{"id": relation.String(), "issue_id": blocker, "other_id": issueID, "type": "blocks"}
-			if err = v1Apply(ctx, store, "relation.create", args); err != nil {
-				return nil, err
-			}
+		if len(blockers) > 0 {
+			// One mutation, so a refused field drops the blockers too.
+			in.Body["blocked_by"] = blockers
 		}
 		if len(in.Body) > 0 {
 			if err = v1Apply(ctx, store, "issue.update", map[string]any{"id": issueID, "patch": in.Body}); err != nil {

@@ -205,11 +205,32 @@ func (m *mutation) create(kind, table, id string, args object) error {
 }
 
 func (m *mutation) patch(kind, table, id string, patch object) error {
+	var blockers []string
+	if kind == "issue" {
+		var err error
+		if blockers, err = takeBlockers(patch); err != nil {
+			return err
+		}
+	}
 	values, err := patch.fields(editable(kind))
 	if err != nil {
 		return err
 	}
 	if kind == "issue" {
+		// Blockers go in first, as on create, and fall with the rest of the
+		// patch when any of it is refused.
+		for _, blocker := range blockers {
+			relation, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generate relation id: %w", err)
+			}
+			if err := m.addRelation(relation.String(), blocker, id, "blocks"); err != nil {
+				return err
+			}
+		}
+		if len(values) == 0 {
+			return m.schedule("i.id = ?", id)
+		}
 		return m.patchIssue(id, values)
 	}
 	if kind == "comment" {
