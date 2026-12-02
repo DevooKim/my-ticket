@@ -54,3 +54,29 @@ test('the attribute check sees event handlers', () => {
   expect(attributeNames('<img src="x" onerror="a">')).toEqual(['src', 'onerror'])
   expect(attributeNames('<a title="x&quot; onclick=&quot;y">z</a>')).toEqual(['title'])
 })
+
+const attachment = '/api/attachments/01938240-6c00-7000-8000-000000000009/file'
+
+test('draws our own attachments as focusable images', () => {
+  const html = render(`![화면](${attachment})`)
+  expect(html).toContain(`<img src="${attachment}" alt="화면" loading="lazy" decoding="async" tabindex="0">`)
+})
+
+test('shows other images as links instead of loading them', () => {
+  for (const source of [
+    '![x](https://tracker.example/pixel.png)',
+    '![x](//tracker.example/pixel.png)',
+    '![x](http://localhost:8080/api/sync/bootstrap)',
+    `![x](https://tracker.example${attachment})`,
+    `![x](${attachment}?a=1)`,
+    '![x](/api/attachments/../../secret/file)',
+  ]) {
+    const html = render(source)
+    expect(html, source).not.toMatch(/<img\b/i)
+    expect(html, source).toMatch(/<a href="[^"]+">x<\/a>/)
+  }
+  expect(render('![](https://tracker.example/p.png)')).toContain('>https://tracker.example/p.png</a>')
+  expect(render('![x](javascript:alert(1))')).not.toMatch(/<(img|a)\b/)
+  expect(render('<img src="https://tracker.example/p.png">')).not.toMatch(/<img\b/i)
+  expect(render('`<img src="x" alt="y" />`')).not.toMatch(/<img\b/i)
+})

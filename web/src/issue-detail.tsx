@@ -4,22 +4,28 @@ import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucid
 import { Button } from './components/ui/button'
 import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
+import { AttachButton, useImageField } from './image-field'
 import { Markdown } from './markdown'
 import { BlockedNotice, Relations } from './relations'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { store, useActivities, useComments, useIssueByRef, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
+import { insertAt } from './attachments'
 import { buildTimeline, describeActivity, stamp } from './timeline'
 
-function AutoTextarea({ value, ...props }: ComponentProps<'textarea'> & { value: string }) {
-  const area = useRef<HTMLTextAreaElement>(null)
+function AutoTextarea({ value, ref, ...props }: ComponentProps<'textarea'> & { value: string }) {
+  const area = useRef<HTMLTextAreaElement | null>(null)
   useLayoutEffect(() => {
     const element = area.current
     if (!element) return
     element.style.height = 'auto'
     element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
   }, [value])
-  return <textarea ref={area} value={value} {...props} />
+  return <textarea ref={node => {
+    area.current = node
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }} value={value} {...props} />
 }
 
 const submitKey = (event: KeyboardEvent) => event.key === 'Enter' && (event.metaKey || event.ctrlKey)
@@ -44,7 +50,13 @@ function Title({ issue }: { issue: Issue }) {
 function Description({ issue }: { issue: Issue }) {
   const [draft, setDraft] = useState<string>()
   const cancelled = useRef(false)
+  const area = useRef<HTMLTextAreaElement>(null)
   const text = String(issue.description ?? '')
+  // An upload can finish after the editor closed (a phone's photo picker blurs the field), so it falls back to saving directly.
+  const images = useImageField(issue.id, area, (markdown, caret) => {
+    if (draft !== undefined) setDraft(insertAt(draft, caret, markdown).value)
+    else void store.request('issue.update', { id: issue.id, patch: { description: insertAt(text, text.length, markdown).value } })
+  })
   function commit() {
     const next = draft ?? text
     setDraft(undefined)
@@ -52,17 +64,23 @@ function Description({ issue }: { issue: Issue }) {
     else if (next !== text) void store.request('issue.update', { id: issue.id, patch: { description: next } })
   }
   if (draft !== undefined) {
-    return <AutoTextarea className="field detail-text" aria-label="설명" autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit}
-      onFocus={event => event.currentTarget.setSelectionRange(draft.length, draft.length)}
-      onKeyDown={event => {
-        if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur() }
-        else if (submitKey(event)) { event.preventDefault(); event.currentTarget.blur() }
-      }} />
+    return <div className="grid gap-2">
+      <AutoTextarea ref={area} className="field detail-text" aria-label="설명" autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit}
+        onFocus={event => event.currentTarget.setSelectionRange(draft.length, draft.length)} {...images.bind}
+        onKeyDown={event => {
+          if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur() }
+          else if (submitKey(event)) { event.preventDefault(); event.currentTarget.blur() }
+        }} />
+      <div className="attach-bar"><AttachButton busy={images.busy} onFiles={files => void images.upload(files)} /></div>
+    </div>
   }
   const edit = () => setDraft(text)
   return text.trim()
     ? <div className="detail-description">
-      <div onClick={event => { if (!(event.target instanceof Element && event.target.closest('a'))) edit() }}><Markdown source={text} /></div>
+      {/* The image viewer renders in a portal; its clicks bubble here through React but are not inside this element. */}
+      <div onClick={event => {
+        if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('a, img')) edit()
+      }}><Markdown source={text} /></div>
       <button type="button" className="row-control" aria-label="설명 편집" onClick={edit}><Pencil /></button>
     </div>
     : <button type="button" className="detail-empty" onClick={edit}>설명 추가</button>
@@ -71,6 +89,10 @@ function Description({ issue }: { issue: Issue }) {
 function CommentCard({ comment, author, own }: { comment: Comment; author?: Row; own: boolean }) {
   const [draft, setDraft] = useState<string>()
   const [confirming, setConfirming] = useState(false)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const images = useImageField(comment.issue_id, area, (markdown, caret) => {
+    if (draft !== undefined) setDraft(insertAt(draft, caret, markdown).value)
+  })
   const at = String(comment.created_at ?? '')
   async function save() {
     const body = (draft ?? '').trim()
@@ -94,13 +116,14 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
       </span>
     </header>
     {draft === undefined ? <Markdown source={comment.body} /> : <>
-      <AutoTextarea className="field detail-text" aria-label="댓글 수정" autoFocus value={draft} onChange={event => setDraft(event.target.value)}
+      <AutoTextarea ref={area} className="field detail-text" aria-label="댓글 수정" autoFocus value={draft} onChange={event => setDraft(event.target.value)} {...images.bind}
         onKeyDown={event => {
           if (event.key === 'Escape') setDraft(undefined)
           else if (submitKey(event)) { event.preventDefault(); void save() }
         }} />
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" className="mobile-control" onClick={() => setDraft(undefined)}>취소</Button>
+      <div className="attach-bar">
+        <AttachButton busy={images.busy} onFiles={files => void images.upload(files)} />
+        <Button variant="outline" className="mobile-control ml-auto" onClick={() => setDraft(undefined)}>취소</Button>
         <Button className="mobile-control" disabled={!draft.trim()} onClick={() => void save()}>저장</Button>
       </div>
     </>}
@@ -109,6 +132,8 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
 
 function CommentBox({ issue }: { issue: Issue }) {
   const [body, setBody] = useState('')
+  const area = useRef<HTMLTextAreaElement>(null)
+  const images = useImageField(issue.id, area, (markdown, caret) => setBody(insertAt(body, caret, markdown).value))
   async function submit() {
     const text = body.trim()
     if (!text) return
@@ -116,9 +141,12 @@ function CommentBox({ issue }: { issue: Issue }) {
     if (!await store.request('comment.create', { id: uuid7(), issue_id: issue.id, body: text })) setBody(text)
   }
   return <form className="comment-box" onSubmit={event => { event.preventDefault(); void submit() }}>
-    <AutoTextarea className="field detail-text" aria-label="댓글 쓰기" placeholder="댓글 쓰기" value={body} onChange={event => setBody(event.target.value)}
+    <AutoTextarea ref={area} className="field detail-text" aria-label="댓글 쓰기" placeholder="댓글 쓰기" value={body} onChange={event => setBody(event.target.value)} {...images.bind}
       onKeyDown={event => { if (submitKey(event)) { event.preventDefault(); void submit() } }} />
-    <Button type="submit" size="lg" className="mobile-control justify-self-end" disabled={!body.trim()}>등록</Button>
+    <div className="attach-bar">
+      <AttachButton busy={images.busy} onFiles={files => void images.upload(files)} />
+      <Button type="submit" size="lg" className="mobile-control ml-auto" disabled={!body.trim() || images.busy}>등록</Button>
+    </div>
   </form>
 }
 

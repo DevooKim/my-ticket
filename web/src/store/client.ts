@@ -272,6 +272,7 @@ export class LocalStore {
     }
   }
 
+  notify = (message: string) => this.publish({ toast: message })
   dismissToast = () => this.publish({ toast: undefined })
 
   private stop(loginRequired: boolean) {
