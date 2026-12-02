@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { Bot, CircleDot, Folder, Inbox, Layers2, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
@@ -6,8 +6,13 @@ import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
 import { useRecordRecent } from './recent'
+import { selectedId } from './selection'
+import { Shortcuts, type PaletteMode } from './shortcuts'
 import { useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
+
+const CommandPalette = lazy(() => import('./command-palette').then(module => ({ default: module.CommandPalette })))
+const ShortcutHelp = lazy(() => import('./shortcut-help').then(module => ({ default: module.ShortcutHelp })))
 
 const tabs = [
   { to: '/', label: '확인함', icon: Inbox },
@@ -19,6 +24,9 @@ const tabs = [
 export function App() {
   const { ready, loginRequired, online, pending } = useStore()
   const [listVersion, setListVersion] = useState(0)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [palette, setPalette] = useState<{ mode: PaletteMode; target?: string }>()
+  const [help, setHelp] = useState(false)
   const projects = useRows('projects')
   const notices = useRows('notices')
   const { pathname } = useLocation()
@@ -29,6 +37,14 @@ export function App() {
   const project = projects.find(item => pathname === `/projects/${item.id}` || item.id === openIssue?.project_id)
   const title = pathname.startsWith('/settings') ? '설정' : pathname === '/search' ? '검색'
     : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
+  const target = () => { const id = selectedId() ?? openIssue?.id; return issues.some(issue => issue.id === id) ? id : undefined }
+  const openPalette = (mode: PaletteMode | undefined) => setPalette(mode && { mode, target: target() })
+  useEffect(() => {
+    // Fetch the palette after first paint so the first Cmd+K opens without a wait.
+    if (!ready) return
+    const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help') }, 1500)
+    return () => clearTimeout(timer)
+  }, [ready])
   const count = notices.filter(notice => notice.resolved_at == null).length
 
   if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
@@ -37,7 +53,7 @@ export function App() {
       <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
       <nav aria-label="메뉴" className="side-links">
         {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="ml-auto font-mono text-brand">{count}</span>}</Link>)}
-        <Link to="/search"><Search />검색</Link>
+        <Link to="/search"><Search />검색<kbd className="kbd ml-auto">/</kbd></Link>
       </nav>
       <div className="side-projects">
         <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings" />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
@@ -60,7 +76,7 @@ export function App() {
           <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
           <Button render={<Link to="/settings" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="설정"><Settings /></Button>
         </div>
-        {ready && <QuickCreate preferredProject={project?.id} onCreated={() => setListVersion(version => version + 1)} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span></Button>} />}
+        {ready && <QuickCreate open={createOpen} onOpenChange={setCreateOpen} preferredProject={project?.id} onCreated={() => setListVersion(version => version + 1)} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span><kbd className="kbd">C</kbd></Button>} />}
       </header>
       <div className="app-content">
         {ready && (!online || pending > 0) && <div className="mb-2 md:hidden"><ConnectionStatus /></div>}
@@ -72,5 +88,10 @@ export function App() {
     </nav>
     <UpdatePrompt />
     <MutationToast />
+    {ready && <Shortcuts paletteOpen={palette !== undefined} target={target} onCreate={() => setCreateOpen(true)} onPalette={openPalette} onHelp={() => setHelp(true)} />}
+    <Suspense fallback={null}>
+      {palette && <CommandPalette mode={palette.mode} target={palette.target} onMode={mode => setPalette({ mode, target: palette.target })} onClose={() => setPalette(undefined)} onCreate={() => setCreateOpen(true)} onHelp={() => setHelp(true)} />}
+      {help && <ShortcutHelp onClose={() => setHelp(false)} />}
+    </Suspense>
   </div>
 }

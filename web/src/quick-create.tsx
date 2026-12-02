@@ -4,16 +4,16 @@ import { User } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { actorChoices, projectChoices, statusChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
+import { select } from './selection'
 import { store, useRows } from './store/hooks'
 import { uuid7, type Status } from './store/model'
 
-export function QuickCreate({ preferredProject, trigger, onCreated }: { preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
+export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const actors = useRows('actors')
   const bots = useRows('bots')
-  const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState('')
   const [assignee, setAssignee] = useState('')
@@ -29,8 +29,9 @@ export function QuickCreate({ preferredProject, trigger, onCreated }: { preferre
     event.preventDefault()
     if (!project || !title.trim() || busy) return
     setBusy(true)
+    const id = uuid7()
     const ok = await store.request('issue.create', {
-      id: uuid7(), title: title.trim(), project_id: project.id, status, assignee_id: actor?.id ?? null,
+      id, title: title.trim(), project_id: project.id, status, assignee_id: actor?.id ?? null,
       ...(bot && !bot.model && model.trim() ? { assign_model: model.trim() } : {}),
       ...(bot && !bot.effort && effort.trim() ? { assign_effort: effort.trim() } : {}),
     })
@@ -42,14 +43,16 @@ export function QuickCreate({ preferredProject, trigger, onCreated }: { preferre
     setStatus('backlog')
     setModel('')
     setEffort('')
-    setOpen(false)
+    onOpenChange(false)
+    // The new issue is the one the next keystroke should act on (assign, move).
+    select(id)
     onCreated()
     if (pathname !== `/projects/${project.id}` && pathname !== '/issues') void navigate({ to: '/issues' })
   }
 
-  return <Sheet title="새 이슈" open={open} onOpenChange={setOpen} trigger={trigger} panelClass="create-sheet" quiet>
+  return <Sheet title="새 이슈" open={open} onOpenChange={onOpenChange} trigger={trigger} panelClass="create-sheet" quiet>
     {project ? <form onSubmit={submit} className="grid gap-4">
-      <input className="field create-title" name="title" aria-label="제목" placeholder="제목" autoComplete="off" required value={title} onChange={event => setTitle(event.target.value)} />
+      <input className="field create-title" name="title" aria-label="제목" placeholder="제목" autoComplete="off" autoFocus required value={title} onChange={event => setTitle(event.target.value)} />
       <div className="flex flex-wrap items-center gap-2">
         <Picker label="상태" choices={statusChoices} selected={status} trigger={<><StatusIcon status={status} />{statuses[status]}</>} onSelect={id => setStatus(id as Status)} />
         <Picker label="담당자" choices={actorChoices(actors)} selected={assignee} trigger={actor ? <ActorName actor={actor} /> : <><User />담당자 없음</>} onSelect={id => { setAssignee(id); setModel(''); setEffort('') }} />
