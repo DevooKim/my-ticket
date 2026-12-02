@@ -223,7 +223,7 @@ select.field option { background: var(--background); }
 .attach-bar { display: flex; align-items: center; gap: 8px; }
 .attach-button { color: var(--muted-foreground); }
 /* Images in descriptions and comments stay small in the timeline; tapping one opens the viewer. */
-.markdown img { display: block; max-width: min(100%, 360px); max-height: 240px; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-md); border: 1px solid var(--hair); cursor: zoom-in; }
+.markdown img { display: block; margin-block: 4px; max-width: min(100%, 360px); max-height: 240px; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-md); border: 1px solid var(--hair); cursor: zoom-in; }
 .markdown img:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .image-viewer { position: fixed; inset: 0; z-index: 51; display: grid; place-items: center; padding: 16px; pointer-events: none; outline: none; }
 .image-viewer img { max-width: 100%; max-height: calc(100dvh - 32px); object-fit: contain; border-radius: 8px; pointer-events: auto; }
