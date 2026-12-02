@@ -186,7 +186,7 @@ func TestSyncEntityLifecycle(t *testing.T) {
 		{"project.update", map[string]any{"id": project, "patch": map[string]any{"push_after_merge": true}}, "projects", "put"},
 		{"project.archive", map[string]any{"id": project}, "projects", "put"},
 		{"project.unarchive", map[string]any{"id": project}, "projects", "put"},
-		{"project.repo.set", map[string]any{"id": repo, "project_id": project, "runner_id": runner, "path": "fake/repo"}, "project_repos", "put"},
+		{"project.repo.set", map[string]any{"id": repo, "project_id": project, "runner_id": runner, "path": "/fake/repo"}, "project_repos", "put"},
 		{"project.repo.remove", map[string]any{"id": repo}, "project_repos", "delete"},
 		{"label.create", map[string]any{"id": label, "name": "Fake", "color": "blue"}, "labels", "put"},
 		{"label.update", map[string]any{"id": label, "patch": map[string]any{"color": "red"}}, "labels", "put"},

@@ -3,6 +3,7 @@ package mutate
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 func editable(kind string) map[string]field {
@@ -204,6 +205,10 @@ func (m *mutation) issueLabel(action string, args object) error {
 }
 
 func (m *mutation) projectRepo(action string, args object) error {
+	// The runner checks out and runs agents in this path, so bots cannot move it.
+	if m.actor != SeedActorID {
+		return rejected("only the human can set repository paths")
+	}
 	id, err := args.takeID("id")
 	if err != nil {
 		return err
@@ -217,6 +222,9 @@ func (m *mutation) projectRepo(action string, args object) error {
 	}
 	if err := requireFields(values, "project_id", "runner_id", "path"); err != nil {
 		return err
+	}
+	if path := values["path"].(string); !strings.HasPrefix(path, "/") || strings.ContainsRune(path, 0) {
+		return rejected("path must be absolute")
 	}
 	if err := m.live("projects", values["project_id"]); err != nil {
 		return err

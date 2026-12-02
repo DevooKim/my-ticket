@@ -60,7 +60,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const getAPIToken = `-- name: GetAPIToken :one
-SELECT id, hash, deleted_at, actor_id FROM api_tokens WHERE id = ?
+SELECT id, hash, deleted_at, actor_id, run_id FROM api_tokens WHERE id = ?
 `
 
 func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) {
@@ -71,6 +71,7 @@ func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) 
 		&i.Hash,
 		&i.DeletedAt,
 		&i.ActorID,
+		&i.RunID,
 	)
 	return i, err
 }

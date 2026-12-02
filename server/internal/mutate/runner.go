@@ -1,0 +1,335 @@
+package mutate
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Failure reasons are shown to the user, so they follow the UI language.
+const (
+	ReasonNoRepo     = "저장소 경로 없음"
+	ReasonNoADE      = "러너에 ADE 없음: "
+	ReasonExited     = "터미널이 mt done 없이 끝남"
+	ReasonRunnerLost = "러너에 실행 정보 없음"
+)
+
+// Job is everything a runner needs to prepare and start a run.
+type Job struct {
+	Run         string
+	IssueID     string
+	Issue       string
+	Title       string
+	Description string
+	ProjectID   string
+	BotID       string
+	ADE         string
+	Model       string
+	Effort      string
+	Attempt     int64
+	Branch      string
+	BaseBranch  string
+	Repo        string
+	Runner      string
+}
+
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// LoadJob reads the job of a run that a runner already owns.
+func LoadJob(ctx context.Context, q querier, run string) (Job, error) {
+	var job Job
+	var number sql.NullInt64
+	var key string
+	var model, effort, branch, base, runner, repo sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT r.id, r.issue_id, r.bot_id, r.ade, r.model, r.effort, r.attempt, r.branch,
+		r.base_branch, r.runner_id, i.number, i.title, i.description, i.project_id, p.key,
+		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL)
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
+		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&job.Run, &job.IssueID, &job.BotID, &job.ADE, &model, &effort,
+		&job.Attempt, &branch, &base, &runner, &number, &job.Title, &job.Description, &job.ProjectID, &key, &repo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return job, rejected("run not found")
+	}
+	if err != nil {
+		return job, fmt.Errorf("read run job: %w", err)
+	}
+	if !number.Valid {
+		return job, rejected("issue has no number")
+	}
+	job.Issue = fmt.Sprintf("%s-%d", key, number.Int64)
+	job.Model, job.Effort, job.Branch, job.BaseBranch = model.String, effort.String, branch.String, base.String
+	job.Runner, job.Repo = runner.String, repo.String
+	return job, nil
+}
+
+// BranchName is the run branch for an issue key (SPEC §8.4).
+func BranchName(issue string) string { return "mt/" + strings.ToLower(issue) }
+
+type AssignInput struct {
+	Run       string
+	Runner    string
+	Tool      string
+	TokenID   string
+	TokenHash []byte
+}
+
+// AssignRun hands a starting run to a runner and mints its run token. A run
+// that cannot be started there fails in the same transaction, and the reason
+// is returned instead of a job.
+func (s *Service) AssignRun(ctx context.Context, in AssignInput) (Job, string, error) {
+	var job Job
+	var reason string
+	err := s.runWrite(ctx, func(m *mutation) error {
+		run, err := m.getRun(in.Run)
+		if err != nil {
+			return err
+		}
+		if run.State != "starting" || run.RunnerID.Valid {
+			return rejected("run is not waiting for a runner")
+		}
+		var repo string
+		err = m.tx.QueryRowContext(m.ctx, `SELECT pr.path FROM project_repos pr JOIN issues i ON i.project_id = pr.project_id
+			WHERE i.id = ? AND pr.runner_id = ? AND pr.deleted_at IS NULL`, run.IssueID, in.Runner).Scan(&repo)
+		if errors.Is(err, sql.ErrNoRows) {
+			reason = ReasonNoRepo
+			if err := m.update("runs", in.Run, map[string]any{"runner_id": in.Runner, "tool": in.Tool}); err != nil {
+				return err
+			}
+			if err := m.fail(in.Run, reason); err != nil {
+				return err
+			}
+			return m.promote()
+		}
+		if err != nil {
+			return fmt.Errorf("read project repository: %w", err)
+		}
+		var parent sql.NullString
+		var key string
+		var number sql.NullInt64
+		var defaultBranch string
+		err = m.tx.QueryRowContext(m.ctx, `SELECT i.parent_id, i.number, p.key, p.default_branch FROM issues i
+			JOIN projects p ON p.id = i.project_id WHERE i.id = ?`, run.IssueID).Scan(&parent, &number, &key, &defaultBranch)
+		if err != nil {
+			return fmt.Errorf("read run issue: %w", err)
+		}
+		if !number.Valid {
+			return rejected("issue has no number")
+		}
+		base := defaultBranch
+		if parent.Valid {
+			// A child builds on its parent's branch when the parent has one.
+			var parentBranch string
+			err := m.tx.QueryRowContext(m.ctx, `SELECT branch FROM runs WHERE issue_id = ? AND branch IS NOT NULL
+				AND deleted_at IS NULL ORDER BY attempt DESC LIMIT 1`, parent.String).Scan(&parentBranch)
+			if err == nil {
+				base = parentBranch
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("read parent branch: %w", err)
+			}
+		}
+		branch := BranchName(fmt.Sprintf("%s-%d", key, number.Int64))
+		if err := m.update("runs", in.Run, map[string]any{
+			"runner_id": in.Runner, "tool": in.Tool, "branch": branch, "base_branch": base,
+		}); err != nil {
+			return err
+		}
+		if err := m.record("runs", in.Run, "put"); err != nil {
+			return err
+		}
+		if err := m.revokeRunTokens(in.Run); err != nil {
+			return err
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO api_tokens (id, hash, actor_id, run_id) VALUES (?, ?, ?, ?)`,
+			in.TokenID, in.TokenHash, run.BotID, in.Run); err != nil {
+			return fmt.Errorf("create run token: %w", err)
+		}
+		job, err = LoadJob(m.ctx, m.tx, in.Run)
+		return err
+	})
+	return job, reason, err
+}
+
+// ReleaseRun returns a starting run to the dispatcher after its runner lost it.
+func (s *Service) ReleaseRun(ctx context.Context, run, runner string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.State != "starting" || current.RunnerID.String != runner {
+			return nil
+		}
+		if err := m.update("runs", run, map[string]any{"runner_id": nil}); err != nil {
+			return err
+		}
+		if err := m.revokeRunTokens(run); err != nil {
+			return err
+		}
+		return m.record("runs", run, "put")
+	})
+}
+
+// FailRun ends an open run with a reason. Ended runs are left alone.
+func (s *Service) FailRun(ctx context.Context, run, reason string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if terminal(current.State) {
+			return nil
+		}
+		if err := m.fail(run, reason); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+}
+
+// RunReport is a runner's report about a run it owns.
+type RunReport struct {
+	Run      string
+	State    string
+	Terminal string
+	Error    string
+}
+
+// ReportRun applies a runner report and returns the run's resulting state.
+func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport) (string, error) {
+	var state string
+	err := s.runWrite(ctx, func(m *mutation) error {
+		run, err := m.getRun(report.Run)
+		if err != nil {
+			return err
+		}
+		if run.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		state = run.State
+		if terminal(run.State) {
+			return nil
+		}
+		if report.Terminal != "" && report.Terminal != run.Terminal.String {
+			if err := m.update("runs", run.ID, map[string]any{"terminal": report.Terminal}); err != nil {
+				return err
+			}
+			if err := m.record("runs", run.ID, "put"); err != nil {
+				return err
+			}
+		}
+		switch report.State {
+		case "":
+		case "running":
+			if run.State == "starting" {
+				if err := m.changeRunState(run.ID, "running"); err != nil {
+					return err
+				}
+			}
+		case "succeeded":
+			if err := m.changeRunState(run.ID, "succeeded"); err != nil {
+				return err
+			}
+		case "failed":
+			if strings.TrimSpace(report.Error) == "" {
+				return rejected("failed report needs a reason")
+			}
+			if err := m.fail(run.ID, report.Error); err != nil {
+				return err
+			}
+		case "exited":
+			switch run.State {
+			case "starting", "running", "waiting", "waiting_children":
+				if err := m.fail(run.ID, ReasonExited); err != nil {
+					return err
+				}
+			}
+		default:
+			return rejected("unknown run report state")
+		}
+		if err := m.promote(); err != nil {
+			return err
+		}
+		current, err := m.getRun(run.ID)
+		state = current.State
+		return err
+	})
+	return state, err
+}
+
+func (m *mutation) fail(run, reason string) error {
+	if err := m.update("runs", run, map[string]any{"error": reason}); err != nil {
+		return err
+	}
+	return m.changeRunState(run, "failed")
+}
+
+func (m *mutation) revokeRunTokens(run string) error {
+	if _, err := m.tx.ExecContext(m.ctx, `UPDATE api_tokens SET deleted_at = ? WHERE run_id = ? AND deleted_at IS NULL`, m.now, run); err != nil {
+		return fmt.Errorf("revoke run tokens: %w", err)
+	}
+	return nil
+}
+
+// CreateRunner adds a runner that authenticates with the given token hash.
+func (s *Service) CreateRunner(ctx context.Context, id, name string, tokenHash []byte) error {
+	if !isID(id) || strings.TrimSpace(name) == "" {
+		return rejected("runner needs an ID and a name")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO runners (id, name, tool, ades, version, token_hash) VALUES (?, ?, '', '[]', '', ?)`,
+			id, strings.TrimSpace(name), tokenHash); err != nil {
+			return fmt.Errorf("create runner: %w", err)
+		}
+		return m.record("runners", id, "put")
+	})
+}
+
+// DeleteRunner removes a runner and invalidates its token.
+func (s *Service) DeleteRunner(ctx context.Context, id string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		if err := m.update("runners", id, map[string]any{"deleted_at": m.now, "token_hash": nil}); err != nil {
+			return err
+		}
+		return m.record("runners", id, "delete")
+	})
+}
+
+// RunnerInfo is what a runner tells the server when it connects.
+type RunnerInfo struct {
+	Tool    string
+	ADEs    []string
+	Version string
+}
+
+// RunnerSeen stamps last_seen_at and, on connect, the runner's tool and ADEs.
+func (s *Service) RunnerSeen(ctx context.Context, id string, info *RunnerInfo) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		values := map[string]any{"last_seen_at": m.now}
+		if info != nil {
+			list := info.ADEs
+			if list == nil {
+				list = []string{}
+			}
+			ades, err := json.Marshal(list)
+			if err != nil {
+				return fmt.Errorf("encode runner ADEs: %w", err)
+			}
+			values["tool"], values["ades"], values["version"] = info.Tool, string(ades), info.Version
+		}
+		if err := m.update("runners", id, values); err != nil {
+			return err
+		}
+		return m.record("runners", id, "put")
+	})
+}
+
+// IsRejected reports whether err is a validation rejection rather than a fault.
+func IsRejected(err error) bool {
+	_, ok := errors.AsType[rejected](err)
+	return ok
+}

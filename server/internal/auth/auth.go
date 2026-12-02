@@ -20,9 +20,18 @@ import (
 )
 
 type contextKey struct{}
+type runnerKey struct{}
 
 // ActorID returns the authenticated actor, or an empty string when unauthenticated.
 func ActorID(ctx context.Context) string { id, _ := ctx.Value(contextKey{}).(string); return id }
+
+// RunnerID returns the runner authenticated on a /api/runner/ route.
+func RunnerID(ctx context.Context) string { id, _ := ctx.Value(runnerKey{}).(string); return id }
+
+// RunnerPath reports routes that accept only runner tokens.
+func RunnerPath(path string) bool {
+	return strings.HasPrefix(path, "/api/runner/") || path == "/api/runner"
+}
 
 type Auth struct {
 	db       *sql.DB
@@ -47,6 +56,13 @@ func (a *Auth) hash(value string) []byte {
 	h.Write([]byte(value))
 	return h.Sum(nil)
 }
+
+// Hash returns the stored form of a token.
+func (a *Auth) Hash(value string) []byte { return a.hash(value) }
+
+// NewSecret returns a random token value.
+func NewSecret() (string, error) { return secret() }
+
 func secret() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -134,6 +150,19 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if RunnerPath(r.URL.Path) {
+			// Runner tokens never act as an actor, and actor credentials never act as a runner.
+			var id string
+			if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
+				_ = a.db.QueryRowContext(r.Context(), `SELECT id FROM runners WHERE token_hash=? AND deleted_at IS NULL`, a.hash(token)).Scan(&id)
+			}
+			if id == "" {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), runnerKey{}, id)))
+			return
+		}
 		var id string
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -161,7 +190,7 @@ func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id FROM api_tokens WHERE deleted_at IS NULL ORDER BY id`)
+		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id FROM api_tokens WHERE deleted_at IS NULL AND actor_id IS NOT NULL AND run_id IS NULL ORDER BY id`)
 		if err != nil {
 			http.Error(w, "internal error", 500)
 			return

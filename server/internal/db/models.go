@@ -30,6 +30,7 @@ type ApiToken struct {
 	Hash      []byte
 	DeletedAt sql.NullString
 	ActorID   sql.NullString
+	RunID     sql.NullString
 }
 
 type Attachment struct {
@@ -207,6 +208,7 @@ type Runner struct {
 	Version    string
 	LastSeenAt sql.NullString
 	DeletedAt  sql.NullString
+	TokenHash  []byte
 }
 
 type Session struct {

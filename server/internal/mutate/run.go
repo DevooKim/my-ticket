@@ -118,6 +118,9 @@ func (m *mutation) changeRunState(id, state string) error {
 	}
 	if terminal(state) {
 		values["ended_at"] = m.now
+		if err := m.revokeRunTokens(id); err != nil {
+			return err
+		}
 	}
 	if err := m.update("runs", id, values); err != nil {
 		return err
