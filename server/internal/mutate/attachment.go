@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 // Uploads attach to the issue first; the comment that quotes the image claims it afterwards.
@@ -57,6 +58,19 @@ func (m *mutation) dropAttachments(issueID, commentID string) error {
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("list attachments: %w", err)
 	}
+	if commentID != "" {
+		// A file this comment quotes may belong to an earlier comment that is
+		// already gone; it goes too once nothing else quotes it.
+		quotedHere, err := m.quotedBy(issueID, commentID)
+		if err != nil {
+			return err
+		}
+		for _, id := range quotedHere {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
 	for _, id := range ids {
 		if commentID != "" {
 			quoted, err := m.quoted(issueID, commentID, id)
@@ -75,6 +89,26 @@ func (m *mutation) dropAttachments(issueID, commentID string) error {
 		}
 	}
 	return nil
+}
+
+// quotedBy lists the live files of the issue that a comment's body quotes.
+func (m *mutation) quotedBy(issueID, commentID string) ([]string, error) {
+	var body string
+	if err := m.tx.QueryRowContext(m.ctx, "SELECT body FROM comments WHERE id = ?", commentID).Scan(&body); err != nil {
+		return nil, fmt.Errorf("read comment body: %w", err)
+	}
+	var ids []string
+	for _, match := range attachmentRef.FindAllStringSubmatch(body, -1) {
+		var live bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ? AND issue_id = ? AND deleted_at IS NULL)`,
+			match[1], issueID).Scan(&live); err != nil {
+			return nil, fmt.Errorf("check quoted attachment: %w", err)
+		}
+		if live && !slices.Contains(ids, match[1]) {
+			ids = append(ids, match[1])
+		}
+	}
+	return ids, nil
 }
 
 func (m *mutation) quoted(issueID, exceptComment, attachmentID string) (bool, error) {
