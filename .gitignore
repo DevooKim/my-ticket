@@ -5,6 +5,7 @@
 !.env.example
 /bin/
 /data/
+/mac/target/
 /server/web/static/dist/
 node_modules/
 /web/dist/

@@ -1,4 +1,4 @@
-.PHONY: dev test lint build check gen docker
+.PHONY: dev test lint build check gen docker mac-check
 
 PORT ?= 8080
 WEB_PORT ?= 5173
@@ -36,6 +36,12 @@ gen:
 	mkdir -p bin
 	cd server && go run ./cmd/my-ticket -openapi > ../bin/openapi.json
 	cd web && pnpm exec openapi-typescript ../bin/openapi.json -o src/generated/api.ts
+
+# Not part of `check`: needs a Rust toolchain and macOS. Run it when touching mac/.
+mac-check:
+	cd mac && cargo fmt --check
+	cd mac && cargo clippy --all-targets -- -D warnings
+	cd mac && cargo test
 
 docker:
 	DOCKER_DEFAULT_PLATFORM="$(PLATFORM)" docker buildx build --load -t "$(IMAGE)" .
