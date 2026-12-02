@@ -211,7 +211,7 @@ my-ticket/
 
 ### 6.3 처음 넣어 두는 값
 
-`actors`에 나, 봇 `claude-opus`(ADE `claude`, 모델 `opus`, effort 자율, worker, 범위 `commit`). 설정 `max_running = 2`. 프로젝트는 없다.
+`actors`에 나, 봇 `claude-opus`(ADE `claude`, 모델 `opus`, effort 자율, worker, 범위 `commit`), 봇 `orchestrator`(`claude-opus`와 같고 역할 orchestrator, 지시문은 §9의 절차). 설정 `max_running = 2`. 프로젝트는 없다. 이미 동기화한 기기도 받도록 마이그레이션이 넣은 봇은 변경 기록에도 적는다.
 
 ## 7. 동기화
 
@@ -324,6 +324,7 @@ queued → starting → running ⇄ waiting(질문 대기)
 ```
 
 - `waiting`, `waiting_children`, `reviewing`은 동시 실행 수에 넣지 않는다.
+- 역할이 `orchestrator`인 봇이 턴을 끝내고 멈췄을 때 끝나지 않은(`done`, `canceled`가 아닌) 하위 이슈가 있으면 알림 없이 `waiting_children`이 된다. 하위 이슈 소식이 터미널에 전달되면 `running`으로 돌아간다. 실행 수 제한을 기다리지 않는다. `waiting_children`에서 에이전트가 `mt ask`나 `mt done`을 부르면 일하는 중이므로 먼저 `running`으로 돌린다.
 - 완료 단계가 `review`가 아니면 `reviewing`을 건너뛴다.
 - 범위가 `deploy`인 봇의 실행은 승인되면 `reviewing → running`으로 돌아가 봇이 머지한다. 그 실행의 다음 `mt done`은 `finishing`으로 간다(§8.6).
 - 터미널이 `mt done` 없이 끝나면 `failed`다.
@@ -433,11 +434,13 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `mt fail "이유"` | 실패로 끝 |
 | `mt approve KEY` / `mt rework KEY "의견"` | 확인자인 봇이 하위 이슈를 승인하거나 돌려보낸다 |
 | `mt answer KEY "답"` | 확인자인 봇이 하위 이슈의 질문에 답한다 |
+
+`mt approve|rework|answer`는 `POST /api/v1/issues/{key}/approve|rework|answer`를 부른다. `answer`는 그 이슈의 마지막 실행에 답한다.
 | `mt skill` | 에이전트용 사용 설명서 출력 |
 | `mt runner register\|start\|install\|status` | 러너 |
 
 - `mt`는 **현재 폴더가 속한 워크트리**로 실행을 찾는다. 러너가 상태 폴더에 워크트리와 실행의 짝을 적어 둔다. 그래서 에이전트에게 환경 변수를 넘기지 않는다.
-- 실행 안에서 쓰는 토큰은 그 봇의 이름으로 행동한다.
+- 실행 안에서 쓰는 토큰은 그 봇의 이름으로 행동한다. 실행의 워크트리 안에서는 `mt issue`, `mt comment`, `mt bot list`, `mt approve|rework|answer`도 `mt login` 대신 그 실행의 토큰을 쓴다. 그래서 봇이 만든 하위 이슈의 작성자와 확인자가 그 봇이 된다.
 
 **첫 메시지**(러너가 조립한다): 이슈 번호와 제목, 설명, 댓글, 부모 이슈 요약, 봇의 `instructions`, 어디까지 할지(§8.6), 그리고 고정 규칙.
 
@@ -484,13 +487,19 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 3. 오케스트레이터가 턴을 끝내면 실행은 `waiting_children`이 된다.
 4. 하위 이슈는 §8.2 규칙대로 시작한다. 각자의 브랜치는 상위 이슈의 브랜치(`mt/lib-16`)에서 갈라진다.
 5. 하위 이슈가 `mt done`을 부르면 `in_review`가 되고, 확인자가 오케스트레이터이므로 서버가 그 소식을 오케스트레이터 터미널로 전달한다. 실패와 질문도 전달한다.
+   - 확인자가 봇인 하위 이슈는 프로젝트의 완료 단계와 상관없이 `reviewing`에서 그 봇을 기다린다.
+   - 소식은 확인함 항목(`notices`) 대신 `run_news`(동기화 안 함)에 쌓이고, 러너가 터미널에 넣었다고 알려야 전달된 것으로 본다. 받는 쪽은 확인자 봇의 상위 이슈 실행(끝나지 않은 것)이다. `running`이나 `waiting_children`일 때만 보내고, 나에게 질문하고 기다리는 동안(`waiting`)에는 답을 받은 뒤에 보낸다.
+   - 문구: "하위 이슈 LIB-17 확인 필요: <요약>"(브랜치, `mt approve`/`mt rework` 안내), "… 질문: <질문>"(`mt answer` 안내), "… 실패: <이유>"(닫고 새 하위 이슈를 만들거나 `mt ask`), "… 터미널에서 확인 필요"(사람이 그 터미널에서 답해야 하므로 `mt ask`로 알린다).
+   - 마지막으로 열려 있던 하위 이슈가 `done`이나 `canceled`가 되면 "하위 이슈가 모두 끝났다. 전체를 점검하고 `mt done --summary`를 부른다."를 보낸다. 승인 뒤의 머지는 오케스트레이터가 턴을 끝낸 뒤에 끝나기 때문이다.
 6. 오케스트레이터가 결과를 보고 `mt approve` 또는 `mt rework`를 한다. 승인하면 하위 브랜치가 상위 브랜치로 합쳐진다.
+   - 상위 브랜치에서 갈라진 하위 이슈는 러너가 상위 이슈의 워크트리에서 머지만 한다. 테스트 명령, push, 배포는 하지 않고 봇의 범위가 `deploy`여도 러너가 머지한다. 그 일은 상위 이슈의 완료 단계가 한다.
 7. 하위 이슈가 모두 `done`이면 오케스트레이터가 전체를 점검하고 `mt done`을 부른다. 상위 이슈는 프로젝트의 완료 단계를 따른다. 기본이면 내 확인함으로 온다.
 
 규칙:
 
 - 하위 이슈의 질문은 먼저 오케스트레이터에게 간다. 오케스트레이터가 `mt answer`로 답하고, 답하지 못하면 자기 실행에서 `mt ask`로 나에게 묻는다.
-- 상위 실행을 취소하면 돌고 있는 하위 실행도 취소한다.
+- 상위 실행을 취소하면 돌고 있는 하위 실행도 취소한다(끝나지 않은 하위 실행 모두).
+- 오케스트레이터의 `mt done`은 끝나지 않은 하위 이슈가 있으면 거절한다.
 - 오케스트레이터는 코드를 직접 고치지 않는다. 고칠 것이 있으면 하위 이슈를 만들거나 돌려보낸다.
 - 하위 이슈의 하위 이슈는 만들지 않는다(깊이 1).
 - `orchestrator` 봇의 `instructions`에 위 절차를 적어 둔다.
