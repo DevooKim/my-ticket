@@ -95,3 +95,35 @@ func TestBotCannotTakeOverReview(t *testing.T) {
 		t.Fatalf("person could not set the reviewer: %s", got)
 	}
 }
+
+// A bot reviews its sub-issues only to merge them into its parent's branch. A
+// sub-issue under an issue that never ran branched from the default branch,
+// so approving it would merge into that branch without the person.
+func TestBotApprovesOnlyIntoTheParentBranch(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	bot := f.botToken()
+	top, child := newID(t), newID(t)
+	f.mutate("issue.create", map[string]any{"id": top, "project_id": f.project, "title": "Top"})
+	if res := f.mutateAs(bot, "issue.create", map[string]any{"id": child, "project_id": f.project, "title": "Child", "parent_id": top}); !res.OK {
+		t.Fatalf("create child: %+v", res)
+	}
+	run := newID(t)
+	if _, err := f.conn.Exec(`INSERT INTO runs (id, issue_id, bot_id, state, ade, branch, base_branch) VALUES (?, ?, ?, 'reviewing', 'claude', 'mt/test-2', 'main')`,
+		run, child, seedBot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.conn.Exec(`UPDATE issues SET status = 'in_review' WHERE id = ?`, child); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.mutateAs(bot, "issue.approve", map[string]any{"id": child}); res.OK {
+		t.Errorf("bot approved a merge into the default branch: %+v", res)
+	}
+	if state := f.run(child).State; state != "reviewing" {
+		t.Fatalf("run %s", state)
+	}
+	// The person may still step in.
+	f.mutate("issue.approve", map[string]any{"id": child})
+	if state := f.run(child).State; state != "finishing" {
+		t.Fatalf("run after the person approved: %s", state)
+	}
+}

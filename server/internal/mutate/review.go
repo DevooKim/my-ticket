@@ -149,6 +149,18 @@ func (m *mutation) review(action string, args object) error {
 	if run.State != "reviewing" {
 		return rejected("issue is not waiting for review")
 	}
+	if action == "approve" && who != SeedActorID {
+		// A bot's approval only merges a sub-issue back into the parent's
+		// branch; anything that would reach the base branch is the person's.
+		var child bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+intoParent+` FROM runs r JOIN issues i ON i.id = r.issue_id
+			WHERE r.id = ?`, run.ID).Scan(&child); err != nil {
+			return fmt.Errorf("read run base: %w", err)
+		}
+		if !child {
+			return rejected("only the human can approve a merge into the base branch")
+		}
+	}
 	if action == "approve" {
 		var pull bool
 		var number sql.NullInt64
