@@ -72,7 +72,8 @@ func canTransition(from, to string) bool {
 	case "running":
 		return to == "waiting" || to == "waiting_children" || to == "reviewing" || to == "finishing"
 	case "reviewing":
-		return to == "finishing"
+		// A scope `deploy` bot goes back to work to merge by itself once approved.
+		return to == "finishing" || to == "running"
 	case "finishing":
 		return to == "succeeded"
 	}
@@ -97,11 +98,11 @@ func (m *mutation) changeRunState(id, state string) error {
 		}
 	}
 	if run.State == "running" && (state == "reviewing" || state == "finishing") {
-		var finish string
-		if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?`, run.IssueID).Scan(&finish); err != nil {
-			return fmt.Errorf("read run finish mode: %w", err)
+		want, err := m.doneState(run.ID)
+		if err != nil {
+			return err
 		}
-		if (finish == "review") != (state == "reviewing") {
+		if state != want {
 			return rejected("run state does not match project finish mode")
 		}
 	}
@@ -136,6 +137,22 @@ func (m *mutation) changeRunState(id, state string) error {
 		return m.patchIssue(run.IssueID, map[string]any{"status": issueStatus})
 	}
 	return nil
+}
+
+// doneState is where a run goes when its agent calls mt done: a review
+// project waits for the reviewer, unless the reviewer already approved this
+// run of a scope `deploy` bot, which has now merged by itself (SPEC §8.6).
+func (m *mutation) doneState(run string) (string, error) {
+	var finish string
+	var approved bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish, EXISTS (SELECT 1 FROM run_approvals a WHERE a.run_id = r.id)
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&finish, &approved); err != nil {
+		return "", fmt.Errorf("read run finish mode: %w", err)
+	}
+	if finish == "review" && !approved {
+		return "reviewing", nil
+	}
+	return "finishing", nil
 }
 
 // runNotices keeps the inbox in step with a run state change: an item lasts

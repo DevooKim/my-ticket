@@ -402,19 +402,26 @@ export interface components {
              * @example https://example.com/api/schemas/Brief.json
              */
             readonly $schema?: string;
+            approved?: boolean;
             /** Format: int64 */
             attempt: number;
+            base_branch?: string;
             bot: string;
+            branch?: string;
             comments: components["schemas"]["Comment"][] | null;
+            deploy_cmd?: string;
             feedback?: string;
             finish: string;
             instructions: string;
             issue: components["schemas"]["Issue"];
             parent?: components["schemas"]["Issue"];
             previous?: components["schemas"]["Attempt"];
+            push_after_merge: boolean;
+            repo?: string;
             role: string;
             scope: string;
             siblings: components["schemas"]["Issue"][] | null;
+            test_cmd?: string;
         };
         Change: {
             actor_id: string | null;

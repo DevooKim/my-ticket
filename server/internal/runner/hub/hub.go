@@ -67,6 +67,8 @@ type session struct {
 	// answered holds answer events sent on this connection; the runner
 	// confirms each one, and a new connection sends unconfirmed ones again.
 	answered map[string]bool
+	// approved holds approvals sent on this connection, confirmed the same way.
+	approved map[string]bool
 	seen     time.Time
 }
 
@@ -166,6 +168,28 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		}
 		if err := s.send(runner.Message{T: runner.TypeDeliver, Run: a.Run, Body: brief.Answer(a.Body), Event: a.Event}); err != nil {
 			h.Log.WarnContext(ctx, "deliver answer to runner", "run", a.Run, "error", err)
+		}
+	}
+	approvals, err := mutate.PendingApprovals(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, run := range approvals {
+		s.mu.Lock()
+		due := s.live[run] && !s.approved[run]
+		if due {
+			s.approved[run] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		job, err := mutate.LoadJob(ctx, h.conn, run)
+		if err != nil {
+			return err
+		}
+		if err := s.send(runner.Message{T: runner.TypeApprove, Run: run, Job: wireJob(job)}); err != nil {
+			h.Log.WarnContext(ctx, "deliver approval to runner", "run", run, "error", err)
 		}
 	}
 	rows, err := h.conn.QueryContext(ctx, `SELECT id, state FROM runs WHERE runner_id = ? AND deleted_at IS NULL
@@ -368,7 +392,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -467,6 +491,18 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	case runner.TypeDelivered:
 		err := h.service.AnswerDelivered(ctx, s.runner, msg.Run, msg.Event)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
+	case runner.TypeApproved:
+		err := h.service.ApprovalDelivered(ctx, s.runner, msg.Run, msg.Terminal)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
+	case runner.TypeOutput:
+		err := h.service.RunnerOutput(ctx, s.runner, msg.Run, msg.Body)
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}

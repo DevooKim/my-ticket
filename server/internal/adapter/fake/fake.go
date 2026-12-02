@@ -14,6 +14,7 @@ import (
 type terminal struct {
 	job       adapter.Job
 	alive     bool
+	removed   bool
 	delivered []string
 	events    chan adapter.Event
 	done      chan struct{}
@@ -82,6 +83,18 @@ func (a *Adapter) Cancel(_ context.Context, address string) error {
 	return nil
 }
 
+// Remove marks the ended terminals of an issue removed; they stay listed.
+func (a *Adapter) Remove(_ context.Context, issue string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, t := range a.terminals {
+		if t.job.Issue == issue && !t.alive {
+			t.removed = true
+		}
+	}
+	return nil
+}
+
 func (a *Adapter) Watch(ctx context.Context, _, address string) (<-chan adapter.Event, error) {
 	a.mu.Lock()
 	t, ok := a.terminals[address]
@@ -141,6 +154,7 @@ type Terminal struct {
 	Address   string
 	Job       adapter.Job
 	Alive     bool
+	Removed   bool
 	Delivered []string
 }
 
@@ -150,7 +164,7 @@ func (a *Adapter) Terminals() []Terminal {
 	defer a.mu.Unlock()
 	out := make([]Terminal, 0, len(a.terminals))
 	for address, t := range a.terminals {
-		out = append(out, Terminal{Address: address, Job: t.job, Alive: t.alive, Delivered: append([]string(nil), t.delivered...)})
+		out = append(out, Terminal{Address: address, Job: t.job, Alive: t.alive, Removed: t.removed, Delivered: append([]string(nil), t.delivered...)})
 	}
 	return out
 }

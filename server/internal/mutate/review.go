@@ -1,6 +1,7 @@
 package mutate
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -74,11 +75,24 @@ func (m *mutation) review(action string, args object) error {
 		return rejected("issue is not waiting for review")
 	}
 	if action == "approve" {
-		// The runner merges (SPEC §8.6). The merge is not an agent, so it does
-		// not wait for a free run slot.
+		// The agent or the runner merges at once, without waiting for a free
+		// run slot: the agent is already in its terminal, and the runner's
+		// merge is not an agent.
 		m.skipSlots = true
 		defer func() { m.skipSlots = false }()
-		return m.changeRunState(run.ID, "finishing")
+		var scope string
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT scope FROM bots WHERE actor_id = ?`, run.BotID).Scan(&scope); err != nil {
+			return fmt.Errorf("read bot scope: %w", err)
+		}
+		if scope != "deploy" {
+			return m.changeRunState(run.ID, "finishing")
+		}
+		// A scope `deploy` bot merges by itself (SPEC §8.6). The runner types
+		// "승인됨" into its terminal, or starts a new one when it is gone.
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_approvals (run_id, approved_at) VALUES (?, ?)`, run.ID, m.now); err != nil {
+			return fmt.Errorf("record approval: %w", err)
+		}
+		return m.changeRunState(run.ID, "running")
 	}
 	// The next attempt takes over the live terminal (or starts a new one
 	// with the summary and the feedback), on the same branch and worktree.
@@ -135,4 +149,56 @@ func (m *mutation) retry(id string) error {
 		return rejected("issue cannot start a run")
 	}
 	return nil
+}
+
+// PendingApprovals lists approved runs of a runner whose "승인됨" has not
+// reached the bot's terminal yet.
+func PendingApprovals(ctx context.Context, q rowsQuerier, runner string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT a.run_id FROM run_approvals a JOIN runs r ON r.id = a.run_id
+		WHERE r.runner_id = ? AND r.state = 'running' AND r.deleted_at IS NULL AND a.delivered_at IS NULL
+		ORDER BY a.approved_at, a.run_id`, runner)
+	if err != nil {
+		return nil, fmt.Errorf("read pending approvals: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var run string
+		if err := rows.Scan(&run); err != nil {
+			return nil, fmt.Errorf("scan pending approval: %w", err)
+		}
+		out = append(out, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending approvals: %w", err)
+	}
+	return out, nil
+}
+
+// ApprovalDelivered records that "승인됨" reached the bot, in the terminal it
+// had or in a new one the runner started.
+func (s *Service) ApprovalDelivered(ctx context.Context, runner, run, terminalAddress string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_approvals SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL`, m.now, run); err != nil {
+			return fmt.Errorf("record delivered approval: %w", err)
+		}
+		// New input from a person earns the agent a fresh reminder.
+		if _, err := m.tx.ExecContext(m.ctx, `DELETE FROM run_nudges WHERE run_id = ?`, run); err != nil {
+			return fmt.Errorf("reset idle reminder: %w", err)
+		}
+		if terminal(current.State) || terminalAddress == "" || terminalAddress == current.Terminal.String {
+			return nil
+		}
+		if err := m.update("runs", run, map[string]any{"terminal": terminalAddress}); err != nil {
+			return err
+		}
+		return m.record("runs", run, "put")
+	})
 }

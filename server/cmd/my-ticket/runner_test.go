@@ -233,7 +233,7 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		IdleAfter: idleAfter,
 	}
 	if finished != nil {
-		r.Finish = func(_ context.Context, job runner.Job, worktree string) error {
+		r.Finish = func(_ context.Context, job runner.Job, worktree string, _ func(string)) error {
 			finished <- finishCall{job, worktree}
 			return nil
 		}

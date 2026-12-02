@@ -22,14 +22,17 @@ type rowsQuerier interface {
 func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, error) {
 	var b brief.Brief
 	var issueID, projectID, key string
-	var parent, feedback sql.NullString
+	var parent, feedback, testCmd, deployCmd, branch, base, repo sql.NullString
 	var number sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
-		i.project_id, p.key, p.finish, a.name, b.role, b.scope, b.instructions
+		i.project_id, p.key, p.finish, p.test_cmd, p.deploy_cmd, p.push_after_merge, r.branch, r.base_branch,
+		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
+		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &feedback, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
-		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &b.Bot, &b.Role, &b.Scope, &b.Instructions)
+		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &testCmd, &deployCmd, &b.Push, &branch, &base, &repo,
+		&b.Approved, &b.Bot, &b.Role, &b.Scope, &b.Instructions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rejected("run not found")
 	}
@@ -41,6 +44,8 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	}
 	b.Issue.Key = fmt.Sprintf("%s-%d", key, number.Int64)
 	b.Feedback = feedback.String
+	b.TestCmd, b.DeployCmd = strings.TrimSpace(testCmd.String), strings.TrimSpace(deployCmd.String)
+	b.Branch, b.Base, b.Repo = branch.String, base.String, repo.String
 	var prev brief.Attempt
 	var summary, reason sql.NullString
 	err = q.QueryRowContext(ctx, `SELECT attempt, state, summary, error FROM runs WHERE issue_id = ? AND attempt < ?
@@ -195,14 +200,8 @@ func (s *Service) AgentDone(ctx context.Context, run, summary string) (string, e
 		if state != "running" {
 			return rejected("run is " + state + ", not running")
 		}
-		var finish string
-		if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish FROM runs r JOIN issues i ON i.id = r.issue_id
-			JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&finish); err != nil {
-			return fmt.Errorf("read run finish mode: %w", err)
-		}
-		next = "finishing"
-		if finish == "review" {
-			next = "reviewing"
+		if next, err = m.doneState(run); err != nil {
+			return err
 		}
 		if err := m.update("runs", run, map[string]any{"summary": summary}); err != nil {
 			return err
@@ -399,6 +398,19 @@ func (s *Service) AgentBrief(ctx context.Context, run string) (brief.Brief, erro
 
 // RunnerError records a runner problem with an open run in its history.
 func (s *Service) RunnerError(ctx context.Context, runner, run, message string) error {
+	return s.runnerEvent(ctx, runner, run, "error", message)
+}
+
+// RunnerOutput records what the runner's finish steps (test, merge, push,
+// deploy) printed in the run's history.
+func (s *Service) RunnerOutput(ctx context.Context, runner, run, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return rejected("output is required")
+	}
+	return s.runnerEvent(ctx, runner, run, "action", body)
+}
+
+func (s *Service) runnerEvent(ctx context.Context, runner, run, kind, message string) error {
 	return s.runWrite(ctx, func(m *mutation) error {
 		current, err := m.getRun(run)
 		if err != nil {
@@ -410,6 +422,6 @@ func (s *Service) RunnerError(ctx context.Context, runner, run, message string) 
 		if terminal(current.State) {
 			return nil
 		}
-		return m.appendRunEvent(run, "error", message)
+		return m.appendRunEvent(run, kind, message)
 	})
 }

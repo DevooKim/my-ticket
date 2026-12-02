@@ -216,6 +216,31 @@ func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
 	return nil
 }
 
+// Remove deletes the finished terminals of an issue. Only terminals this
+// app started carry both labels; live ones are left alone.
+func (a *Adapter) Remove(ctx context.Context, issue string) error {
+	out, err := a.call(ctx, "ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue="+issue)
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Terminals []terminalInfo `json:"terminals"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return fmt.Errorf("hc ls: unexpected output %q", clip(string(out), 200))
+	}
+	var failed []error
+	for _, t := range list.Terminals {
+		if t.State == "live" || t.Address == "" {
+			continue
+		}
+		if _, err := a.call(ctx, "rm", "--json", "--", t.Address); err != nil && !gone(err) {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
 func (a *Adapter) takePending(terminal string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

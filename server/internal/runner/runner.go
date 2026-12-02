@@ -17,23 +17,6 @@ import (
 	"my-ticket/server/internal/brief"
 )
 
-// FinishFunc runs the finish steps (test, merge, deploy) of a run in its worktree.
-type FinishFunc func(ctx context.Context, job Job, worktree string) error
-
-// NotImplementedFinish fails honestly until the finish steps exist (MY-46).
-func NotImplementedFinish(context.Context, Job, string) error {
-	return errors.New("머지 단계 미구현")
-}
-
-// ReviewFinish merges an approved run (finish `review`, SPEC §8.6). The
-// merge and deploy finish modes come with MY-46.
-func ReviewFinish(ctx context.Context, job Job, worktree string) error {
-	if job.Brief.Finish != "review" {
-		return NotImplementedFinish(ctx, job, worktree)
-	}
-	return Merge(ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
-}
-
 // Runner holds one runner's settings. Zero durations take the SPEC defaults.
 type Runner struct {
 	URL     string
@@ -56,6 +39,14 @@ type Runner struct {
 	// of it (30s), so a pause between steps is not taken for a stop.
 	IdleAfter  time.Duration
 	HTTPClient *http.Client
+
+	mu sync.Mutex
+	// live is the connected session, which finish steps report through
+	// when they end after a reconnect.
+	live *session
+	// finishing holds runs whose finish steps are under way, so a finish
+	// sent again after a reconnect does not run them twice at once.
+	finishing map[string]bool
 }
 
 func (r *Runner) defaults() {
@@ -78,7 +69,7 @@ func (r *Runner) defaults() {
 		r.Log = slog.Default()
 	}
 	if r.Finish == nil {
-		r.Finish = ReviewFinish
+		r.Finish = Finish
 	}
 }
 
@@ -121,8 +112,10 @@ func (r *Runner) Run(ctx context.Context) error {
 }
 
 type session struct {
-	r       *Runner
-	ws      *websocket.Conn
+	r  *Runner
+	ws *websocket.Conn
+	// base outlives the connection; finish steps run under it.
+	base    context.Context
 	ctx     context.Context
 	mu      sync.Mutex
 	watches map[string]context.CancelFunc
@@ -148,7 +141,17 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	ws.SetReadLimit(1 << 20)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &session{r: r, ws: ws, ctx: sctx, watches: map[string]context.CancelFunc{}}
+	s := &session{r: r, ws: ws, base: ctx, ctx: sctx, watches: map[string]context.CancelFunc{}}
+	r.mu.Lock()
+	r.live = s
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		if r.live == s {
+			r.live = nil
+		}
+		r.mu.Unlock()
+	}()
 
 	files, err := r.State.List()
 	if err != nil {
@@ -209,6 +212,19 @@ func (s *session) report(msg Message) {
 	}
 }
 
+// report sends through whichever session is connected now. Without one the
+// message is lost; the next hello and the server's finish recover from that.
+func (r *Runner) report(msg Message) {
+	r.mu.Lock()
+	s := r.live
+	r.mu.Unlock()
+	if s == nil {
+		r.Log.Warn("report to server: not connected", "run", msg.Run, "type", msg.T)
+		return
+	}
+	s.report(msg)
+}
+
 func (s *session) handle(msg Message) {
 	switch msg.T {
 	case TypePong:
@@ -228,6 +244,12 @@ func (s *session) handle(msg Message) {
 			return
 		}
 		s.finish(*msg.Job)
+	case TypeApprove:
+		if !validJob(msg.Job) {
+			s.r.Log.Warn("ignore invalid approve")
+			return
+		}
+		s.approve(*msg.Job)
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:
@@ -477,21 +499,101 @@ func (s *session) deliver(run, body, event string) {
 	}
 }
 
+// finish ends the agent's part and runs the finish steps in the background:
+// a test or deploy command may take minutes, and the socket must keep
+// serving other runs meanwhile.
 func (s *session) finish(job Job) {
-	// The agent's part is over; its terminal must not touch the worktree
-	// while it is merged and removed.
+	r := s.r
+	r.mu.Lock()
+	if r.finishing == nil {
+		r.finishing = map[string]bool{}
+	}
+	busy := r.finishing[job.Run]
+	r.finishing[job.Run] = true
+	r.mu.Unlock()
+	if busy {
+		return
+	}
+	// Its terminal must not touch the worktree while it is merged and removed.
 	s.unwatch(job.Run)
-	if file, err := s.r.State.Load(job.Run); err == nil && file.Terminal != "" {
-		if err := s.r.Adapter.Cancel(s.ctx, file.Terminal); err != nil {
-			s.r.Log.Warn("cancel terminal", "run", job.Run, "error", err)
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			delete(r.finishing, job.Run)
+			r.mu.Unlock()
+		}()
+		ctx := s.base
+		if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" {
+			if err := r.Adapter.Cancel(ctx, file.Terminal); err != nil {
+				r.Log.Warn("cancel terminal", "run", job.Run, "error", err)
+			}
+		}
+		output := func(body string) { r.report(Message{T: TypeOutput, Run: job.Run, Body: body}) }
+		if err := r.Finish(ctx, job, r.State.Worktree(job.Issue), output); err != nil {
+			r.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
+		} else {
+			// Done issues keep no terminals; a failed or canceled one stays
+			// until then so its screen can be read.
+			if err := r.Adapter.Remove(ctx, job.Issue); err != nil {
+				r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
+			}
+			r.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+		}
+		if err := r.State.Remove(job.Run); err != nil {
+			r.Log.Warn("remove run file", "run", job.Run, "error", err)
+		}
+	}()
+}
+
+// approve hands an approval to a scope `deploy` bot, which merges by itself
+// (SPEC §8.6): "승인됨" goes into its terminal, or a new terminal starts in
+// the same worktree with the approval in its first message.
+func (s *session) approve(job Job) {
+	r := s.r
+	file, err := r.State.Load(job.Run)
+	if err != nil {
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "러너에 실행 정보 없음"})
+		return
+	}
+	if file.Terminal != "" && r.Adapter.Adopt(s.ctx, file.Terminal, job.Run) == nil {
+		if err := r.Adapter.Deliver(s.ctx, file.Terminal, brief.Approval(job.Brief)); err != nil {
+			// The server sends it again on the next connection.
+			s.report(Message{T: TypeError, Run: job.Run, Error: "전달 실패: " + err.Error()})
+			return
+		}
+		s.report(Message{T: TypeApproved, Run: job.Run, Terminal: file.Terminal})
+		return
+	}
+	s.unwatch(job.Run)
+	if file.Terminal != "" {
+		// Its name must be free for the new terminal.
+		if err := r.Adapter.Cancel(s.ctx, file.Terminal); err != nil {
+			r.Log.Warn("cancel previous terminal", "run", job.Run, "error", err)
 		}
 	}
-	if err := s.r.Finish(s.ctx, job, s.r.State.Worktree(job.Issue)); err != nil {
-		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
-	} else {
-		s.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+	fail := func(reason string) {
+		if err := r.State.Remove(job.Run); err != nil {
+			r.Log.Warn("remove run file", "run", job.Run, "error", err)
+		}
+		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
 	}
-	if err := s.r.State.Remove(job.Run); err != nil {
-		s.r.Log.Warn("remove run file", "run", job.Run, "error", err)
+	if reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch); reason != "" {
+		fail(reason)
+		return
 	}
+	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
+		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort,
+		Attempt: job.Attempt, Worktree: file.Worktree, Message: FirstMessage(job),
+	})
+	if err != nil {
+		fail("실행 도구 시작 실패: " + err.Error())
+		return
+	}
+	file.Terminal = terminal
+	if err := r.State.Save(file); err != nil {
+		r.Log.Warn("save terminal", "run", job.Run, "error", err)
+	}
+	r.Log.Info("approved run restarted", "run", job.Run, "issue", job.Issue, "terminal", terminal)
+	s.report(Message{T: TypeApproved, Run: job.Run, Terminal: terminal})
+	s.watch(job.Run, terminal, true)
 }

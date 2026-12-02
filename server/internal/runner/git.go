@@ -111,6 +111,13 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 // and the worktree stays. It never pushes and never switches the branch of
 // a checkout.
 func Merge(ctx context.Context, repo, worktree, branch, base string) error {
+	return mergeThen(ctx, repo, worktree, branch, base, nil)
+}
+
+// mergeThen merges like Merge and runs after in the checkout that received
+// the merge, before a temporary one is removed. The run worktree and branch
+// are removed even when after fails: the branch is merged by then.
+func mergeThen(ctx context.Context, repo, worktree, branch, base string, after func(dir string) error) error {
 	if branch == "" || base == "" {
 		return errors.New("브랜치 정보 없음")
 	}
@@ -139,13 +146,14 @@ func Merge(ctx context.Context, repo, worktree, branch, base string) error {
 		}
 		return fmt.Errorf("머지 실패: %w", err)
 	}
-	if _, err := git(ctx, repo, "worktree", "remove", "--force", worktree); err != nil {
-		return fmt.Errorf("머지했지만 워크트리 정리 실패: %w", err)
+	var failed error
+	if after != nil {
+		failed = after(target)
 	}
-	if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
-		return fmt.Errorf("머지했지만 브랜치 정리 실패: %w", err)
+	if err := cleanup(ctx, repo, worktree, branch); err != nil {
+		return errors.Join(failed, err)
 	}
-	return nil
+	return failed
 }
 
 // baseCheckout finds the checkout that has base checked out, other than the

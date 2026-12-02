@@ -202,3 +202,23 @@ func TestWebSocketURL(t *testing.T) {
 		t.Fatal("accepted ftp")
 	}
 }
+
+func TestTail(t *testing.T) {
+	tests := []struct {
+		name, out string
+		lines, size int
+		want        string
+	}{
+		{"short", "a\nb\n", 5, 100, "a\nb"},
+		{"last lines", "1\n2\n3\n4\n", 2, 100, "3\n4"},
+		{"byte budget starts on a line", "first line\nsecond\nthird\n", 10, 12, "third"},
+		{"multibyte", "가나다\n라마바\n", 10, 10, "라마바"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tail(tt.out, tt.lines, tt.size); got != tt.want {
+				t.Fatalf("tail = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

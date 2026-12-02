@@ -22,12 +22,20 @@ const (
 	TypeIdle = "idle"
 	// TypeDelivered confirms that the answer Event reached the terminal.
 	TypeDelivered = "delivered"
+	// TypeApproved confirms that an approval reached a scope `deploy` bot,
+	// with the terminal it is in now.
+	TypeApproved = "approved"
+	// TypeOutput carries what a finish step printed, for the run history.
+	TypeOutput = "output"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
 	TypeDeliver = "deliver"
 	TypeCancel  = "cancel"
 	TypeFinish  = "finish"
+	// TypeApprove hands an approval to a scope `deploy` bot, which merges by
+	// itself; it carries the job in case the terminal must start again.
+	TypeApprove = "approve"
 	// Either way: a problem that does not change a run's state.
 	TypeError = "error"
 )

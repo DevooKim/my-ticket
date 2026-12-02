@@ -199,6 +199,12 @@ type Run struct {
 	Feedback   sql.NullString
 }
 
+type RunApproval struct {
+	RunID       string
+	ApprovedAt  string
+	DeliveredAt sql.NullString
+}
+
 type RunAsk struct {
 	EventID     string
 	RunID       string

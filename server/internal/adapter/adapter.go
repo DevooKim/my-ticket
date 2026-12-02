@@ -46,6 +46,9 @@ type Adapter interface {
 	// Adopt hands a live terminal to another run of the same issue (a
 	// rework), so Watch(run) follows it. It fails if the terminal is gone.
 	Adopt(ctx context.Context, terminal, run string) error
+	// Remove deletes the ended terminals of an issue. Ended terminals stay
+	// readable until their issue is done.
+	Remove(ctx context.Context, issue string) error
 	// Watch reports state changes of run's terminal until ctx ends or the
 	// terminal exits. A terminal that is already gone yields Exited at once;
 	// Exited is never sent while the tool cannot confirm the terminal is gone.
