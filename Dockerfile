@@ -10,6 +10,7 @@ RUN pnpm build
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS server
 ARG TARGETOS
 ARG TARGETARCH
+ENV GOTOOLCHAIN=auto
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
