@@ -104,7 +104,7 @@ func (s *Service) Apply(ctx context.Context, req Request) (Result, error) {
 		if err := q.CreateMutation(ctx, db.CreateMutationParams{ID: req.ID, Result: string(data)}); err != nil {
 			return false, fmt.Errorf("save mutation result: %w", err)
 		}
-		return result.OK, nil
+		return result.OK && (m.seq != 0 || m.eventWritten), nil
 	})
 	return result, err
 }
@@ -130,6 +130,7 @@ type mutation struct {
 	q              *db.Queries
 	id, actor, now string
 	seq            int64
+	eventWritten   bool
 }
 
 func (m *mutation) record(entity, id, op string) error {
@@ -150,6 +151,12 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 	switch entity {
 	case "project", "issue", "label", "comment":
 		return m.entity(entity, action, args)
+	case "bot":
+		return m.bot(action, args)
+	case "run":
+		return m.run(action, args)
+	case "relation":
+		return m.relation(action, args)
 	case "setting":
 		if action == "set" {
 			return m.setting(args)

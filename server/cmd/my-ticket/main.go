@@ -19,6 +19,7 @@ import (
 	"my-ticket/server/internal/api"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 	"my-ticket/server/web"
 )
@@ -54,6 +55,10 @@ func run(ctx context.Context, openAPI bool) error {
 	authenticator, err := auth.New(conn, os.Getenv("MT_PASSWORD_HASH"), os.Getenv("MT_SESSION_KEY"))
 	if err != nil {
 		return fmt.Errorf("initialize authentication: %w", err)
+	}
+	store := mtsync.New(conn)
+	if err := mutate.New(store).ResumeQueue(ctx); err != nil {
+		return fmt.Errorf("resume run queue: %w", err)
 	}
 	router, _ := newRouter(conn, authenticator)
 	spa, err := web.Handler()

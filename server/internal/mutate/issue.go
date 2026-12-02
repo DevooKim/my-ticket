@@ -92,6 +92,18 @@ func (m *mutation) validateAssignment(values map[string]any, old *db.Issue) erro
 		old = &db.Issue{}
 	}
 	assignee := patchedString(values, "assignee_id", old.AssigneeID)
+	if assign && assignee != old.AssigneeID {
+		for _, field := range []string{"assign_model", "assign_effort"} {
+			if _, explicit := values[field]; !explicit {
+				values[field] = nil
+			}
+		}
+	}
+	for _, field := range []string{"assign_model", "assign_effort"} {
+		if values[field] == "" {
+			values[field] = nil
+		}
+	}
 	assignModel := patchedString(values, "assign_model", old.AssignModel)
 	assignEffort := patchedString(values, "assign_effort", old.AssignEffort)
 	if !assignModel.Valid && !assignEffort.Valid {
@@ -164,7 +176,20 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 			return err
 		}
 	}
-	return nil
+	status, statusChanged := values["status"].(string)
+	statusChanged = statusChanged && status != old.Status
+	if patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID ||
+		(statusChanged && (status == "backlog" || status == "canceled")) {
+		if err := m.cancelRuns("issue_id", id); err != nil {
+			return err
+		}
+	}
+	if statusChanged && (status == "done" || old.Status == "done") {
+		if err := m.scheduleDependents(id); err != nil {
+			return err
+		}
+	}
+	return m.schedule("i.id = ?", id)
 }
 
 func stringValue(value string) sql.NullString {

@@ -127,13 +127,20 @@ func (m *mutation) insert(table string, values map[string]any) error {
 }
 
 func (m *mutation) update(table, id string, values map[string]any) error {
+	return m.updateKey(table, "id", id, values)
+}
+
+func (m *mutation) updateKey(table, key, id string, values map[string]any) error {
+	if len(values) == 0 {
+		return nil
+	}
 	columns := sortedKeys(values)
 	args := make([]any, 0, len(columns)+1)
 	for i, col := range columns {
 		args = append(args, values[col])
 		columns[i] = col + " = ?"
 	}
-	result, err := m.tx.ExecContext(m.ctx, "UPDATE "+table+" SET "+strings.Join(columns, ", ")+" WHERE id = ? AND deleted_at IS NULL", append(args, id)...)
+	result, err := m.tx.ExecContext(m.ctx, "UPDATE "+table+" SET "+strings.Join(columns, ", ")+" WHERE "+key+" = ? AND deleted_at IS NULL", append(args, id)...)
 	if err != nil {
 		return fmt.Errorf("update %s: %w", table, err)
 	}

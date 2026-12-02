@@ -1,0 +1,211 @@
+package mutate
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"my-ticket/server/internal/db"
+)
+
+// TransitionRun is for trusted runner handlers; only the queue admits queued runs.
+func (s *Service) TransitionRun(ctx context.Context, id, state string) error {
+	if state == "starting" {
+		return rejected("only the queue can start a run")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		if err := m.changeRunState(id, state); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+}
+
+// AppendRunEvent records runner output without consuming a sync sequence number.
+func (s *Service) AppendRunEvent(ctx context.Context, id, kind, body string) error {
+	if strings.TrimSpace(kind) == "" || kind == "answer" {
+		return rejected("invalid run event type")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		if err := m.live("runs", id); err != nil {
+			return err
+		}
+		return m.appendRunEvent(id, kind, body)
+	})
+}
+
+func (m *mutation) getRun(id string) (db.Run, error) {
+	run, err := m.q.GetRun(m.ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && run.DeletedAt.Valid) {
+		return run, rejected("run not found")
+	}
+	if err != nil {
+		return run, fmt.Errorf("read run: %w", err)
+	}
+	return run, nil
+}
+
+func terminal(state string) bool {
+	return state == "succeeded" || state == "failed" || state == "canceled"
+}
+
+func active(state string) bool {
+	return state == "starting" || state == "running" || state == "finishing"
+}
+
+func canTransition(from, to string) bool {
+	if terminal(from) {
+		return false
+	}
+	if to == "canceled" || (to == "failed" && from != "queued") {
+		return true
+	}
+	switch from {
+	case "queued":
+		return to == "starting"
+	case "starting", "waiting", "waiting_children":
+		return to == "running"
+	case "running":
+		return to == "waiting" || to == "waiting_children" || to == "reviewing" || to == "finishing"
+	case "reviewing":
+		return to == "finishing"
+	case "finishing":
+		return to == "succeeded"
+	}
+	return false
+}
+
+func (m *mutation) changeRunState(id, state string) error {
+	run, err := m.getRun(id)
+	if err != nil {
+		return err
+	}
+	if !canTransition(run.State, state) {
+		return rejected("invalid run state transition")
+	}
+	if active(state) && !active(run.State) {
+		free, err := m.slots()
+		if err != nil {
+			return err
+		}
+		if free <= 0 {
+			return rejected("no free run slot")
+		}
+	}
+	if run.State == "running" && (state == "reviewing" || state == "finishing") {
+		var finish string
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?`, run.IssueID).Scan(&finish); err != nil {
+			return fmt.Errorf("read run finish mode: %w", err)
+		}
+		if (finish == "review") != (state == "reviewing") {
+			return rejected("run state does not match project finish mode")
+		}
+	}
+	values := map[string]any{"state": state}
+	var issueStatus string
+	switch {
+	case run.State == "starting" && state == "running":
+		values["started_at"] = m.now
+		issueStatus = "in_progress"
+	case state == "reviewing":
+		issueStatus = "in_review"
+	case state == "succeeded":
+		issueStatus = "done"
+	}
+	if terminal(state) {
+		values["ended_at"] = m.now
+	}
+	if err := m.update("runs", id, values); err != nil {
+		return err
+	}
+	if err := m.record("runs", id, "put"); err != nil {
+		return err
+	}
+	if issueStatus != "" {
+		m.actor = run.BotID
+		return m.patchIssue(run.IssueID, map[string]any{"status": issueStatus})
+	}
+	return nil
+}
+
+func (m *mutation) cancelRuns(filter string, arg string) error {
+	ids, err := m.ids(`SELECT id FROM runs WHERE `+openRun+` AND `+filter+` = ? ORDER BY id`, arg)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := m.changeRunState(id, "canceled"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *mutation) run(action string, args object) error {
+	id, err := args.takeID("id")
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "cancel":
+		if len(args) != 0 {
+			return rejected("unexpected cancel arguments")
+		}
+		if m.actor != SeedActorID {
+			run, err := m.getRun(id)
+			if err != nil {
+				return err
+			}
+			issue, err := m.q.GetIssue(m.ctx, run.IssueID)
+			if err != nil {
+				return fmt.Errorf("read issue reviewer: %w", err)
+			}
+			if run.BotID != m.actor && issue.ReviewerID != m.actor {
+				return rejected("only the human, assigned bot, or reviewer can cancel a run")
+			}
+		}
+		if err := m.changeRunState(id, "canceled"); err != nil {
+			return err
+		}
+		return m.promote()
+	case "answer":
+		values, err := args.fields(map[string]field{"body": nonempty})
+		if err != nil {
+			return err
+		}
+		if err := requireFields(values, "body"); err != nil {
+			return err
+		}
+		run, err := m.getRun(id)
+		if err != nil {
+			return err
+		}
+		issue, err := m.q.GetIssue(m.ctx, run.IssueID)
+		if err != nil {
+			return fmt.Errorf("read issue reviewer: %w", err)
+		}
+		if issue.DeletedAt.Valid || issue.ReviewerID != m.actor || run.State != "waiting" {
+			return rejected("only the reviewer can answer a waiting run")
+		}
+		return m.appendRunEvent(id, "answer", values["body"].(string))
+	}
+	return rejected("unknown run mutation")
+}
+
+func (m *mutation) appendRunEvent(run, kind, body string) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate run event ID: %w", err)
+	}
+	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO run_events (id, run_id, n, type, body)
+		SELECT ?, ?, COALESCE(MAX(n), 0) + 1, ?, ? FROM run_events WHERE run_id = ?`, id.String(), run, kind, body, run)
+	if err != nil {
+		return fmt.Errorf("append run event: %w", err)
+	}
+	m.eventWritten = true
+	return nil
+}

@@ -49,7 +49,16 @@ func (m *mutation) entity(kind, action string, args object) error {
 		}
 		return m.patch(kind, table, id, patch)
 	case "delete":
-		return m.delete(table, id, args)
+		if err := m.delete(table, id, args); err != nil {
+			return err
+		}
+		if kind == "issue" {
+			if err := m.cancelRuns("issue_id", id); err != nil {
+				return err
+			}
+			return m.scheduleDependents(id)
+		}
+		return nil
 	case "archive", "unarchive":
 		if kind == "project" && len(args) == 0 {
 			var archivedAt any
@@ -100,7 +109,13 @@ func (m *mutation) create(kind, table, id string, args object) error {
 	if err := m.insert(table, values); err != nil {
 		return err
 	}
-	return m.record(table, id, "put")
+	if err := m.record(table, id, "put"); err != nil {
+		return err
+	}
+	if kind == "issue" {
+		return m.schedule("i.id = ?", id)
+	}
+	return nil
 }
 
 func (m *mutation) patch(kind, table, id string, patch object) error {
@@ -150,7 +165,13 @@ func (m *mutation) setting(args object) error {
 	if err != nil {
 		return fmt.Errorf("set setting: %w", err)
 	}
-	return m.record("settings", key.(string), "put")
+	if err := m.record("settings", key.(string), "put"); err != nil {
+		return err
+	}
+	if key == "max_running" {
+		return m.promote()
+	}
+	return nil
 }
 
 func (m *mutation) issueLabel(action string, args object) error {
