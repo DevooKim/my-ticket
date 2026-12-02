@@ -4,14 +4,15 @@ import type { Comment, Row } from './store/model'
 export type TimelineItem =
   | { kind: 'comment'; id: string; at: string; comment: Comment }
   | { kind: 'activity'; id: string; at: string; activity: Row }
-// Run blocks join this union (MY-37) and render as collapsible items between comments and activity.
+  | { kind: 'run'; id: string; at: string; run: Row }
 
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
-export function buildTimeline(comments: readonly Comment[], activities: readonly Row[]): TimelineItem[] {
+export function buildTimeline(comments: readonly Comment[], activities: readonly Row[], runs: readonly Row[] = []): TimelineItem[] {
   const items: TimelineItem[] = [
     ...comments.map((comment): TimelineItem => ({ kind: 'comment', id: comment.id, at: text(comment.created_at), comment })),
     ...activities.map((activity): TimelineItem => ({ kind: 'activity', id: text(activity.id), at: text(activity.created_at), activity })),
+    ...runs.map((run): TimelineItem => ({ kind: 'run', id: text(run.id), at: text(run.created_at), run })),
   ]
   return items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
 }

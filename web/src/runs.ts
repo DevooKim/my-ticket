@@ -1,0 +1,99 @@
+import type { Row } from './store/model'
+
+export const adeNames: Readonly<Record<string, string>> = { claude: 'Claude Code', pi: 'pi', agy: 'Antigravity', codex: 'Codex' }
+export const adeName = (ade: unknown) => adeNames[String(ade)] ?? String(ade ?? '')
+
+export const runStateLabels: Readonly<Record<string, string>> = {
+  queued: '대기 중', starting: '시작 중', running: '실행 중', waiting: '답변 대기', waiting_children: '하위 이슈 대기',
+  reviewing: '확인 대기', finishing: '완료 단계', succeeded: '완료', failed: '실패', canceled: '취소',
+}
+export const runStateLabel = (state: unknown) => runStateLabels[String(state)] ?? String(state ?? '')
+
+export const eventLabels: Readonly<Record<string, string>> = {
+  thought: '생각', action: '실행', question: '질문', answer: '답', result: '결과', error: '오류',
+}
+export const eventLabel = (type: string) => eventLabels[type] ?? type
+
+const closed = new Set(['succeeded', 'failed', 'canceled'])
+const working = new Set(['starting', 'running', 'finishing'])
+// Runs that are not finished still need attention; terminal ones are history.
+export const isOpenRun = (run: Row) => !closed.has(String(run.state))
+// starting, running and finishing are the states that count toward the concurrent run limit (SPEC §8.3).
+export const isWorkingRun = (run: Row) => working.has(String(run.state))
+
+export const runnerQuietMs = 90_000
+
+export function runnerConnected(runner: Row, now: number): boolean {
+  const seen = typeof runner.last_seen_at === 'string' ? Date.parse(runner.last_seen_at) : Number.NaN
+  return !Number.isNaN(seen) && now - seen <= runnerQuietMs
+}
+
+// `ades` is a JSON array stored as text; a runner that never connected has an empty string.
+export function runnerADEs(runner: Row): string[] {
+  try {
+    const value: unknown = JSON.parse(String(runner.ades || '[]'))
+    return Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  if (seconds < 60) return `${seconds}초`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}분`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return minutes % 60 ? `${hours}시간 ${minutes % 60}분` : `${hours}시간`
+  const days = Math.floor(hours / 24)
+  return hours % 24 ? `${days}일 ${hours % 24}시간` : `${days}일`
+}
+
+// Time spent on a run: start to end, or start to now while it is still going. Queued runs have none.
+export function runDuration(run: Row, now: number): string | undefined {
+  const start = typeof run.started_at === 'string' ? Date.parse(run.started_at) : Number.NaN
+  if (Number.isNaN(start)) return undefined
+  const end = typeof run.ended_at === 'string' ? Date.parse(run.ended_at) : Number.NaN
+  return formatDuration((Number.isNaN(end) ? now : end) - start)
+}
+
+export const clock = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+// What actually started, from the run row; a bot with blank model or effort shows only what was chosen.
+export function runSpec(run: Row): string {
+  return [adeName(run.ade), run.model, run.effort].filter(part => typeof part === 'string' && part !== '').join(' · ')
+}
+
+export function botSpec(bot: Row): string {
+  const model = typeof bot.model === 'string' && bot.model ? bot.model : '모델은 실행할 때 선택'
+  return [adeName(bot.ade), model, typeof bot.effort === 'string' && bot.effort ? bot.effort : undefined].filter(Boolean).join(' · ')
+}
+
+export const attachCommand = (run: Row) => typeof run.terminal === 'string' && run.terminal ? `hc attach ${run.terminal}` : undefined
+
+// A bot is autonomous for a field when it has no fixed value; the issue then picks one when assigning.
+export const botBlank = (bot: Row | undefined, field: 'model' | 'effort') => bot !== undefined && !bot[field]
+
+export function maxRunning(settings: readonly Row[]): number {
+  const row = settings.find(setting => setting.key === 'max_running')
+  // The server stores JSON text; an optimistic row carries the number itself.
+  const value = typeof row?.value === 'string' ? Number(row.value) : row?.value
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 2
+}
+
+// Newest first by attempt, then creation.
+export function latestRun(runs: readonly Row[]): Row | undefined {
+  return runs.reduce<Row | undefined>((best, run) => !best || Number(run.attempt) > Number(best.attempt)
+    || (Number(run.attempt) === Number(best.attempt) && String(run.created_at) > String(best.created_at)) ? run : best, undefined)
+}
+
+// `blocks` relations read "issue_id blocks other_id"; an issue waits while any blocker is not done.
+export function openBlockers(issueId: string, relations: readonly Row[], issues: ReadonlyMap<string, Row>): string[] {
+  return relations
+    .filter(relation => relation.type === 'blocks' && relation.other_id === issueId)
+    .map(relation => String(relation.issue_id))
+    .filter(id => { const blocker = issues.get(id); return blocker !== undefined && blocker.status !== 'done' })
+}

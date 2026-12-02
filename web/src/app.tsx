@@ -8,6 +8,8 @@ import { QuickCreate } from './quick-create'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
 import { Shortcuts, type PaletteMode } from './shortcuts'
+import { RunnerStatus } from './run-marks'
+import { isWorkingRun } from './runs'
 import { useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
 
@@ -29,6 +31,7 @@ export function App() {
   const [help, setHelp] = useState(false)
   const projects = useRows('projects')
   const notices = useRows('notices')
+  const working = useRows('runs').filter(isWorkingRun).length
   const { pathname } = useLocation()
   const issues = useIssues()
   const issueRef = pathname.startsWith('/issue/') ? decodeURIComponent(pathname.slice('/issue/'.length)) : undefined
@@ -52,7 +55,7 @@ export function App() {
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
       <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
       <nav aria-label="메뉴" className="side-links">
-        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="ml-auto font-mono text-brand">{count}</span>}</Link>)}
+        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="ml-auto font-mono text-brand">{count}</span>}{to === '/bots' && working > 0 && <span className="ml-auto font-mono text-faint">{working}</span>}</Link>)}
         <Link to="/search"><Search />검색<kbd className="kbd ml-auto">/</kbd></Link>
       </nav>
       <div className="side-projects">
@@ -62,6 +65,7 @@ export function App() {
         </nav>
       </div>
       <div className="side-footer">
+        <RunnerStatus />
         <ConnectionStatus />
         <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
       </div>

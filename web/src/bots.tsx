@@ -1,0 +1,144 @@
+import { useEffect, useMemo } from 'react'
+import { Link } from '@tanstack/react-router'
+import { Settings } from 'lucide-react'
+import { ActorName, StatusIcon } from './issue-ui'
+import { RunStateIcon, useNow } from './run-block'
+import { RunMark, toolName } from './run-marks'
+import { adeName, botSpec, eventLabel, formatDuration, maxRunning, openBlockers, runDuration, runnerADEs, runnerConnected } from './runs'
+import { useRunLog, useRows } from './store/hooks'
+import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
+
+const doing = new Set(['starting', 'running', 'waiting', 'waiting_children', 'finishing'])
+
+// The newest line a running or waiting run wrote, so the card says what the bot is doing now.
+function LastLine({ run }: { run: Row }) {
+  const state = String(run.state)
+  // Only working runs are followed live (at most the concurrent limit); waiting ones just read once.
+  const log = useRunLog(String(run.id), state !== 'waiting_children', state === 'running' || state === 'starting')
+  const last = state === 'waiting' ? [...log.events].reverse().find(event => event.type === 'question') : log.events.at(-1)
+  if (!last) return null
+  const text = last.body.split('\n').find(line => line.trim()) ?? ''
+  return <p className="bot-last" title={last.body}>{eventLabel(last.type)}: {text}</p>
+}
+
+function RunCard({ run, issue, project, bot, kids, actors, projects }: {
+  run: Row; issue?: Issue; project?: Project; bot?: Row; kids: readonly Issue[]; actors: ReadonlyMap<string, Row>; projects: ReadonlyMap<string, Project>
+}) {
+  const now = useNow()
+  if (!issue) return null
+  const state = String(run.state)
+  const duration = runDuration(run, now)
+  return <article className="glass-panel bot-card">
+    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
+      <RunStateIcon state={state} />
+      <span className="issue-key">{issueNumber(issue, project)}</span>
+      <span className="truncate font-medium">{issue.title}</span>
+      <span className="ml-auto flex items-center gap-2">{bot && <ActorName actor={bot} badge />}{duration && <span className="issue-key">{duration}</span>}</span>
+    </Link>
+    {state === 'waiting_children' && <p className="bot-hint">하위 이슈 대기</p>}
+    {state !== 'waiting_children' && <LastLine run={run} />}
+    {kids.length > 0 && <ul className="bot-kids">{kids.map(kid => {
+      const assignee = actors.get(String(kid.assignee_id))
+      return <li key={kid.id}><Link to="/issue/$ref" params={{ ref: issueRef(kid, projects.get(kid.project_id)) }}>
+        <StatusIcon status={kid.status} /><span className="issue-key">{issueNumber(kid, projects.get(kid.project_id))}</span>
+        <span className="truncate text-muted-foreground">{kid.title}</span>
+        {assignee && <span className="ml-auto"><ActorName actor={assignee} badge /></span>}
+      </Link></li>
+    })}</ul>}
+  </article>
+}
+
+export function Bots() {
+  const runs = useRows('runs')
+  const issues = useRows('issues')
+  const projects = useRows('projects')
+  const actors = useRows('actors')
+  const bots = useRows('bots')
+  const runners = useRows('runners')
+  const relations = useRows('relations')
+  const settings = useRows('settings')
+  const now = useNow()
+  const issueMap = useMemo(() => new Map(issues.map(issue => [issue.id, issue])), [issues])
+  const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+  const actorMap = useMemo(() => new Map(actors.map(actor => [String(actor.id), actor])), [actors])
+  const botMap = useMemo(() => new Map(bots.map(bot => [String(bot.actor_id), bot])), [bots])
+  const running = runs.filter(run => doing.has(String(run.state))).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+  const queued = runs.filter(run => run.state === 'queued').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+  // Issues that wait on a blocker have no run yet (SPEC §8.2), so they are found by their bot and status.
+  const blocked = useMemo(() => issues.filter(issue => issue.status === 'todo' && typeof issue.assignee_id === 'string'
+    && botMap.get(issue.assignee_id)?.enabled !== false && botMap.has(issue.assignee_id)
+    && !runs.some(run => run.issue_id === issue.id && run.state !== 'succeeded' && run.state !== 'failed' && run.state !== 'canceled')
+    && openBlockers(issue.id, relations, issueMap).length > 0), [botMap, issueMap, issues, relations, runs])
+  const limit = maxRunning(settings)
+  const sorted = [...bots].sort((a, b) => String(actorMap.get(String(a.actor_id))?.name).localeCompare(String(actorMap.get(String(b.actor_id))?.name)))
+  const anyRunner = runners.length > 0
+  const connected = runners.some(runner => runnerConnected(runner, now))
+  const kidsOf = (issue: Issue) => issues.filter(item => item.parent_id === issue.id)
+  useEffect(() => { document.title = 'my-ticket' }, [])
+  return <div className="bots-layout">
+    {anyRunner && !connected && <p role="alert" className="bots-away">러너 연결 끊김</p>}
+    <div className="bots-col">
+      <h2 className="bots-label">실행 중 <span className="font-mono">{running.length}</span></h2>
+      {running.map(run => <RunCard key={String(run.id)} run={run} issue={issueMap.get(String(run.issue_id))} project={projectMap.get(String(issueMap.get(String(run.issue_id))?.project_id))}
+        bot={actorMap.get(String(run.bot_id))} kids={kidsOf(issueMap.get(String(run.issue_id)) as Issue)} actors={actorMap} projects={projectMap} />)}
+      {!running.length && <p className="text-muted-foreground">실행 중인 봇 없음</p>}
+      <h2 className="bots-label">대기 중 <span className="font-mono">{queued.length + blocked.length}</span></h2>
+      {queued.map(run => {
+        const issue = issueMap.get(String(run.issue_id))
+        const project = projectMap.get(String(issue?.project_id))
+        return issue && <article key={String(run.id)} className="glass-panel bot-card">
+          <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
+            <StatusIcon status="todo" /><span className="issue-key">{issueNumber(issue, project)}</span><span className="truncate font-medium">{issue.title}</span>
+            <span className="ml-auto">{actorMap.get(String(run.bot_id)) && <ActorName actor={actorMap.get(String(run.bot_id))} badge />}</span>
+          </Link>
+        </article>
+      })}
+      {blocked.map(issue => {
+        const project = projectMap.get(issue.project_id)
+        const blockers = openBlockers(issue.id, relations, issueMap).map(id => issueMap.get(id)).filter(item => item !== undefined)
+        return <article key={issue.id} className="glass-panel bot-card">
+          <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
+            <StatusIcon status="todo" /><span className="issue-key">{issueNumber(issue, project)}</span><span className="truncate font-medium">{issue.title}</span>
+            <span className="ml-auto">{actorMap.get(String(issue.assignee_id)) && <ActorName actor={actorMap.get(String(issue.assignee_id))} badge />}</span>
+          </Link>
+          <p className="bot-hint">선행 이슈 {blockers.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>
+        </article>
+      })}
+      {!queued.length && !blocked.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}
+    </div>
+    <div className="bots-col">
+      <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><Link to="/settings" hash="bots"><Settings /><span className="sr-only">봇 설정</span></Link></h2>
+      <div className="glass-panel bots-list">
+        {sorted.map(bot => {
+          const actor = actorMap.get(String(bot.actor_id))
+          const run = running.find(item => item.bot_id === bot.actor_id)
+          return <div key={String(bot.actor_id)} className="bots-row">
+            <span className="led" data-on={bot.enabled !== false || undefined} role="img" aria-label={bot.enabled === false ? '꺼짐' : '켜짐'} />
+            <div className="bots-id">
+              {actor && <ActorName actor={actor} badge />}
+              <span className="bots-spec truncate">{botSpec(bot)}</span>
+              {run && <RunMark run={run} issueStatus="in_progress" />}
+            </div>
+            <span className="text-muted-foreground">{bot.role === 'orchestrator' ? '오케스트레이터' : '워커'}</span>
+          </div>
+        })}
+        {!bots.length && <p className="p-4 text-muted-foreground">봇 없음</p>}
+      </div>
+      <h2 className="bots-label">러너</h2>
+      {runners.map(runner => {
+        const on = runnerConnected(runner, now)
+        const ades = runnerADEs(runner)
+        const lastSeen = typeof runner.last_seen_at === 'string' ? Date.parse(runner.last_seen_at) : Number.NaN
+        return <article key={String(runner.id)} className="glass-panel bot-card" data-connected={on || undefined}>
+          <div className="bot-card-line">
+            <span className="led" data-on={on || undefined} aria-hidden="true" /><span className="font-medium">{String(runner.name)}</span>
+            <span className="ml-auto text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span>
+          </div>
+          <p className="bot-hint">{[runner.tool ? toolName(runner.tool) : '', `동시 실행 ${limit}`].filter(Boolean).join(' · ')}</p>
+          <p className="bot-hint">{ades.length ? ades.map(adeName).join(', ') : '깔린 ADE 없음'}{!on && !Number.isNaN(lastSeen) ? ` · ${formatDuration(now - lastSeen)} 전 마지막 연결` : ''}</p>
+        </article>
+      })}
+      {!anyRunner && <p className="text-muted-foreground">러너 없음 <Link className="underline decoration-faint underline-offset-4" to="/settings" hash="runners">설정</Link></p>}
+    </div>
+  </div>
+}

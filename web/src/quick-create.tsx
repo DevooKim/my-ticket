@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactElement } from 'react'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { User } from 'lucide-react'
+import { AssignFields } from './assign-fields'
 import { Button } from './components/ui/button'
 import { actorChoices, projectChoices, statusChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
@@ -64,8 +65,7 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
         <Picker label="프로젝트" choices={projectChoices(projects)} selected={project.id} trigger={<ProjectName project={project} />} onSelect={setProjectId} />
       </div>
       {bot && (!bot.model || !bot.effort) && <div className="flex flex-wrap gap-2">
-        {!bot.model && <input className="field" aria-label="모델" placeholder="모델" value={model} onChange={event => setModel(event.target.value)} />}
-        {!bot.effort && <input className="field" aria-label="Effort" placeholder="Effort" value={effort} onChange={event => setEffort(event.target.value)} />}
+        <AssignFields bot={bot} model={model} effort={effort} onModel={setModel} onEffort={setEffort} />
       </div>}
       <Button type="submit" size="lg" className="justify-self-end" disabled={busy || !title.trim()}>등록</Button>
     </form> : <p className="text-muted-foreground">프로젝트 없음</p>}

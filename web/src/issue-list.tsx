@@ -6,6 +6,7 @@ import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { useIsSelected, select } from './selection'
+import { RunMark, useLatestRuns } from './run-marks'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { blockedText, issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -49,14 +50,15 @@ export function useLabelLinks() {
 
 type SubIssues = { done: number; total: number }
 
-function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues, blocked }: {
-  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string
+function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues, blocked, run }: {
+  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string; run?: Row
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
   const selected = [...(labels?.keys() ?? [])]
   const focused = useIsSelected(issue.id)
   const [choosing, setChoosing] = useState(false)
+  const working = run?.state === 'running' || run?.state === 'starting' || run?.state === 'finishing'
   // Right finishes the issue (or reopens a closed one); left opens the status list. Same rule for every row.
   const closed = issue.status === 'done' || issue.status === 'canceled'
   const finish: SwipeAction = closed
@@ -64,7 +66,7 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
     : { label: statuses.done, icon: <StatusIcon status="done" />, tone: 'done', run: () => updateIssue(issue, { status: 'done' }) }
   const row = useRef<HTMLLIElement>(null)
   const swipe = useSwipe(row, { right: finish, left: { label: '상태', icon: <StatusIcon status={issue.status} />, run: () => setChoosing(true) } })
-  return <li ref={row} {...swipe.bind} className="issue-row" data-issue-id={issue.id} data-selected={focused || undefined} onClickCapture={event => {
+  return <li ref={row} {...swipe.bind} className="issue-row" data-issue-id={issue.id} data-selected={focused || undefined} data-working={working || undefined} onClickCapture={event => {
     // The click that ends a swipe is swallowed first and must not select the row either.
     swipe.bind.onClickCapture(event)
     if (!event.isPropagationStopped()) select(issue.id)
@@ -75,7 +77,8 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title} onClick={() => nameTitleRow(issue.id)}>
       <span className="issue-key">{issueNumber(issue, project)}</span>
       <span className="issue-title">{issue.title}</span>
-      {(subIssues || blocked) && <span className="issue-note">
+      {(subIssues || blocked || run) && <span className="issue-note">
+        <RunMark run={run} issueStatus={issue.status} />
         {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
         {blocked && <span>{blocked}</span>}
       </span>}
@@ -100,6 +103,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const actors = useRows('actors')
   const labels = useRows('labels')
   const labelLinks = useLabelLinks()
+  const latestRuns = useLatestRuns()
   const issues = useIssues()
   const [grouping, setGrouping] = useState<'status' | 'project'>('status')
   const [filters, setFilters] = useState(noFilters)
@@ -169,7 +173,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}

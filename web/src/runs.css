@@ -1,0 +1,113 @@
+/* Run blocks, run markers, and the bots tab. */
+.run-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.run-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--brand); animation: run-dot 1.2s var(--ease-ui) infinite; }
+.run-dots i:nth-child(2) { animation-delay: 0.15s; }
+.run-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes run-dot { 0%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .run-dots i { animation: none; opacity: 0.85; } }
+
+.led { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+.led[data-on] { background: var(--brand); }
+
+.run-block { overflow: clip; border-radius: var(--radius); }
+.run-block > h3 { font-size: 14px; line-height: 20px; font-weight: 400; }
+.run-head { display: flex; align-items: center; gap: 8px 12px; width: 100%; min-height: 44px; padding: 12px 16px; text-align: left; }
+.run-head:hover { background: var(--glass-state); }
+.run-head > * { flex: none; white-space: nowrap; }
+.run-chevron { color: var(--faint); transition: transform 150ms var(--ease-ui); }
+.run-head[aria-expanded="true"] .run-chevron { transform: rotate(90deg); }
+.run-state { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+.run-head > .run-spec { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.run-block[data-state="failed"] .run-state { color: var(--destructive); }
+.run-block[data-state="waiting"] .run-state { color: var(--status-ask); }
+.run-summary { padding: 0 16px 12px 44px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.run-summary[data-failed] { color: var(--destructive); }
+.run-away { padding: 0 16px 8px 44px; color: var(--status-ask); font-size: 13px; line-height: 16px; }
+.run-note { padding: 8px 16px 12px; border-top: 1px solid var(--hair); color: var(--muted-foreground); }
+.run-events { max-height: min(480px, 60dvh); overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--hair); }
+/* Long logs: rows off screen skip layout and paint, so expanding 500 lines stays cheap. */
+.run-event { display: grid; grid-template-columns: 48px 32px minmax(0, 1fr); gap: 12px; padding: 8px 16px; border-top: 1px solid var(--hair); content-visibility: auto; contain-intrinsic-size: auto 36px; }
+.run-event:first-child { border-top: 0; }
+.run-event time { font-size: 13px; line-height: 20px; }
+.run-event-label { color: var(--muted-foreground); }
+.run-event-body { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-event[data-kind="action"] .run-event-body { font: 400 13px/20px var(--font-mono); }
+.run-event[data-kind="question"] .run-event-label { color: var(--status-ask); }
+.run-event[data-kind="error"] :is(.run-event-label, .run-event-body) { color: var(--destructive); }
+.run-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-top: 1px solid var(--hair); color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.run-branch { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.run-command { font: 400 13px/16px var(--font-mono); user-select: all; overflow-wrap: anywhere; }
+
+.run-mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; color: var(--muted-foreground); }
+.run-mark[data-state="failed"] { color: var(--destructive); }
+.run-mark[data-state="waiting"] { color: var(--status-ask); }
+.issue-note { display: inline-flex; align-items: center; }
+.issue-row[data-working] { box-shadow: inset 2px 0 0 var(--brand); }
+
+.runner-status { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
+
+/* Bots tab */
+.bots-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 16px; min-width: 0; }
+.bots-col { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.bots-label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; line-height: 16px; font-weight: 400; color: var(--faint); }
+.bots-label:not(:first-child) { margin-top: 8px; }
+.bots-label a { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--muted-foreground); }
+.bots-away { grid-column: 1 / -1; padding: 8px 12px; border-radius: 10px; color: var(--status-ask); background: var(--muted); }
+.bot-card { display: grid; gap: 8px; padding: 16px; border-radius: var(--radius); min-width: 0; }
+.bot-card-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bot-card-line .actor-tag { flex: none; }
+.bot-last { color: var(--muted-foreground); font: 400 13px/16px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-hint { color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.bot-kids { display: grid; margin: 4px 0 0 7px; padding-left: 16px; border-left: 1px solid var(--hair); }
+.bot-kids a { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 13px; line-height: 16px; }
+.bots-list { overflow: clip; border-radius: var(--radius); }
+.bots-row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; }
+.bots-row + .bots-row { border-top: 1px solid var(--hair); }
+.bots-spec { color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.bots-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.bots-id .actor-tag { flex: none; }
+.bots-row .run-mark { margin: 0 0 0 auto; font-size: 13px; }
+
+@media (width < 1024px) {
+  .bots-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (width < 768px) {
+  .run-head { flex-wrap: wrap; padding: 12px; }
+  .run-event { grid-template-columns: 40px 28px minmax(0, 1fr); gap: 8px; padding: 8px 12px; }
+  .run-foot { padding: 12px; }
+  .run-summary, .run-away { padding-left: 12px; padding-right: 12px; }
+  .run-actions { margin-left: 0; }
+}
+
+/* Settings: bots, runners, tokens */
+.settings-section h3 { font-size: 14px; line-height: 20px; font-weight: 500; }
+.bot-item + .bot-item { border-top: 1px solid var(--hair); }
+.bot-item-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 0; text-align: left; }
+.bot-item-head[aria-expanded="true"] .run-chevron { transform: rotate(90deg); }
+.bot-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0 16px; }
+.bot-form label:has(.field) { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted-foreground); }
+.bot-form .field { color: var(--foreground); font-size: 14px; width: 100%; }
+.bot-form textarea.field { height: auto; padding: 8px 12px; line-height: 20px; resize: vertical; }
+.bot-form-wide { grid-column: 1 / -1; }
+.bot-form-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.check-label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
+.check-label input { width: 16px; height: 16px; accent-color: var(--primary); }
+.settings-row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 4px 0; }
+.settings-row + .settings-row { border-top: 1px solid var(--hair); }
+.secret-once { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
+.secret-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.secret-value { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--field); font: 400 13px/20px var(--font-mono); overflow-wrap: anywhere; user-select: all; }
+@media (width < 768px) {
+  .bot-form { grid-template-columns: minmax(0, 1fr); }
+  .bots-id .bots-spec { flex-basis: 100%; order: 3; }
+  .bots-id .run-mark { order: 2; }
+}
+
+/* Model and effort for an issue assigned to a bot that leaves them open */
+.assign-panel { display: grid; gap: 12px; padding: 16px; margin-top: 12px; border-radius: var(--radius); justify-items: start; }
+.assign-panel > .flex { justify-self: stretch; }
+.assign-panel .field, .detail-props .field { width: 100%; }
+.detail-props dd .field { height: 28px; font-size: 13px; padding: 0 8px; }
+.assign-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.assign-field { display: grid; gap: 4px; min-width: 0; flex: 1 1 160px; font-size: 13px; color: var(--muted-foreground); }

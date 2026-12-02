@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
 import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
+import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
 import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
@@ -9,7 +10,9 @@ import { Markdown } from './markdown'
 import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
-import { store, useActivities, useComments, useIssueByRef, useRows } from './store/hooks'
+import { RunBlock } from './run-block'
+import { botBlank, latestRun } from './runs'
+import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
 import { buildTimeline, describeActivity, stamp } from './timeline'
@@ -159,13 +162,20 @@ function Timeline({ issue, actors }: { issue: Issue; actors: readonly Row[] }) {
   const human = actors.find(actor => actor.kind === 'human')
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   const name = (id: string) => String(actorMap.get(id)?.name ?? id)
-  const items = buildTimeline(comments, activities)
+  const runs = useIssueRuns(issue.id)
+  const runners = useRows('runners')
+  const latest = latestRun(runs)
+  const items = buildTimeline(comments, activities, runs)
   if (!items.length) return null
   return <ol className="timeline" aria-label="활동">
     {items.map(item => {
       if (item.kind === 'comment') {
         const author = actorMap.get(String(item.comment.author_id ?? '')) ?? human
         return <li key={item.id}><CommentCard comment={item.comment} author={author} own={author === human} /></li>
+      }
+      if (item.kind === 'run') {
+        return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
+          runner={runners.find(runner => runner.id === item.run.runner_id)} /></li>
       }
       const actor = actorMap.get(String(item.activity.actor_id ?? '')) ?? human
       return <li key={item.id} className="activity">
@@ -180,9 +190,14 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const phone = usePhone()
   const projects = useRows('projects')
   const labels = useRows('labels')
+  const bots = useRows('bots')
+  const [pending, setPending] = useState<{ id: string; model: string; effort: string }>()
   const attached = useLabelLinks().get(issue.id)
   const update = (fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
   const assignee = actors.find(actor => actor.id === issue.assignee_id)
+  const bot = bots.find(item => item.actor_id === issue.assignee_id)
+  const open = (item: Row | undefined) => item !== undefined && (botBlank(item, 'model') || botBlank(item, 'effort'))
+  const pendingBot = bots.find(item => item.actor_id === pending?.id)
   const reviewer = actors.find(actor => actor.id === issue.reviewer_id)
   const priority = Number(issue.priority ?? 0)
   const labelNames = labels.filter(label => attached?.has(String(label.id))).map(label => String(label.name))
@@ -198,7 +213,12 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
       onSelect={id => { if (id !== issue.project_id) update({ project_id: id }) }} />,
     assignee: <Picker key="assignee" label="담당자" className={className} choices={actorChoices(actors)} selected={String(issue.assignee_id ?? '')}
       trigger={phone ? (assignee ? <ActorName actor={assignee} /> : <><User />담당자 없음</>) : <ActorName actor={assignee} badge />}
-      onSelect={id => { if (id !== String(issue.assignee_id ?? '')) update({ assignee_id: id || null }) }} />,
+      onSelect={id => {
+        if (id === String(issue.assignee_id ?? '')) return
+        // A todo issue starts its run the moment a bot is assigned, so ask for the model and effort first.
+        if (issue.status === 'todo' && open(bots.find(item => item.actor_id === id))) setPending({ id, model: '', effort: '' })
+        else update({ assignee_id: id || null })
+      }} />,
     reviewer: <Picker key="reviewer" label="확인자" className={className} choices={reviewers} selected={String(issue.reviewer_id ?? '')}
       trigger={phone ? <><UserCheck /><span className={`truncate ${reviewer?.kind === 'bot' ? 'font-mono' : ''}`}>{String(reviewer?.name ?? '확인자')}</span></> : <ActorName actor={reviewer} badge />}
       onSelect={id => { if (id !== issue.reviewer_id) update({ reviewer_id: id }) }} />,
@@ -211,11 +231,28 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />,
   }
-  if (phone) return <div className="detail-badges">{[pick.status, pick.assignee, pick.priority, pick.project, pick.reviewer, pick.labels]}</div>
-  return <dl className="glass-panel detail-props">
-    {([['상태', pick.status], ['프로젝트', pick.project], ['담당자', pick.assignee], ['확인자', pick.reviewer], ['우선순위', pick.priority], ['라벨', pick.labels]] as const)
-      .map(([label, picker]) => <div key={label}><dt>{label}</dt><dd>{picker}</dd></div>)}
-  </dl>
+  const panel = pending && pendingBot && <div className="glass-panel assign-panel" role="group" aria-label="담당자">
+    <ActorName actor={actors.find(actor => actor.id === pending.id)} badge />
+    <AssignFields bot={pendingBot} model={pending.model} effort={pending.effort} onModel={model => setPending({ ...pending, model })} onEffort={effort => setPending({ ...pending, effort })} />
+    <div className="flex justify-end gap-2">
+      <Button variant="outline" className="mobile-control" onClick={() => setPending(undefined)}>취소</Button>
+      <Button className="mobile-control" onClick={() => {
+        update({ assignee_id: pending.id, ...(pending.model.trim() && { assign_model: pending.model.trim() }), ...(pending.effort.trim() && { assign_effort: pending.effort.trim() }) })
+        setPending(undefined)
+      }}>지정</Button>
+    </div>
+  </div>
+  const overrides = bot && open(bot) && <AssignOverrides issue={issue} bot={bot} update={update}
+    wrap={phone ? (label, node) => <label key={label} className="assign-field">{label}{node}</label> : (label, node) => <div key={label}><dt>{label}</dt><dd>{node}</dd></div>} />
+  if (phone) return <><div className="detail-badges">{[pick.status, pick.assignee, pick.priority, pick.project, pick.reviewer, pick.labels]}</div>{overrides && <div className="assign-fields">{overrides}</div>}{panel}</>
+  return <>
+    <dl className="glass-panel detail-props">
+      {([['상태', pick.status], ['프로젝트', pick.project], ['담당자', pick.assignee], ['확인자', pick.reviewer], ['우선순위', pick.priority], ['라벨', pick.labels]] as const)
+        .map(([label, picker]) => <div key={label}><dt>{label}</dt><dd>{picker}</dd></div>)}
+      {overrides}
+    </dl>
+    {panel}
+  </>
 }
 
 function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; onRemoved: () => void }) {

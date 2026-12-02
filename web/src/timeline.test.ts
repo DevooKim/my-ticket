@@ -37,3 +37,11 @@ test('stamps by distance from today', () => {
   expect(stamp(new Date(2025, 0, 2, 9, 5).toISOString(), now)).toBe('2025년 1월 2일')
   expect(stamp('nope', now)).toBe('')
 })
+
+test('mixes runs into the timeline by creation time', () => {
+  const comment = { id: 'c', issue_id: 'i', body: 'x', created_at: '2026-01-01T00:00:02Z' }
+  const activity = { id: 'a', created_at: '2026-01-01T00:00:01Z' }
+  const run = { id: 'r', created_at: '2026-01-01T00:00:03Z' }
+  expect(buildTimeline([comment], [activity], [run]).map(item => item.kind)).toEqual(['activity', 'comment', 'run'])
+  expect(buildTimeline([comment], [activity]).map(item => item.kind)).toEqual(['activity', 'comment'])
+})

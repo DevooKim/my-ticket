@@ -2,8 +2,10 @@ import { createRoot } from 'react-dom/client'
 import { createRootRoute, createRoute, createRouter, Link, lazyRouteComponent, RouterProvider } from '@tanstack/react-router'
 import './index.css'
 import './app.css'
+import './runs.css'
 import { store, useRows } from './store/hooks'
 import { App } from './app'
+import { Bots } from './bots'
 import { Inbox, NoticeList } from './inbox'
 import { IssuesLayout } from './issues-layout'
 import { Projects, ProjectView } from './projects'
@@ -25,7 +27,7 @@ const issuesRoute = createRoute({ getParentRoute: () => issuesLayoutRoute, path:
 const issueRoute = createRoute({ getParentRoute: () => issuesLayoutRoute, path: '/issue/$ref', component: lazyRouteComponent(() => import('./issue-detail'), 'IssueDetail') })
 const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', component: Projects })
 const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId', component: ProjectPage })
-const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', component: () => <p className="text-muted-foreground">봇 없음</p> })
+const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', component: Bots })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings })
 const projectSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$projectId', component: () => <Settings projectId={projectSettingsRoute.useParams().projectId} /> })
