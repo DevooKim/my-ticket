@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { Bot, CircleDot, Folder, Inbox, Layers2, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
@@ -14,7 +15,8 @@ const tabs = [
 ] as const
 
 export function App() {
-  const { ready, loginRequired } = useStore()
+  const { ready, loginRequired, online, pending } = useStore()
+  const [listVersion, setListVersion] = useState(0)
   const projects = useRows('projects')
   const notices = useRows('notices')
   const { pathname } = useLocation()
@@ -52,9 +54,12 @@ export function App() {
           <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
           <Button render={<Link to="/settings" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="설정"><Settings /></Button>
         </div>
-        {ready && <QuickCreate preferredProject={project?.id} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span></Button>} />}
+        {ready && <QuickCreate preferredProject={project?.id} onCreated={() => setListVersion(version => version + 1)} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span></Button>} />}
       </header>
-      <div className="app-content">{ready ? <Outlet /> : <p role="status" className="text-muted-foreground">연결 중</p>}</div>
+      <div className="app-content">
+        {ready && (!online || pending > 0) && <div className="mb-2 md:hidden"><ConnectionStatus /></div>}
+        {ready ? <Outlet key={listVersion} /> : <p role="status" className="text-muted-foreground">연결 중</p>}
+      </div>
     </main>
     <nav aria-label="하단 탭" className="glass-panel tabbar">
       {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}</Link>)}

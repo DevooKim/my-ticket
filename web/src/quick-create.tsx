@@ -7,7 +7,7 @@ import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './i
 import { store, useRows } from './store/hooks'
 import { uuid7, type Status } from './store/model'
 
-export function QuickCreate({ preferredProject, trigger }: { preferredProject?: string; trigger: ReactElement }) {
+export function QuickCreate({ preferredProject, trigger, onCreated }: { preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const projects = useRows('projects').filter(project => project.archived_at == null)
@@ -43,6 +43,7 @@ export function QuickCreate({ preferredProject, trigger }: { preferredProject?: 
     setModel('')
     setEffort('')
     setOpen(false)
+    onCreated()
     if (pathname !== `/projects/${project.id}` && pathname !== '/issues') void navigate({ to: '/issues' })
   }
 

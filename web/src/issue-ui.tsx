@@ -87,7 +87,9 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
     setOpen(visible)
     if (!visible) setQuery('')
   }
-  const button = <button type="button" className={className} aria-label={label} title={label}>{trigger}</button>
+  const isSelected = (id: string) => typeof selected === 'string' ? selected === id : selected.includes(id)
+  const description = choices.filter(choice => isSelected(choice.id)).map(choice => choice.label).join(', ')
+  const button = <button type="button" className={className} aria-label={label} aria-description={description || undefined} title={description ? `${label}: ${description}` : label}>{trigger}</button>
   const content = <>
     <label className="picker-search" htmlFor={id}><Search /><input id={id} ref={search} autoComplete="off" aria-label={`${label} 검색`} placeholder="검색" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div role="group" aria-label={label} className="picker-options" onKeyDown={event => {
@@ -98,10 +100,10 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
       if (next) { event.preventDefault(); next.focus() }
       else if (event.key === 'ArrowUp') { event.preventDefault(); search.current?.focus() }
     }}>
-      {results.map(choice => <button type="button" key={choice.id} aria-pressed={typeof selected === 'string' ? selected === choice.id : selected.includes(choice.id)} onClick={() => {
+      {results.map(choice => <button type="button" key={choice.id} aria-pressed={isSelected(choice.id)} onClick={() => {
         onSelect(choice.id)
         if (!multiple) setVisible(false)
-      }}>{choice.content ?? choice.label}{(typeof selected === 'string' ? selected === choice.id : selected.includes(choice.id)) && <Check className="ml-auto" />}</button>)}
+      }}>{choice.content ?? choice.label}{isSelected(choice.id) && <Check className="ml-auto" />}</button>)}
       {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
     </div>
   </>
