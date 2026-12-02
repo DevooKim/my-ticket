@@ -80,8 +80,10 @@ func (g *fakeGH) set(n int, state string, rollup ...map[string]any) {
 	g.prs[n].rollup = rollup
 }
 
-func checkRun(status, conclusion string) map[string]any {
-	return map[string]any{"__typename": "CheckRun", "status": status, "conclusion": conclusion}
+func checkRun(status, conclusion string) map[string]any { return namedCheck("check", status, conclusion) }
+
+func namedCheck(name, status, conclusion string) map[string]any {
+	return map[string]any{"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion}
 }
 
 func (g *fakeGH) exec(_ context.Context, _, stdin string, args ...string) (string, error) {
@@ -502,7 +504,7 @@ func TestFailingChecksAskThePersonInAMergeProject(t *testing.T) {
 	gh := f.githubProject()
 	f.startRunner([]string{"claude"}, nil)
 	issue, run, _, n := f.pullReady()
-	gh.set(n, "", checkRun("COMPLETED", "FAILURE"), checkRun("IN_PROGRESS", ""))
+	gh.set(n, "", namedCheck("lint", "COMPLETED", "FAILURE"), namedCheck("test", "IN_PROGRESS", ""))
 	f.waitChecks(run, "failing")
 	eventually(t, func() bool { return len(f.notices(issue)) == 1 }, func() string { return "no review item" })
 	if got := f.notices(issue)[0]; got.Type != "review" || got.Resolved {
