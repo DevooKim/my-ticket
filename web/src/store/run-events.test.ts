@@ -120,3 +120,35 @@ test('a failed fetch is reported and retried when the socket reopens', async () 
   expect(events.get('r').events).toHaveLength(1)
   expect(sent).toEqual([{ t: 'watch', run: 'r', after: 1 }])
 })
+
+test('closed logs are dropped once more than a few have piled up, but open ones stay', async () => {
+  const pages: Record<string, unknown[]> = {}
+  const events = new RunEvents({ send: () => true, page: async run => ({ events: pages[run] ?? [] }) })
+  const names = Array.from({ length: 10 }, (_, index) => `run-${index}`)
+  for (const name of names) pages[name] = [wireEvent(1)]
+  const keep = events.open('open-run', false)
+  for (const name of names) {
+    events.open(name, false)()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  expect(events.get('open-run').loaded).toBe(true)
+  const held = names.filter(name => events.get(name).loaded)
+  expect(held).toEqual(names.slice(-held.length))
+  expect(held.length).toBeGreaterThan(0)
+  expect(held.length).toBeLessThanOrEqual(5)
+  keep()
+})
+
+test('a closed log that is opened again is no longer a candidate for dropping', async () => {
+  const events = new RunEvents({ send: () => true, page: async () => ({ events: [wireEvent(1)] }) })
+  events.open('first', false)()
+  await vi.advanceTimersByTimeAsync(0)
+  const again = events.open('first', false)
+  for (let index = 0; index < 10; index += 1) {
+    events.open(`other-${index}`, false)()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  expect(events.get('first').loaded).toBe(true)
+  again()
+})

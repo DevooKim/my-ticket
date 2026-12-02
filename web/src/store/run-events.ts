@@ -5,6 +5,8 @@ export type RunLog = { readonly events: readonly RunEvent[]; readonly loaded: bo
 
 export const emptyLog: RunLog = { events: [], loaded: false, failed: false }
 const pageSize = 500
+// Closed logs kept for a quick reopen; older ones are dropped so a long session does not hold every log it ever showed.
+const idleLimit = 3
 
 // Event ids are UUIDv7 and the first 48 bits are the write time in milliseconds.
 export function uuid7Time(id: unknown): string | undefined {
@@ -51,6 +53,8 @@ export type RunEventsWire = {
 // then followed with watch messages on the sync socket.
 export class RunEvents {
   private entries = new Map<string, Entry>()
+  // Runs nobody has open, least recently closed first.
+  private idle = new Set<string>()
   private listeners = new Set<() => void>()
   private flushTimer?: ReturnType<typeof setTimeout>
 
@@ -85,6 +89,7 @@ export class RunEvents {
   open(run: string, live: boolean): () => void {
     const entry = this.entry(run)
     entry.users += 1
+    this.idle.delete(run)
     if (live) entry.live += 1
     void this.load(run, entry)
     let released = false
@@ -94,6 +99,17 @@ export class RunEvents {
       entry.users -= 1
       if (live) entry.live -= 1
       if (entry.live === 0 && entry.watching) this.unwatch(run, entry)
+      if (entry.users === 0) this.close(run)
+    }
+  }
+
+  private close(run: string) {
+    this.idle.delete(run)
+    this.idle.add(run)
+    for (const old of this.idle) {
+      if (this.idle.size <= idleLimit) break
+      this.idle.delete(old)
+      if (this.entries.get(old)?.users === 0) this.entries.delete(old)
     }
   }
 
@@ -172,6 +188,7 @@ export class RunEvents {
     clearTimeout(this.flushTimer)
     this.flushTimer = undefined
     this.entries.clear()
+    this.idle.clear()
     this.emit()
   }
 }
