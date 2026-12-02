@@ -59,7 +59,7 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
       <span className="issue-title">{issue.title}</span>
       {(subIssues || blocked) && <span className="issue-note">
         {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
-        {blocked && <span className="issue-blocked">{blocked}</span>}
+        {blocked && <span>{blocked}</span>}
       </span>}
       {project && !scoped && <span className="issue-project"><ProjectName project={project} /></span>}
     </Link>

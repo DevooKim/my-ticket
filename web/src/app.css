@@ -205,9 +205,8 @@ select.field option { background: var(--background); }
 .detail-add svg { width: 14px; height: 14px; }
 .detail-parent { display: flex; align-items: center; gap: 8px; min-width: 0; margin-block: -4px; color: var(--muted-foreground); font-size: 13px; }
 .detail-parent:hover { color: var(--foreground); }
-.detail-blocked { display: flex; align-items: center; gap: 8px; margin-block: -4px; color: var(--status-ask); font-size: 13px; line-height: 16px; }
+.detail-blocked { display: flex; align-items: center; gap: 8px; margin-block: -4px; color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
 .detail-blocked svg { width: 14px; height: 14px; flex: none; }
-.issue-blocked { color: var(--status-ask); }
 .issue-note > span + span::before { content: "·"; margin-inline: 6px; color: var(--faint); }
 .relations { display: grid; gap: 4px; }
 .relations li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; color: var(--muted-foreground); font-size: 13px; }
