@@ -1,0 +1,12 @@
+/.pi/
+/.work/
+.env
+.env.*
+!.env.example
+/bin/
+/data/
+/server/web/static/dist/
+node_modules/
+/web/dist/
+*.tsbuildinfo
+.DS_Store
