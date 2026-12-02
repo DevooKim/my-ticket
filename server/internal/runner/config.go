@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"my-ticket/server/internal/ade"
 )
 
 // ConfigDir is ~/.config/my-ticket, or $XDG_CONFIG_HOME/my-ticket.
@@ -29,14 +31,17 @@ func xdgDir(env, fallback string) (string, error) {
 	return filepath.Join(home, fallback, "my-ticket"), nil
 }
 
-// Config is runner.toml. ADEs overrides detection when set.
+// Config is runner.toml. ADEs overrides detection when set. Commands maps an
+// ADE to the start of its command line (`command.pi = ["env", "PATH=…", "/…/pi"]`)
+// for machines where the bare name is not enough.
 type Config struct {
-	URL   string
-	Token string
-	ID    string
-	Name  string
-	Tool  string
-	ADEs  []string
+	URL      string
+	Token    string
+	ID       string
+	Name     string
+	Tool     string
+	ADEs     []string
+	Commands map[string][]string
 }
 
 // LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
@@ -56,12 +61,24 @@ func LoadConfig(path string) (Config, error) {
 			return cfg, fmt.Errorf("runner.toml line %d: expected key = value", n+1)
 		}
 		key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
-		if key == "ades" {
+		if name, ok := strings.CutPrefix(key, "command."); key == "ades" || ok {
 			list, err := parseList(raw)
 			if err != nil {
 				return cfg, fmt.Errorf("runner.toml line %d: %w", n+1, err)
 			}
-			cfg.ADEs = list
+			switch {
+			case key == "ades":
+				cfg.ADEs = list
+			case !slices.Contains(ade.Names(), name):
+				return cfg, fmt.Errorf("runner.toml line %d: unknown ADE %q", n+1, name)
+			case len(list) == 0:
+				return cfg, fmt.Errorf("runner.toml line %d: command must not be empty", n+1)
+			default:
+				if cfg.Commands == nil {
+					cfg.Commands = map[string][]string{}
+				}
+				cfg.Commands[name] = list
+			}
 			continue
 		}
 		value, err := strconv.Unquote(raw)
@@ -121,21 +138,32 @@ func SaveConfig(path string, cfg Config) error {
 		}
 	}
 	if cfg.ADEs != nil {
-		quoted := make([]string, len(cfg.ADEs))
-		for i, ade := range cfg.ADEs {
-			quoted[i] = strconv.Quote(ade)
+		fmt.Fprintf(&b, "ades = %s\n", quoteList(cfg.ADEs))
+	}
+	for _, name := range ade.Names() {
+		if command := cfg.Commands[name]; len(command) > 0 {
+			fmt.Fprintf(&b, "command.%s = %s\n", name, quoteList(command))
 		}
-		fmt.Fprintf(&b, "ades = [%s]\n", strings.Join(quoted, ", "))
 	}
 	return writePrivate(path, []byte(b.String()))
 }
 
-// DetectADEs lists the known ADEs (SPEC §3) found on PATH.
-func DetectADEs() []string {
+func quoteList(list []string) string {
+	quoted := make([]string, len(list))
+	for i, item := range list {
+		quoted[i] = strconv.Quote(item)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// DetectADEs lists the known ADEs (SPEC §3) found on PATH or given a command
+// in runner.toml.
+func DetectADEs(commands map[string][]string) []string {
 	found := []string{}
-	for _, ade := range []string{"claude", "pi", "agy", "codex"} {
-		if _, err := exec.LookPath(ade); err == nil {
-			found = append(found, ade)
+	for _, name := range ade.Names() {
+		_, err := exec.LookPath(name)
+		if err == nil || len(commands[name]) > 0 {
+			found = append(found, name)
 		}
 	}
 	return found

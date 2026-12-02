@@ -199,6 +199,8 @@ type RunReport struct {
 	State    string
 	Terminal string
 	Error    string
+	// Body is what the terminal waits on, for a waiting report.
+	Body string
 }
 
 // ReportRun applies a runner report and returns the run's resulting state.
@@ -227,8 +229,22 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 		switch report.State {
 		case "":
 		case "running":
-			if run.State == "starting" {
+			if run.State == "starting" || run.State == "waiting" {
 				if err := m.changeRunState(run.ID, "running"); err != nil {
+					return err
+				}
+			}
+		case "waiting":
+			// The terminal needs a person (a permission or trust dialog).
+			if run.State == "running" {
+				if err := m.changeRunState(run.ID, "waiting"); err != nil {
+					return err
+				}
+				body := strings.TrimSpace(report.Body)
+				if body == "" {
+					body = "터미널에서 사람의 확인이 필요함"
+				}
+				if err := m.appendRunEvent(run.ID, "question", body); err != nil {
 					return err
 				}
 			}

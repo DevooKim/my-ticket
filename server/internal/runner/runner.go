@@ -282,20 +282,40 @@ func (s *session) watch(run, terminal string) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.watches[run] = cancel
 	s.mu.Unlock()
-	events, err := s.r.Adapter.Watch(ctx, terminal)
+	events, err := s.r.Adapter.Watch(ctx, run, terminal)
 	if err != nil {
 		s.r.Log.Warn("watch terminal", "run", run, "error", err)
 		s.unwatch(run)
 		return
 	}
 	go func() {
+		// The first status after (re)watching is always reported so the
+		// server catches up with changes made while the runner was away.
+		last := ""
 		for event := range events {
 			switch event.Kind {
 			case adapter.Exited:
 				s.report(Message{T: TypeExited, Run: run})
 				return
 			case adapter.Failed:
-				s.report(Message{T: TypeState, Run: run, State: "failed", Error: event.Detail})
+				reason := event.Detail
+				if strings.TrimSpace(reason) == "" {
+					reason = "ADE 오류"
+				}
+				s.report(Message{T: TypeState, Run: run, State: "failed", Error: reason})
+				// The server treats a failed report as cleaned up on this side.
+				s.cancel(run)
+				return
+			case adapter.Blocked:
+				if last != "waiting" {
+					last = "waiting"
+					s.report(Message{T: TypeState, Run: run, State: "waiting", Body: event.Detail})
+				}
+			case adapter.Working, adapter.Idle:
+				if last != "running" {
+					last = "running"
+					s.report(Message{T: TypeState, Run: run, State: "running"})
+				}
 			}
 		}
 	}()

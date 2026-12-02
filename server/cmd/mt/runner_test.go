@@ -92,7 +92,7 @@ func TestRunnerInstallWritesPlist(t *testing.T) {
 	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil {
 		t.Fatal("installed an unregistered runner")
 	}
-	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "herdr", ADEs: []string{}}); err != nil {
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "paseo", ADEs: []string{}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil || len(calls) != 0 {
@@ -131,7 +131,7 @@ func TestRunnerStatusAndStartErrors(t *testing.T) {
 	}))
 	defer server.Close()
 	c, out := runnerCLI(t, server)
-	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Name: "mac", Tool: "herdr", ADEs: []string{"claude"}}); err != nil {
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Name: "mac", Tool: "paseo", ADEs: []string{"claude"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := (runner.State{Dir: c.stateDir}).Save(runner.RunFile{Run: "01938240-6c00-7000-8000-0000000000aa", Issue: "TEST-1", Worktree: "/fake/wt"}); err != nil {
@@ -145,7 +145,7 @@ func TestRunnerStatusAndStartErrors(t *testing.T) {
 			t.Fatalf("status lacks %q: %s", want, out.String())
 		}
 	}
-	if err := c.run(context.Background(), []string{"runner", "start"}); err == nil || !strings.Contains(err.Error(), "herdr") {
+	if err := c.run(context.Background(), []string{"runner", "start"}); err == nil || !strings.Contains(err.Error(), "paseo") {
 		t.Fatalf("start without an adapter: %v", err)
 	}
 }

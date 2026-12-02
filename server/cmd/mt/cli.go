@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,7 +36,7 @@ type cli struct {
 	runnerPath string
 	stateDir   string
 	agentsDir  string
-	newAdapter func(tool string) (adapter.Adapter, error)
+	newAdapter func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
 	launchctl  func(ctx context.Context, args ...string) error
 	executable func() (string, error)
 }

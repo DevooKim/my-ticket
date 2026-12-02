@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
+	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/adapter/fake"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
@@ -530,5 +531,41 @@ func TestRunnerTokensStayOnRunnerRoutes(t *testing.T) {
 	f.call(http.MethodGet, "/api/runner", f.token, nil, nil, http.StatusUnauthorized)
 	if run := f.waitState(issue, "failed"); run.Error.String != mutate.ReasonRunnerDeleted {
 		t.Fatalf("deleted runner run error %q", run.Error.String)
+	}
+}
+
+func TestRunnerFollowsTerminalStatus(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	issue := f.assign(seedBot)
+	run := f.waitState(issue, "running")
+	address := run.Terminal.String
+
+	// A dialog only a person can answer parks the run and records what it asks.
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Working})
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Blocked, Detail: "trust this folder\n\nYes, I trust this folder"})
+	f.waitState(issue, "waiting")
+	var kind, body string
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT type, body FROM run_events WHERE run_id = ? ORDER BY n DESC LIMIT 1`, run.ID).Scan(&kind, &body); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "question" || body != "trust this folder\n\nYes, I trust this folder" {
+		t.Fatalf("run event %q %q", kind, body)
+	}
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Working})
+	f.waitState(issue, "running")
+
+	// An ADE error fails the run with its reason and closes the terminal.
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Failed, Detail: "ADE 오류: rate limited"})
+	if run := f.waitState(issue, "failed"); run.Error.String != "ADE 오류: rate limited" {
+		t.Fatalf("failed run error %q", run.Error.String)
+	}
+	eventually(t, func() bool {
+		files, _ := f.state.List()
+		return !f.terminal(address).Alive && len(files) == 0
+	}, func() string { return "failed run still has a terminal or run file" })
+	if got := runStates(t, f.conn, run.ID); !slices.Equal(got, []string{"queued", "starting", "running", "waiting", "running", "failed"}) {
+		t.Fatalf("run states %v", got)
 	}
 }

@@ -382,7 +382,7 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		if msg.T == runner.TypeExited {
 			state = "exited"
 		}
-		result, err := h.service.ReportRun(ctx, s.runner, mutate.RunReport{Run: msg.Run, State: state, Terminal: msg.Terminal, Error: msg.Error})
+		result, err := h.service.ReportRun(ctx, s.runner, mutate.RunReport{Run: msg.Run, State: state, Terminal: msg.Terminal, Error: msg.Error, Body: msg.Body})
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}

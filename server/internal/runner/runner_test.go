@@ -35,7 +35,8 @@ func TestConfigRoundTrip(t *testing.T) {
 	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "mt runner register") {
 		t.Fatalf("missing config: %v", err)
 	}
-	want := Config{URL: "https://fake.example", Token: `to"ken`, ID: "id", Name: "runner", Tool: "fake", ADEs: []string{"claude", "pi"}}
+	want := Config{URL: "https://fake.example", Token: `to"ken`, ID: "id", Name: "runner", Tool: "fake", ADEs: []string{"claude", "pi"},
+		Commands: map[string][]string{"pi": {"env", "PATH=/opt/node/bin:/usr/bin", "/opt/node/bin/pi"}}}
 	if err := SaveConfig(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,8 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatalf("config mode: %v %v", info, err)
 	}
 	got, err := LoadConfig(path)
-	if err != nil || got.URL != want.URL || got.Token != want.Token || got.Tool != "fake" || !slices.Equal(got.ADEs, want.ADEs) {
+	if err != nil || got.URL != want.URL || got.Token != want.Token || got.Tool != "fake" || !slices.Equal(got.ADEs, want.ADEs) ||
+		len(got.Commands) != 1 || !slices.Equal(got.Commands["pi"], want.Commands["pi"]) {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte("url = \"https://fake.example\"\ntoken = \"t\"\n"), 0o600); err != nil {
@@ -53,13 +55,25 @@ func TestConfigRoundTrip(t *testing.T) {
 	if got, err := LoadConfig(path); err != nil || got.Tool != "herdr" || got.ADEs != nil {
 		t.Fatalf("defaults: %+v %v", got, err)
 	}
-	for _, bad := range []string{"url https", "url = bare", "ades = claude"} {
+	for _, bad := range []string{"url https", "url = bare", "ades = claude", `command.vim = ["vim"]`, "command.pi = []", `command.pi = "pi"`} {
 		if err := os.WriteFile(path, []byte(bad+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadConfig(path); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
+	}
+}
+
+func TestDetectADEsCountsConfiguredCommands(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	got := DetectADEs(map[string][]string{"pi": {"env", "PATH=/opt/node/bin", "/opt/node/bin/pi"}})
+	if !slices.Equal(got, []string{"claude", "pi"}) {
+		t.Fatalf("detected %v", got)
 	}
 }
 

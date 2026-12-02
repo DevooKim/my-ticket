@@ -18,17 +18,20 @@ import (
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/adapter/fake"
+	"my-ticket/server/internal/adapter/herdr"
 	"my-ticket/server/internal/runner"
 )
 
 // newAdapter maps runner.toml's tool to its adapter; each tool adds a case.
-func newAdapter(tool string) (adapter.Adapter, error) {
-	switch tool {
+func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
+	switch cfg.Tool {
+	case "herdr":
+		return herdr.New(cfg.Commands, log), nil
 	case "fake":
 		// In-memory terminals for checking the runner without an execution tool.
 		return fake.New(), nil
 	}
-	return nil, fmt.Errorf("no adapter for tool %q; set tool in runner.toml", tool)
+	return nil, fmt.Errorf("no adapter for tool %q; set tool in runner.toml", cfg.Tool)
 }
 
 func launchctl(ctx context.Context, args ...string) error {
@@ -71,7 +74,7 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOut bool) error {
 	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
 	if previous, err := runner.LoadConfig(c.runnerPath); err == nil {
-		cfg.ADEs = previous.ADEs
+		cfg.ADEs, cfg.Commands = previous.ADEs, previous.Commands
 		if cfg.Tool == "" {
 			cfg.Tool = previous.Tool
 		}
@@ -140,7 +143,7 @@ func (c *cli) runnerConfig() (runner.Config, error) {
 		return cfg, errors.New("invalid server URL in runner.toml; run mt runner register")
 	}
 	if cfg.ADEs == nil {
-		cfg.ADEs = runner.DetectADEs()
+		cfg.ADEs = runner.DetectADEs(cfg.Commands)
 	}
 	return cfg, nil
 }
@@ -150,7 +153,8 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tool, err := c.newAdapter(cfg.Tool)
+	log := slog.New(slog.NewTextHandler(c.errout, nil))
+	tool, err := c.newAdapter(cfg, log)
 	if err != nil {
 		return err
 	}
@@ -158,8 +162,7 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	defer stop()
 	r := &runner.Runner{
 		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs,
-		State: runner.State{Dir: c.stateDir}, Adapter: tool,
-		Log: slog.New(slog.NewTextHandler(c.errout, nil)),
+		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log,
 	}
 	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)
 	return r.Run(ctx)
@@ -227,7 +230,7 @@ func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
 		return err
 	}
 	// launchd would restart a runner that exits at once, forever.
-	if _, err := c.newAdapter(cfg.Tool); err != nil {
+	if _, err := c.newAdapter(cfg, slog.Default()); err != nil {
 		return err
 	}
 	program, err := c.executable()
