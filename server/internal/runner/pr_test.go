@@ -195,3 +195,19 @@ func TestPullRequestKeepsUncommittedWork(t *testing.T) {
 		})
 	}
 }
+
+func TestPullRequestTextHidesTokens(t *testing.T) {
+	state := State{Dir: t.TempDir()}
+	run := "01938240-6c00-7000-8000-0000000000c6"
+	if err := state.Save(RunFile{Run: run, Issue: "TEST-16", Token: "run-secret-token"}); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{State: state, URL: "https://fake.example", Token: "runner-secret-token"}
+	job := Job{Run: run, Issue: "TEST-16", Repo: "/srv/repo"}
+	hide := r.hidden(job, state.Worktree("TEST-16"))
+	for _, secret := range []string{"run-secret-token", "runner-secret-token"} {
+		if !slices.Contains(hide, secret) {
+			t.Errorf("%s not hidden: %q", secret, hide)
+		}
+	}
+}

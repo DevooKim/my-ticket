@@ -297,6 +297,9 @@ func TestRedact(t *testing.T) {
 		{"home directory hidden by value", "로그: " + macHome + "/Dev/app/out.log", "로그: …"},
 		{"tailnet name", "http://box.tail1234" + tailnetSuffix + ":3000/x", "…"},
 		{"ip address", "접속 192.168.0.12:8080/api 실패", "접속 … 실패"},
+		{"tailnet IPv6 address", "접속 fd7a:115c:a1e0::12 실패, http://[fd7a:115c:a1e0:ab12::3]:8080/api", "접속 … 실패, …"},
+		{"GitHub token", "토큰 ghp_" + strings.Repeat("a1", 18) + " 사용", "토큰 … 사용"},
+		{"code with colons", "std::vector와 a::b 정리", "std::vector와 a::b 정리"},
 		{"clean text", "썸네일 320px로 변경. 테스트 통과", "썸네일 320px로 변경. 테스트 통과"},
 	}
 	for _, tt := range tests {

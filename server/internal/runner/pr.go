@@ -195,14 +195,17 @@ func (r *Runner) deployMerged(ctx context.Context, job Job, worktree, repo strin
 	return step(ctx, target, "배포", job.Brief.DeployCmd, output)
 }
 
-// hidden lists what must not appear in a pull request: the server address and
-// the paths on this machine.
+// hidden lists what must not appear in a pull request: the server address,
+// the paths on this machine and the tokens the runner and the run hold.
 func (r *Runner) hidden(job Job, worktree string) []string {
-	paths := []string{job.Repo, worktree, r.State.Dir}
+	values := []string{job.Repo, worktree, r.State.Dir, r.Token}
 	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, home)
+		values = append(values, home)
 	}
-	return github.Hidden(r.URL, paths...)
+	if file, err := r.State.Load(job.Run); err == nil {
+		values = append(values, file.Token)
+	}
+	return github.Hidden(r.URL, values...)
 }
 
 // openPR runs the pull request step in the background, so a slow GitHub does
