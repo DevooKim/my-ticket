@@ -243,3 +243,32 @@ select.field option { background: var(--background); }
   .app-layout { padding-top: env(safe-area-inset-top); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   .tabbar { inset-inline: calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right)); }
 }
+
+/* Search */
+.search-page { display: grid; gap: 12px; align-content: start; max-width: 768px; min-width: 0; }
+.search-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.search-field { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; }
+.search-field input { width: 100%; min-width: 0; height: 100%; font-size: 14px; }
+.search-field input { background: transparent; }
+.search-field input:focus-visible { outline: none; }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.search-toggle[aria-pressed="true"] { background: var(--glass-state); color: var(--foreground); }
+.search-list > li + li { border-top: 1px solid var(--hair); }
+.search-row { display: grid; grid-template-columns: 16px max-content minmax(0, 1fr) max-content; align-items: center; gap: 4px 8px; min-height: 36px; padding: 6px 12px; }
+.search-row:hover { background: var(--glass-state); }
+.search-row[data-closed] { color: var(--muted-foreground); }
+.search-row mark { background: oklch(1 0 0 / 14%); color: var(--foreground); border-radius: 4px; }
+.search-snippet { grid-column: 3 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.search-snippet b { margin-right: 8px; color: var(--faint); font-weight: 400; }
+.search-more { justify-self: start; min-height: 36px; padding: 0 12px; border-radius: 10px; color: var(--muted-foreground); }
+.search-more:hover { background: var(--glass-state); color: var(--foreground); }
+@media (width < 768px) {
+  /* Title on its own line, then key and project, then the matched snippet. */
+  .search-row { min-height: 52px; grid-template-columns: 16px max-content minmax(0, 1fr); }
+  .search-row .issue-title { grid-area: 1 / 1 / 2 / -1; }
+  .search-row > svg { grid-area: 2 / 1; }
+  .search-row .issue-key { grid-area: 2 / 2; }
+  .search-row .issue-project { grid-area: 2 / 3; }
+  .search-snippet { grid-area: 3 / 1 / 4 / -1; }
+}

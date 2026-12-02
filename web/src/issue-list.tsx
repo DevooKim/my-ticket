@@ -73,11 +73,10 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
   </li>
 }
 
-export function IssueList({ projectId, query }: { projectId?: string; query?: string }) {
+export function IssueList({ projectId }: { projectId?: string }) {
   const projects = useRows('projects')
   const actors = useRows('actors')
   const labels = useRows('labels')
-  const comments = useRows('comments')
   const labelLinks = useLabelLinks()
   const issues = useIssues()
   const [grouping, setGrouping] = useState<'status' | 'project'>('status')
@@ -87,7 +86,6 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
   const actorOptions = useMemo(() => actorChoices(actors), [actors])
   const labelOptions = useMemo(() => labelChoices(labels), [labels])
-  const needle = query?.trim().toLowerCase() ?? ''
   const subIssues = useMemo(() => {
     const counts = new Map<string, SubIssues>()
     for (const issue of issues) {
@@ -100,12 +98,8 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
     return counts
   }, [issues])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
-  const filtered = useMemo(() => {
-    const hits = needle ? new Set(comments.filter(comment => comment.body.toLowerCase().includes(needle)).map(comment => comment.issue_id)) : undefined
-    return sorted.filter(issue => (!projectId || issue.project_id === projectId)
-      && matchesFilters(issue, filters, labelLinks.get(issue.id))
-      && (!needle || hits?.has(issue.id) || `${issueNumber(issue, projectMap.get(issue.project_id))} ${issue.title} ${String(issue.description ?? '')}`.toLowerCase().includes(needle)))
-  }, [comments, filters, labelLinks, needle, projectId, projectMap, sorted])
+  const filtered = useMemo(() => sorted.filter(issue => (!projectId || issue.project_id === projectId)
+    && matchesFilters(issue, filters, labelLinks.get(issue.id))), [filters, labelLinks, projectId, sorted])
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1)
   const current = Math.min(page, lastPage)
   const key = (issue: Issue) => grouping === 'status' ? issue.status : issue.project_id
@@ -122,7 +116,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
     <Picker label={label} choices={[all, ...options]} selected={filters[field]} trigger={<>{icon}{options.find(option => option.id === filters[field])?.label ?? label}</>} onSelect={id => { setFilters({ ...filters, [field]: id }); setPage(0) }} />
   )
   return <div className="issue-list" data-scoped={projectId != null || undefined}>
-    {query == null && <div className="issue-toolbar">
+    <div className="issue-toolbar">
       {!projectId && <div className="segmented" aria-label="묶기">
         <button type="button" aria-pressed={grouping === 'status'} onClick={() => { setGrouping('status'); setPage(0) }}>상태별</button>
         <button type="button" aria-pressed={grouping === 'project'} onClick={() => { setGrouping('project'); setPage(0) }}>프로젝트별</button>
@@ -136,7 +130,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
         </div>
         <Button variant="ghost" className="mobile-control" onClick={() => { setFilters(noFilters); setPage(0) }}>필터 초기화</Button>
       </Sheet>
-    </div>}
+    </div>
     <div className="glass-panel list-panel">
       {(grouping === 'status' ? statusKeys : projects.map(project => project.id)).map(id => {
         const rows = groups.get(id)
@@ -147,7 +141,7 @@ export function IssueList({ projectId, query }: { projectId?: string; query?: st
           <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} />)}</ul>
         </section>
       })}
-      {!filtered.length && <p className="p-4 text-muted-foreground">{needle ? '검색 결과 없음' : '이슈 없음'}</p>}
+      {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}
     </div>
     {lastPage > 0 && <nav aria-label="이슈 페이지" className="flex items-center justify-between gap-2 text-muted-foreground">
       <span className="font-mono text-[13px]">{current + 1} / {lastPage + 1} · {filtered.length}</span>

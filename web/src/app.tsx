@@ -5,6 +5,7 @@ import { Button } from './components/ui/button'
 import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
+import { useRecordRecent } from './recent'
 import { useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
 
@@ -24,6 +25,7 @@ export function App() {
   const issues = useIssues()
   const issueRef = pathname.startsWith('/issue/') ? decodeURIComponent(pathname.slice('/issue/'.length)) : undefined
   const openIssue = issueRef === undefined ? undefined : findIssue(issues, projects, issueRef)
+  useRecordRecent(openIssue?.id)
   const project = projects.find(item => pathname === `/projects/${item.id}` || item.id === openIssue?.project_id)
   const title = pathname.startsWith('/settings') ? '설정' : pathname === '/search' ? '검색'
     : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'

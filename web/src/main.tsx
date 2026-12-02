@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createRootRoute, createRoute, createRouter, Link, lazyRouteComponent, RouterProvider } from '@tanstack/react-router'
 import './index.css'
@@ -6,16 +5,11 @@ import './app.css'
 import { store, useRows } from './store/hooks'
 import { App } from './app'
 import { Inbox, NoticeList } from './inbox'
-import { IssueList } from './issue-list'
 import { IssuesLayout } from './issues-layout'
 import { Projects, ProjectView } from './projects'
 import { Settings } from './project-settings'
 import { registerServiceWorker } from './pwa'
-
-function SearchPage() {
-  const [query, setQuery] = useState('')
-  return <div className="grid gap-4"><input className="field w-64 max-w-full" aria-label="이슈 검색" placeholder="이슈 검색" value={query} onChange={event => setQuery(event.target.value)} />{query.trim() && <IssueList key={query} query={query} />}</div>
-}
+import { SearchPage } from './search-page'
 
 function ProjectPage() {
   const { projectId } = projectRoute.useParams()
