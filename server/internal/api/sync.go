@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -56,7 +58,26 @@ func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store) {
 		}
 		return response, nil
 	}, func(op *huma.Operation) { op.OperationID = "post-mutations" })
+	registerRunEvents(api, store)
 	router.Get("/api/sync/ws", store.ServeWS)
+}
+
+type runEventsQuery struct {
+	ID    string `path:"id" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	After int64  `query:"after" minimum:"0"`
+}
+
+func registerRunEvents(api huma.API, store *mtsync.Store) {
+	huma.Get(api, "/api/runs/{id}/events", func(ctx context.Context, input *runEventsQuery) (*struct{ Body mtsync.RunEventPage }, error) {
+		page, err := store.RunEvents(ctx, input.ID, input.After)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, huma.Error404NotFound("run not found")
+		}
+		if err != nil {
+			return nil, syncError(ctx, err)
+		}
+		return &struct{ Body mtsync.RunEventPage }{Body: page}, nil
+	}, func(op *huma.Operation) { op.OperationID = "get-run-events"; op.Errors = []int{404} })
 }
 
 func syncError(ctx context.Context, err error) error {

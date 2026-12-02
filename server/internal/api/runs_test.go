@@ -1,0 +1,313 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/go-chi/chi/v5"
+
+	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
+	mtsync "my-ticket/server/internal/sync"
+)
+
+const seedBot = "01938240-6c00-7000-8000-000000000002"
+
+func change(t *testing.T, router http.Handler, name string, args map[string]any) {
+	t.Helper()
+	expectOK(t, send(t, router, request(t, name, args))...)
+}
+
+func patch(t *testing.T, router http.Handler, kind, id string, values map[string]any) {
+	t.Helper()
+	change(t, router, kind+".update", map[string]any{"id": id, "patch": values})
+}
+
+func newRunIssue(t *testing.T, router http.Handler, project string) string {
+	t.Helper()
+	issue := id(t)
+	change(t, router, "issue.create", map[string]any{
+		"id": issue, "project_id": project, "title": "Run issue", "status": "todo", "assignee_id": seedBot,
+	})
+	return issue
+}
+
+func runFor(t *testing.T, conn *sql.DB, issue string, count int) db.Run {
+	t.Helper()
+	var actual int
+	if err := conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM runs WHERE issue_id = ?`, issue).Scan(&actual); err != nil || actual != count {
+		t.Fatalf("issue %s run count = %d, want %d: %v", issue, actual, count, err)
+	}
+	if count == 0 {
+		return db.Run{}
+	}
+	var runID string
+	if err := conn.QueryRowContext(t.Context(), `SELECT id FROM runs WHERE issue_id = ? ORDER BY attempt DESC LIMIT 1`, issue).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.New(conn).GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func TestRunStartRules(t *testing.T) {
+	for _, reason := range []string{"human", "disabled", "backlog", "blocked", "open"} {
+		t.Run(reason, func(t *testing.T) {
+			conn, router := syncFixture(t)
+			project, issue, _ := setupIssue(t, router)
+			values := map[string]any{"status": "todo", "assignee_id": seedBot}
+			want := 0
+			switch reason {
+			case "human":
+				values["assignee_id"] = mutate.SeedActorID
+			case "disabled":
+				patch(t, router, "bot", seedBot, map[string]any{"enabled": false})
+			case "backlog":
+				delete(values, "status")
+			case "blocked":
+				blocker := id(t)
+				change(t, router, "issue.create", map[string]any{"id": blocker, "project_id": project, "title": "Blocker", "status": "canceled"})
+				link := id(t)
+				change(t, router, "relation.create", map[string]any{"id": link, "issue_id": blocker, "other_id": issue, "type": "blocks"})
+				patch(t, router, "issue", issue, values)
+				runFor(t, conn, issue, 0)
+				patch(t, router, "issue", blocker, map[string]any{"status": "done"})
+				if run := runFor(t, conn, issue, 1); run.State != "starting" {
+					t.Fatalf("unblocked run: %+v", run)
+				}
+				return
+			case "open":
+				patch(t, router, "issue", issue, values)
+				want = 1
+				values = map[string]any{"title": "Updated with open run"}
+			}
+			patch(t, router, "issue", issue, values)
+			runFor(t, conn, issue, want)
+			if reason == "disabled" {
+				patch(t, router, "bot", seedBot, map[string]any{"enabled": true})
+				runFor(t, conn, issue, 1)
+			}
+		})
+	}
+}
+
+func TestRunQueuePersistsAndPromotesFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.sqlite")
+	open := func() (*sql.DB, *mutate.Service, *chi.Mux) {
+		t.Helper()
+		conn, err := db.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		store := mtsync.New(conn)
+		service := mutate.New(store)
+		if err := service.ResumeQueue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		router := chi.NewRouter()
+		RegisterSync(router, Register(router), store)
+		return conn, service, router
+	}
+	conn, _, router := open()
+	project, _, _ := setupIssue(t, router)
+	patch(t, router, "project", project, map[string]any{"finish": "merge"})
+	issues := make([]string, 4)
+	for i := range issues {
+		issues[i] = newRunIssue(t, router, project)
+	}
+	check := func(conn *sql.DB, states ...string) {
+		t.Helper()
+		for i, want := range states {
+			if run := runFor(t, conn, issues[i], 1); run.State != want {
+				t.Fatalf("run %d = %s, want %s", i+1, run.State, want)
+			}
+		}
+	}
+	check(conn, "starting", "starting", "queued", "queued")
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conn, service, router := open()
+	check(conn, "starting", "starting", "queued", "queued")
+	first := runFor(t, conn, issues[0], 1).ID
+	for _, state := range []string{"running", "finishing", "succeeded"} {
+		if err := service.TransitionRun(t.Context(), first, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(conn, "succeeded", "starting", "starting", "queued")
+	patch(t, router, "issue", issues[1], map[string]any{"status": "backlog"})
+	check(conn, "succeeded", "canceled", "starting", "starting")
+}
+
+func TestRunCanceledOnIssueChange(t *testing.T) {
+	for _, values := range []map[string]any{
+		{"status": "backlog"}, {"status": "canceled"}, {"assignee_id": mutate.SeedActorID},
+	} {
+		t.Run(fmt.Sprint(values), func(t *testing.T) {
+			conn, router := syncFixture(t)
+			project, _, _ := setupIssue(t, router)
+			issue := newRunIssue(t, router, project)
+			patch(t, router, "issue", issue, values)
+			if run := runFor(t, conn, issue, 1); run.State != "canceled" || !run.EndedAt.Valid {
+				t.Fatalf("run not canceled: %+v", run)
+			}
+		})
+	}
+}
+
+func TestRunWaitReleasesSlot(t *testing.T) {
+	conn, router := syncFixture(t)
+	project, _, _ := setupIssue(t, router)
+	change(t, router, "setting.set", map[string]any{"key": "max_running", "value": 1})
+	first := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	second := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	service := mutate.New(mtsync.New(conn))
+	move := func(state string, valid bool) {
+		t.Helper()
+		if err := service.TransitionRun(t.Context(), first, state); (err == nil) != valid {
+			t.Fatalf("transition to %s: %v", state, err)
+		}
+	}
+	move("running", true)
+	move("finishing", false) // A review project must enter reviewing first.
+	move("waiting_children", true)
+	move("running", false) // The next run got the free slot.
+	change(t, router, "run.cancel", map[string]any{"id": second})
+	move("running", true)
+	move("reviewing", true)
+	move("finishing", true)
+	move("succeeded", true)
+	move("canceled", false)
+}
+
+func TestRunAssignmentOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, botModel, botEffort, assignModel, assignEffort, wantModel, wantEffort string
+	}{
+		{"fixed", "fixed", "high", "", "", "fixed", "high"},
+		{"autonomous selected", "", "", "picked", "low", "picked", "low"},
+		{"autonomous default", "", "", "", "", "", ""},
+		{"per field", "fixed", "", "", "low", "fixed", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, router := syncFixture(t)
+			_, issue, _ := setupIssue(t, router)
+			bot := id(t)
+			change(t, router, "bot.create", map[string]any{
+				"id": bot, "name": "Fake bot", "ade": "pi", "model": tc.botModel, "effort": tc.botEffort, "role": "worker", "scope": "commit",
+			})
+			values := map[string]any{"status": "todo", "assignee_id": bot}
+			for key, fixed := range map[string]string{"assign_model": tc.botModel, "assign_effort": tc.botEffort} {
+				if fixed == "" {
+					continue
+				}
+				values[key] = "override"
+				r := send(t, router, request(t, "issue.update", map[string]any{"id": issue, "patch": values}))[0]
+				if r.OK || r.Error == "" {
+					t.Fatalf("fixed %s override was accepted: %+v", key, r)
+				}
+				delete(values, key)
+				runFor(t, conn, issue, 0)
+			}
+			if tc.assignModel != "" {
+				values["assign_model"] = tc.assignModel
+			}
+			if tc.assignEffort != "" {
+				values["assign_effort"] = tc.assignEffort
+			}
+			patch(t, router, "issue", issue, values)
+			run := runFor(t, conn, issue, 1)
+			if run.BotID != bot || run.Ade != "pi" || run.Model.String != tc.wantModel || run.Effort.String != tc.wantEffort ||
+				run.Model.Valid != (tc.wantModel != "") || run.Effort.Valid != (tc.wantEffort != "") {
+				t.Fatalf("incorrect assignment snapshot: %+v", run)
+			}
+			patch(t, router, "bot", bot, map[string]any{"name": "Renamed", "ade": "claude"})
+			if run := runFor(t, conn, issue, 1); run.Ade != "pi" {
+				t.Fatalf("bot update rewrote run snapshot: %+v", run)
+			}
+		})
+	}
+}
+
+func TestRunEventsHistoryAndWatch(t *testing.T) {
+	conn, router := syncFixture(t)
+	project, _, _ := setupIssue(t, router)
+	first := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	second := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	service := mutate.New(mtsync.New(conn))
+	for _, run := range []string{first, second} {
+		if err := service.TransitionRun(t.Context(), run, "succeeded"); err == nil {
+			t.Fatal("starting → succeeded accepted")
+		}
+		for _, state := range []string{"running", "waiting"} {
+			if err := service.TransitionRun(t.Context(), run, state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, body := range []string{"historical", "last seen"} {
+			if err := service.AppendRunEvent(t.Context(), run, "action", body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var history mtsync.RunEventPage
+	jsonCall(t, router, http.MethodGet, fmt.Sprintf("/api/runs/%s/events?after=1", first), nil, &history)
+	if len(history.Events) != 1 || history.Events[0].RunID != first || history.Events[0].N != 2 || history.Events[0].Body != "last seen" {
+		t.Fatalf("incorrect history: %+v", history)
+	}
+	var snapshot mtsync.Snapshot
+	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
+	if _, ok := snapshot.Rows["run_events"]; ok {
+		t.Fatal("run events should not appear in bootstrap")
+	}
+
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/sync/ws?since=%d", strings.TrimPrefix(srv.URL, "http"), snapshot.Seq), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := wsjson.Write(ctx, ws, map[string]any{"t": "watch", "run": first, "after": 2}); err != nil {
+		t.Fatal(err)
+	}
+	answer := request(t, "run.answer", map[string]any{"id": first, "body": "watched answer"})
+	other := send(t, router, request(t, "run.answer", map[string]any{"id": second, "body": "unwatched answer"}))[0]
+	results := send(t, router, answer, answer)
+	if !other.OK || !results[0].OK || results[0].Seq != 0 || results[1] != results[0] {
+		t.Fatalf("invalid answer results: %+v %+v", other, results)
+	}
+	var event struct {
+		T    string `json:"t"`
+		Run  string `json:"run"`
+		N    int64  `json:"n"`
+		Type string `json:"type"`
+		Body string `json:"body"`
+	}
+	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.N != 3 || event.Type != "answer" || event.Body != "watched answer" {
+		t.Fatalf("incorrect watched event: %+v, %v", event, err)
+	}
+	change(t, router, "run.cancel", map[string]any{"id": first})
+	var message struct {
+		T string `json:"t"`
+		mtsync.Change
+	}
+	if err := wsjson.Read(ctx, ws, &message); err != nil || message.T != "change" || message.Entity != "runs" || message.ID != first || message.Seq != snapshot.Seq+1 {
+		t.Fatalf("incorrect sync after run event: %+v, %v", message, err)
+	}
+}
