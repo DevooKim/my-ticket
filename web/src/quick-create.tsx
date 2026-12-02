@@ -5,11 +5,13 @@ import { Button } from './components/ui/button'
 import { actorChoices, projectChoices, statusChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
 import { select } from './selection'
+import { useAfterSheets } from './sheet-history'
 import { store, useRows } from './store/hooks'
 import { uuid7, type Status } from './store/model'
 
 export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
   const navigate = useNavigate()
+  const afterSheets = useAfterSheets()
   const { pathname } = useLocation()
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const actors = useRows('actors')
@@ -47,7 +49,10 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
     // The new issue is the one the next keystroke should act on (assign, move).
     select(id)
     onCreated()
-    if (pathname !== `/projects/${project.id}` && pathname !== '/issues') void navigate({ to: '/issues' })
+    if (pathname !== `/projects/${project.id}` && pathname !== '/issues') {
+      await afterSheets()
+      void navigate({ to: '/issues' })
+    }
   }
 
   return <Sheet title="새 이슈" open={open} onOpenChange={onOpenChange} trigger={trigger} panelClass="create-sheet" quiet>

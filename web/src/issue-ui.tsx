@@ -3,6 +3,7 @@ import { Drawer } from '@base-ui/react/drawer'
 import { Popover } from '@base-ui/react/popover'
 import { Bot, Check, Circle, CircleCheck, CircleDashed, CircleDot, CircleX, Search, User, X } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { useSheetHistory } from './sheet-history'
 import type { Project, Row, Status } from './store/model'
 
 export const statuses = {
@@ -53,8 +54,16 @@ export const usePhone = () => useSyncExternalStore(subscribePhone, isPhone, serv
 export function Sheet({ title, open, onOpenChange, trigger, children, panelClass = '', quiet = false }: {
   title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger: ReactElement; children: ReactNode; panelClass?: string; quiet?: boolean
 }) {
-  return <Drawer.Root open={open} onOpenChange={onOpenChange} swipeDirection="down">
+  const [own, setOwn] = useState(false)
+  const visible = open ?? own
+  const change = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
+  useSheetHistory(visible, () => change(false))
+  return <Drawer.Root open={visible} onOpenChange={change} swipeDirection="down">
     <Drawer.Trigger render={trigger} />
+    <Drawer.VirtualKeyboardProvider>
     <Drawer.Portal>
       <Drawer.Backdrop className="sheet-scrim" />
       <Drawer.Viewport className="sheet-viewport">
@@ -68,17 +77,19 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
         </Drawer.Popup>
       </Drawer.Viewport>
     </Drawer.Portal>
+    </Drawer.VirtualKeyboardProvider>
   </Drawer.Root>
 }
 
 export type Choice = { id: string; label: string; content?: ReactNode }
 
-export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false }: {
+export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange }: {
   label: string; choices: readonly Choice[]; selected: string | readonly string[]; onSelect: (id: string) => void;
-  trigger: ReactNode; className?: string; multiple?: boolean
+  trigger: ReactNode; className?: string; multiple?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void
 }) {
   const phone = usePhone()
-  const [open, setOpen] = useState(false)
+  const [inner, setOpen] = useState(false)
+  const open = controlled ?? inner
   const [query, setQuery] = useState('')
   const id = useId()
   const search = useRef<HTMLInputElement>(null)
@@ -86,6 +97,7 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
   const results = open ? choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle)) : []
   const setVisible = (visible: boolean) => {
     setOpen(visible)
+    onOpenChange?.(visible)
     if (!visible) setQuery('')
   }
   const isSelected = (id: string) => typeof selected === 'string' ? selected === id : selected.includes(id)
