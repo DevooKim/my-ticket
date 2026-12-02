@@ -1,0 +1,45 @@
+package github
+
+import (
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The pull request lives on a public host, so what a bot wrote in its summary
+// must not carry the server's address or a path on the runner's machine.
+var (
+	homePath   = regexp.MustCompile(`(?:/Users|/home)/[^\s"'<>)\]]+`)
+	tailnet    = regexp.MustCompile(`(?:https?://)?[A-Za-z0-9.-]+\.ts\.net(?::[0-9]+)?[^\s"'<>)\]]*`)
+	ipAddress  = regexp.MustCompile(`(?:https?://)?\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b(?::[0-9]+)?[^\s"'<>)\]]*`)
+	hiddenText = "…"
+)
+
+// Hidden lists values to keep out of PR text: the server address and the
+// paths the runner works in. Empty values are skipped.
+func Hidden(server string, paths ...string) []string {
+	hide := slices.Clone(paths)
+	if server = strings.TrimRight(strings.TrimSpace(server), "/"); server != "" {
+		hide = append(hide, server)
+		if u, err := url.Parse(server); err == nil && u.Host != "" {
+			hide = append(hide, u.Host)
+		}
+	}
+	return hide
+}
+
+// Redact replaces every hidden value, and anything shaped like a home
+// directory path, a tailnet name or an IP address, with an ellipsis.
+func Redact(text string, hide []string) string {
+	hide = slices.DeleteFunc(slices.Clone(hide), func(s string) bool { return len(strings.TrimSpace(s)) < 3 })
+	// Longest first, so a path is not left half replaced by its parent.
+	slices.SortFunc(hide, func(a, b string) int { return len(b) - len(a) })
+	for _, value := range hide {
+		text = strings.ReplaceAll(text, value, hiddenText)
+	}
+	for _, re := range []*regexp.Regexp{tailnet, ipAddress, homePath} {
+		text = re.ReplaceAllString(text, hiddenText)
+	}
+	return text
+}
