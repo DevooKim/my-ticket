@@ -98,12 +98,15 @@ func TestSyncAuthentication(t *testing.T) {
 		return id.String()
 	}
 	projectID, issueID := newID(), newID()
-	res := call(http.MethodPost, "/api/mutations", map[string]any{"mutations": []map[string]any{
+	// Projects are the person's (their commands run on the runner); the bot files the issue.
+	call(http.MethodPost, "/api/mutations", map[string]any{"mutations": []map[string]any{
 		{"id": newID(), "name": "project.create", "args": map[string]string{"id": projectID, "name": "Fake", "key": "TEST", "color": "blue"}},
+	}}, cookies[0], "", http.StatusOK)
+	res := call(http.MethodPost, "/api/mutations", map[string]any{"mutations": []map[string]any{
 		{"id": newID(), "name": "issue.create", "args": map[string]string{"id": issueID, "title": "Fake", "project_id": projectID}},
 	}}, nil, token.Token, http.StatusOK)
 	var results struct{ Results []mutate.Result }
-	if err := json.Unmarshal(res.Body.Bytes(), &results); err != nil || len(results.Results) != 2 || !results.Results[1].OK {
+	if err := json.Unmarshal(res.Body.Bytes(), &results); err != nil || len(results.Results) != 1 || !results.Results[0].OK {
 		t.Fatalf("authorized mutations failed: %+v, %v", results, err)
 	}
 	row, err := db.New(conn).GetIssue(t.Context(), issueID)

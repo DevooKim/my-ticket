@@ -151,6 +151,9 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 		return rejected("args must be an object")
 	}
 	entity, action, _ := strings.Cut(name, ".")
+	if err := m.humanOnly(entity, action, args); err != nil {
+		return err
+	}
 	switch entity {
 	case "issue":
 		if action == "approve" || action == "rework" {
@@ -173,4 +176,35 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 		}
 	}
 	return rejected("unknown mutation name")
+}
+
+// humanOnly keeps what bots must not decide with the person: project
+// settings (the runner runs their commands in its shell), settings such as
+// max_running and push switches, and who reviews an issue (the reviewer
+// decides what reaches the base branch). Bot-made sub-issues get the bot as
+// reviewer on the server, so bots never send reviewer_id, and detaching a
+// sub-issue would leave a top-level issue the bot reviews.
+func (m *mutation) humanOnly(entity, action string, args object) error {
+	if m.actor == SeedActorID {
+		return nil
+	}
+	switch {
+	case entity == "project" || entity == "setting":
+		return rejected("only the human can change " + entity + "s")
+	case entity == "issue" && action == "create":
+		if _, ok := args["reviewer_id"]; ok {
+			return rejected("only the human can set the reviewer")
+		}
+	case entity == "issue" && action == "update":
+		var patch object
+		if json.Unmarshal(args["patch"], &patch) != nil {
+			return nil
+		}
+		for _, field := range []string{"reviewer_id", "parent_id"} {
+			if _, ok := patch[field]; ok {
+				return rejected("only the human can set " + field)
+			}
+		}
+	}
+	return nil
 }

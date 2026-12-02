@@ -1,0 +1,97 @@
+package main
+
+import (
+	"testing"
+
+	"my-ticket/server/internal/mutate"
+)
+
+func (f *runnerFixture) botToken() string {
+	f.t.Helper()
+	token := "bot-" + newID(f.t)
+	if _, err := f.conn.Exec(`INSERT INTO api_tokens (id, hash, actor_id) VALUES (?, ?, ?)`, newID(f.t), f.auth.Hash(token), seedBot); err != nil {
+		f.t.Fatal(err)
+	}
+	return token
+}
+
+// The runner runs project commands in its own shell and the reviewer decides
+// what reaches the base branch, so neither can be changed by a bot.
+func TestBotCannotChangeProjectsOrSettings(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	bot := f.botToken()
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}},
+		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "true"}}},
+		{"project.create", map[string]any{"id": newID(t), "name": "Other", "key": "OTH", "color": "blue", "test_cmd": "true"}},
+		{"project.archive", map[string]any{"id": f.project}},
+		{"setting.set", map[string]any{"key": "max_running", "value": 50}},
+		{"setting.set", map[string]any{"key": "push_failed", "value": false}},
+	} {
+		if res := f.mutateAs(bot, tc.name, tc.args); res.OK {
+			t.Errorf("bot %s %v: %+v", tc.name, tc.args, res)
+		}
+	}
+	var cmd, finish string
+	if err := f.conn.QueryRow(`SELECT COALESCE(test_cmd, ''), finish FROM projects WHERE id = ?`, f.project).Scan(&cmd, &finish); err != nil {
+		t.Fatal(err)
+	}
+	if cmd != "" || finish != "review" {
+		t.Fatalf("project changed by a bot: test_cmd %q finish %q", cmd, finish)
+	}
+	var running string
+	if err := f.conn.QueryRow(`SELECT value FROM settings WHERE key = 'max_running'`).Scan(&running); err != nil || running != "10" {
+		t.Fatalf("max_running %q %v", running, err)
+	}
+	f.mutate("project.update", map[string]any{"id": f.project, "patch": map[string]any{"test_cmd": "true"}})
+	f.mutate("setting.set", map[string]any{"key": "push_failed", "value": false})
+}
+
+func TestBotCannotTakeOverReview(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	bot := f.botToken()
+	top := newID(t)
+	f.mutate("issue.create", map[string]any{"id": top, "project_id": f.project, "title": "Top"})
+
+	reviewer := func(issue string) string {
+		t.Helper()
+		var id string
+		if err := f.conn.QueryRow(`SELECT reviewer_id FROM issues WHERE id = ?`, issue).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if res := f.mutateAs(bot, "issue.update", map[string]any{"id": top, "patch": map[string]any{"reviewer_id": seedBot}}); res.OK {
+		t.Errorf("bot moved the review to itself: %+v", res)
+	}
+	own := newID(t)
+	if res := f.mutateAs(bot, "issue.create", map[string]any{"id": own, "project_id": f.project, "title": "Own", "reviewer_id": seedBot}); res.OK {
+		t.Errorf("bot made a top-level issue it reviews: %+v", res)
+	}
+	// A sub-issue the bot made is reviewed by the bot; detaching it from the
+	// parent would make it a top-level issue that merges without the person.
+	child := newID(t)
+	if res := f.mutateAs(bot, "issue.create", map[string]any{"id": child, "project_id": f.project, "title": "Child", "parent_id": top}); !res.OK {
+		t.Fatalf("create child: %+v", res)
+	}
+	if got := reviewer(child); got != seedBot {
+		t.Fatalf("child reviewer %s", got)
+	}
+	if res := f.mutateAs(bot, "issue.update", map[string]any{"id": child, "patch": map[string]any{"parent_id": nil}}); res.OK {
+		t.Errorf("bot detached its sub-issue: %+v", res)
+	}
+	if got := reviewer(top); got != mutate.SeedActorID {
+		t.Fatalf("top reviewer %s", got)
+	}
+	// The bot still works its own sub-issues, and the person may hand over a review.
+	if res := f.mutateAs(bot, "issue.update", map[string]any{"id": child, "patch": map[string]any{"status": "todo", "title": "Child 2"}}); !res.OK {
+		t.Fatalf("bot update: %+v", res)
+	}
+	f.mutate("issue.update", map[string]any{"id": top, "patch": map[string]any{"reviewer_id": seedBot}})
+	if got := reviewer(top); got != seedBot {
+		t.Fatalf("person could not set the reviewer: %s", got)
+	}
+}
