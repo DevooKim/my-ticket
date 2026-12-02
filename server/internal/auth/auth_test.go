@@ -173,8 +173,10 @@ func TestAuthentication(t *testing.T) {
 			t.Fatal("plaintext secret in database")
 		}
 	}
-	for i := 0; i < 3; i++ {
-		request("POST", "/api/login", `{"password":"invalid"}`, nil, "")
+	for i := 0; i < loginFailures; i++ {
+		if w = request("POST", "/api/login", `{"password":"invalid"}`, nil, ""); w.Code != 401 {
+			t.Fatal(w.Code)
+		}
 	}
 	if w = request("POST", "/api/login", string(payload), nil, ""); w.Code != 429 {
 		t.Fatal(w.Code)

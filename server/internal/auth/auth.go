@@ -38,10 +38,25 @@ func RunnerPath(path string) bool {
 	return strings.HasPrefix(path, "/api/runner/") || path == "/api/runner"
 }
 
+const (
+	// SessionLifetime is how long a web session stays valid after its last use (SPEC §13).
+	SessionLifetime = 30 * 24 * time.Hour
+	// sessionRefreshAfter keeps the write to one per day instead of one per request.
+	sessionRefreshAfter = 24 * time.Hour
+	// cookieLifetime is longer than any session so the stored expiry, not the browser, ends a session.
+	// A page that only opens the WebSocket never receives a fresh cookie it could rely on.
+	cookieLifetime = 400 * 24 * time.Hour
+	loginWindow    = time.Minute
+	loginFailures  = 5
+	// sessionTimeFormat is fixed width so stored expiries compare correctly as text.
+	sessionTimeFormat = "2006-01-02T15:04:05.000Z"
+)
+
 type Auth struct {
 	db       *sql.DB
 	password []byte
 	key      []byte
+	now      func() time.Time
 	mu       sync.Mutex
 	attempts []time.Time
 	streamMu sync.Mutex
@@ -55,7 +70,7 @@ func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
 	if len(sessionKey) < 32 {
 		return nil, errors.New("MT_SESSION_KEY must contain at least 32 bytes")
 	}
-	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey), streams: make(map[string]map[*http.Request]context.CancelFunc)}, nil
+	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey), now: time.Now, streams: make(map[string]map[*http.Request]context.CancelFunc)}, nil
 }
 
 func (a *Auth) hash(value string) []byte {
@@ -99,6 +114,35 @@ func sameOrigin(r *http.Request) bool {
 	return err == nil && u.Host == r.Host && (u.Scheme == "https" || u.Scheme == "http")
 }
 
+// reserveAttempt records a login attempt and reports whether the failure budget still allowed it.
+func (a *Auth) reserveAttempt(now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	kept := a.attempts[:0]
+	for _, t := range a.attempts {
+		if now.Sub(t) < loginWindow {
+			kept = append(kept, t)
+		}
+	}
+	a.attempts = kept
+	if len(a.attempts) >= loginFailures {
+		return false
+	}
+	a.attempts = append(a.attempts, now)
+	return true
+}
+
+func (a *Auth) releaseAttempt(at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, t := range a.attempts {
+		if t.Equal(at) {
+			a.attempts = append(a.attempts[:i], a.attempts[i+1:]...)
+			return
+		}
+	}
+}
+
 func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -108,22 +152,14 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	a.mu.Lock()
-	now := time.Now()
-	kept := a.attempts[:0]
-	for _, t := range a.attempts {
-		if now.Sub(t) < time.Minute {
-			kept = append(kept, t)
-		}
-	}
-	a.attempts = kept
-	if len(a.attempts) >= 5 {
-		a.mu.Unlock()
+	// The limit is global: behind the reverse proxy every client has the proxy's address, so per-address counting would not tell them apart.
+	// Only failures count. The slot is taken before the slow password check so parallel guesses cannot all slip through,
+	// and it is given back when the password is right so daily use never runs out of attempts.
+	now := a.now()
+	if !a.reserveAttempt(now) {
 		http.Error(w, "too many attempts", 429)
 		return
 	}
-	a.attempts = append(a.attempts, now)
-	a.mu.Unlock()
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -131,6 +167,7 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
+	a.releaseAttempt(now)
 	value, err := secret()
 	if err != nil {
 		http.Error(w, "internal error", 500)
@@ -141,13 +178,12 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", 500)
 		return
 	}
-	expiry := time.Now().Add(24 * time.Hour)
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO sessions(id, hash, expires_at) VALUES (?, ?, ?)", id.String(), a.hash(value), expiry.UTC().Format(time.RFC3339Nano))
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO sessions(id, hash, expires_at) VALUES (?, ?, ?)", id.String(), a.hash(value), now.Add(SessionLifetime).UTC().Format(sessionTimeFormat))
 	if err != nil {
 		http.Error(w, "internal error", 500)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "mt_session", Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, Expires: expiry})
+	http.SetCookie(w, &http.Cookie{Name: "mt_session", Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, Expires: now.Add(cookieLifetime)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -214,7 +250,12 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			if stream {
 				a.streamMu.Lock()
 			}
-			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, hash, time.Now().UTC().Format(time.RFC3339Nano)).Scan(&id)
+			now := a.now()
+			var expires string
+			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id, s.expires_at FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, hash, now.UTC().Format(sessionTimeFormat)).Scan(&id, &expires)
+			if id != "" {
+				a.extendSession(r.Context(), hash, expires, now)
+			}
 			if stream {
 				if id != "" {
 					ctx, cancel := context.WithCancel(r.Context())
@@ -247,6 +288,16 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// extendSession slides the expiry forward while the session is in use. A failed refresh is only logged: the session is still valid and a busy database must not fail a read.
+func (a *Auth) extendSession(ctx context.Context, hash []byte, expires string, now time.Time) {
+	if until, err := time.Parse(time.RFC3339Nano, expires); err == nil && until.Sub(now) >= SessionLifetime-sessionRefreshAfter {
+		return
+	}
+	if _, err := a.db.ExecContext(ctx, `UPDATE sessions SET expires_at=? WHERE hash=? AND deleted_at IS NULL`, now.Add(SessionLifetime).UTC().Format(sessionTimeFormat), hash); err != nil {
+		slog.WarnContext(ctx, "extend session", "error", err)
+	}
 }
 
 func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
