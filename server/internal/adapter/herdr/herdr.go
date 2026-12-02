@@ -42,8 +42,18 @@ type Adapter struct {
 
 	mu sync.Mutex
 	// pending holds first messages hc reported as not delivered.
-	pending map[string]string
+	pending map[string]*firstMessage
 }
+
+// firstMessage is a first message still to resend, with the resends tried.
+type firstMessage struct {
+	text  string
+	tries int
+}
+
+// firstMessageTries caps resends of a first message: an agent that never
+// got its task would sit idle with nothing to report.
+const firstMessageTries = 3
 
 var _ adapter.Adapter = (*Adapter)(nil)
 
@@ -147,9 +157,9 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 		a.log().Warn("first message not sent", "terminal", started.Address, "reason", started.FirstMessage.Reason)
 		a.mu.Lock()
 		if a.pending == nil {
-			a.pending = map[string]string{}
+			a.pending = map[string]*firstMessage{}
 		}
-		a.pending[started.Address] = message
+		a.pending[started.Address] = &firstMessage{text: message}
 		a.mu.Unlock()
 	}
 	return started.Address, nil
@@ -241,7 +251,7 @@ func (a *Adapter) Remove(ctx context.Context, issue string) error {
 	return errors.Join(failed...)
 }
 
-func (a *Adapter) takePending(terminal string) (string, bool) {
+func (a *Adapter) takePending(terminal string) (*firstMessage, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	message, ok := a.pending[terminal]
@@ -412,7 +422,10 @@ func (w *watcher) status(ctx context.Context, s *status) {
 	event := adapter.Event{Kind: kind, Detail: s.Msg}
 	switch kind {
 	case adapter.Idle:
-		w.a.resend(ctx, w.terminal)
+		if !w.a.resend(ctx, w.terminal) {
+			w.emit(ctx, adapter.Event{Kind: adapter.Failed, Detail: "첫 메시지를 전달하지 못함"})
+			return
+		}
 	case adapter.Blocked:
 		event.Detail = join(orDefault(s.Msg, "터미널에서 확인 필요"), w.a.screen(ctx, w.terminal))
 	case adapter.Failed:
@@ -433,24 +446,42 @@ func (w *watcher) emit(ctx context.Context, event adapter.Event) {
 }
 
 // resend delivers a first message hc could not send, once the agent is idle
-// and its screen does not already show it.
-func (a *Adapter) resend(ctx context.Context, terminal string) {
+// and its screen does not already show it. A try that fails waits for the
+// next idle; it returns false once the tries are used up.
+func (a *Adapter) resend(ctx context.Context, terminal string) bool {
 	message, ok := a.takePending(terminal)
 	if !ok {
-		return
+		return true
 	}
 	screen, err := a.call(ctx, "read", "--lines", "200", "--", terminal)
 	if err != nil {
 		a.log().Warn("read before resending first message", "terminal", terminal, "error", err)
-		return
+		return a.retryFirst(terminal, message)
 	}
-	first, _, _ := strings.Cut(message, "\n")
+	first, _, _ := strings.Cut(message.text, "\n")
 	if strings.Contains(string(screen), first) {
-		return
+		return true
 	}
-	if _, err := a.call(ctx, "send", "--json", "--if", "idle", "--", terminal, message); err != nil {
+	if _, err := a.call(ctx, "send", "--json", "--if", "idle", "--", terminal, message.text); err != nil {
 		a.log().Warn("resend first message", "terminal", terminal, "error", err)
+		return a.retryFirst(terminal, message)
 	}
+	return true
+}
+
+// retryFirst keeps a first message for the next idle while tries are left.
+func (a *Adapter) retryFirst(terminal string, message *firstMessage) bool {
+	message.tries++
+	if message.tries >= firstMessageTries {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pending == nil {
+		a.pending = map[string]*firstMessage{}
+	}
+	a.pending[terminal] = message
+	return true
 }
 
 // screen is the end of the visible screen, for a person deciding what the

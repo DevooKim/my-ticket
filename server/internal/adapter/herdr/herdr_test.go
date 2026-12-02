@@ -400,3 +400,60 @@ func TestRemoveFinishedTerminalsOfAnIssue(t *testing.T) {
 		t.Fatalf("error %v", err)
 	}
 }
+
+// A resend hc refuses for a moment (the agent got busy) is tried at the next
+// idle; one that keeps failing ends the run instead of leaving it idle.
+func TestFirstMessageResendIsRetried(t *testing.T) {
+	refused := `{"error":{"kind":"status_mismatch","message":"terminal is not idle"}}`
+	t.Run("second try", func(t *testing.T) {
+		hc, a := newFake(t)
+		hc.set("run.out", `{"address":"t42","first_message":{"sent":false,"reason":"not_ready"}}`)
+		hc.set("read.out", "Welcome\n> \n")
+		hc.set("send.err", refused)
+		hc.set("send.code", "10")
+		hc.set("events.1.out", strings.Join([]string{snapshotLive, statusLine("idle", ""), statusLine("working", ""), statusLine("idle", ""), finishedLine}, "\n")+"\n")
+		if _, err := a.Start(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+		events, _ := a.Watch(t.Context(), job.Run, "t42")
+		got := collect(t, events)
+		if sends := count(hc.commands(), "send"); sends != 2 {
+			t.Fatalf("sends %d, events %+v", sends, got)
+		}
+	})
+	t.Run("gives up", func(t *testing.T) {
+		hc, a := newFake(t)
+		hc.set("run.out", `{"address":"t42","first_message":{"sent":false,"reason":"not_ready"}}`)
+		hc.set("read.out", "Welcome\n> \n")
+		hc.set("send.err", refused)
+		hc.set("send.code", "10")
+		lines := []string{snapshotLive}
+		for range 5 {
+			lines = append(lines, statusLine("idle", ""), statusLine("working", ""))
+		}
+		hc.set("events.1.out", strings.Join(append(lines, finishedLine), "\n")+"\n")
+		if _, err := a.Start(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+		events, _ := a.Watch(t.Context(), job.Run, "t42")
+		got := collect(t, events)
+		if sends := count(hc.commands(), "send"); sends != 3 {
+			t.Fatalf("sends %d", sends)
+		}
+		if !slices.ContainsFunc(got, func(e adapter.Event) bool {
+			return e.Kind == adapter.Failed && strings.HasPrefix(e.Detail, "첫 메시지를 전달하지 못함")
+		}) {
+			t.Fatalf("events %+v", got)
+		}
+	})
+}
+
+func count(list []string, value string) int {
+	n := 0
+	for _, v := range list {
+		if v == value {
+			n++
+		}
+	}
+	return n
+}
