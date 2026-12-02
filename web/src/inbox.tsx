@@ -4,10 +4,10 @@ import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
-import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { cardSummary, ciLabel, ciState, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
 import { ChildSummary } from './child-summary'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
-import { CopyCommand, PullLink, useNow } from './run-block'
+import { CopyCommand, PullStatus, useNow } from './run-block'
 import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
@@ -50,15 +50,14 @@ function IssueLink({ item, className }: { item: InboxItem; className: string }) 
 // The issue a review action is about; a sub-issue under review has no inbox item, only its issue and run.
 type Target = Pick<InboxItem, 'issue' | 'project' | 'run'>
 
-// A pull request is merged on GitHub: approving opens it and says so, and nothing is sent (SPEC §8.8).
-export const approve = (item: Target) => {
-  const pull = pullRequest(item.run)
-  if (!pull) {
-    void store.request('issue.approve', { id: item.issue.id })
-    return
-  }
-  window.open(pull.url, '_blank', 'noopener,noreferrer')
-  store.notify('GitHub에서 머지하세요', true)
+// The runner merges a pull request when it is approved (SPEC §8.8), so it is the usual request.
+export const approve = (item: Target) => { void store.request('issue.approve', { id: item.issue.id }) }
+
+// Next to 승인: the checks of a pull request that have not passed. Approving is still the person's call.
+function CiNote({ run }: { run?: Row }) {
+  const state = ciState(run)
+  if (state !== 'pending' && state !== 'failing') return null
+  return <span role="status" className={state === 'failing' ? 'text-destructive' : 'text-muted-foreground'}>{ciLabel(run)}</span>
 }
 
 function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
@@ -84,8 +83,8 @@ function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open
 }
 
 // 승인 and 수정 요청. With `keys`, E and R do the same (desktop detail).
-export function ReviewActions({ item, keys = false, reworking, onReworking, size = 'lg' }: {
-  item: Target; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void; size?: 'default' | 'lg'
+export function ReviewActions({ item, keys = false, note = true, reworking, onReworking, size = 'lg' }: {
+  item: Target; keys?: boolean; note?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void; size?: 'default' | 'lg'
 }) {
   const [own, setOwn] = useState(false)
   const open = reworking ?? own
@@ -105,6 +104,7 @@ export function ReviewActions({ item, keys = false, reworking, onReworking, size
   }, [keys])
   return <div className="notice-actions">
     <Button size={size} className="mobile-control" onClick={() => approve(item)}><Check />승인{keys && <kbd className="kbd notice-kbd">E</kbd>}</Button>
+    {note && <CiNote run={item.run} />}
     <ReworkSheet item={item} open={open} onOpenChange={setOpen}
       trigger={<Button size={size} variant="outline" className="mobile-control"><RotateCcw />수정 요청{keys && <kbd className="kbd">R</kbd>}</Button>} />
   </div>
@@ -167,7 +167,7 @@ function NoticeDetail({ item }: { item: InboxItem }) {
       <ChildSummary issue={item.issue} />
       <p className="notice-facts">
         {typeof item.run?.branch === 'string' && <span className="run-branch"><GitBranch /><span className="font-mono">{item.run.branch}</span></span>}
-        <PullLink run={item.run} />
+        <PullStatus run={item.run} />
         {reviewFacts(item).map(fact => <span key={fact}>{fact}</span>)}
       </p>
     </> : <p className="notice-body">{summary}</p>}
@@ -192,7 +192,7 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
       <p className="notice-body">{cardSummary(item)}</p>
       {review && <ChildSummary issue={item.issue} />}
       {(meta || pullRequest(item.run)) && <p className="issue-key">
-        {pullRequest(item.run) && <><PullLink run={item.run} />{meta && ' · '}</>}{meta}
+        {pullRequest(item.run) && <><PullStatus run={item.run} />{meta && ' · '}</>}{meta}
       </p>}
       <NoticeActions item={item} reworking={reworking} onReworking={setReworking} />
     </div>

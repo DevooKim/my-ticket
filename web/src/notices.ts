@@ -79,3 +79,19 @@ export function pullRequest(run?: Row): { number: number; url: string } | undefi
   if (typeof run?.pr_number !== 'number' || typeof run.pr_url !== 'string' || !run.pr_url.startsWith('https://')) return undefined
   return { number: run.pr_number, url: run.pr_url }
 }
+
+export type CiState = 'pending' | 'passing' | 'failing'
+export const ciLabels: Record<CiState, string> = { pending: 'CI 실행 중', passing: 'CI 통과', failing: 'CI 실패' }
+
+// The checks of a run's pull request as the runner last read them from GitHub (SPEC §8.8).
+// A pull request without checks shows nothing.
+export function ciState(run?: Row): CiState | undefined {
+  if (!pullRequest(run)) return undefined
+  const checks = run?.checks
+  return checks === 'pending' || checks === 'passing' || checks === 'failing' ? checks : undefined
+}
+
+export function ciLabel(run?: Row): string | undefined {
+  const state = ciState(run)
+  return state && ciLabels[state]
+}

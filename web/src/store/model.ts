@@ -184,6 +184,7 @@ const rejections = new Map([
   ['only the latest failed run can be retried', '마지막 실패한 실행만 재실행할 수 있습니다'],
   ['issue is not open', '열린 이슈가 아닙니다'],
   ['issue has no run', '실행이 없습니다'],
+  ['pull request is not open yet', 'PR을 여는 중입니다'],
   ['notice not found', '확인함 항목이 없습니다'],
   ['invalid field value or reference', '값이 올바르지 않습니다'],
   ['id or unique field is already in use', '이미 사용 중인 값입니다'],
@@ -192,7 +193,6 @@ const rejections = new Map([
   ['parent would create a cycle', '상위 이슈가 서로를 가리킬 수 없습니다'],
   ['assignment overrides require a bot', '모델과 Effort는 봇에만 지정할 수 있습니다'],
   ['cannot override a fixed bot model or effort', '봇에 정해진 모델과 Effort는 바꿀 수 없습니다'],
-  ['pull request must be merged on GitHub', 'GitHub에서 머지하세요'],
   ['github_repo is required to merge on GitHub', 'GitHub 저장소를 입력하세요'],
 ])
 

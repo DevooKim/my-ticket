@@ -53,7 +53,7 @@ function ProjectForm({ project }: { project?: Project }) {
   const [githubRepo, setGithubRepo] = useState(String(project?.github_repo ?? ''))
   const [busy, setBusy] = useState(false)
   const suggestion = useOriginSuggestion(project?.id, mergeVia === 'github')
-  const warnings = finishWarnings(finish, testCmd, deployCmd, bots, mergeVia)
+  const warnings = finishWarnings(finish, testCmd, deployCmd, bots)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget

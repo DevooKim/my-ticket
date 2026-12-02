@@ -6,7 +6,7 @@ import { IssueList } from './issue-list'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { useInbox } from './inbox'
 import { ActorName, ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
-import { pullRequest } from './notices'
+import { ciLabel, pullRequest } from './notices'
 import { PullLink, RunDots, RunStateIcon } from './run-block'
 import { runStateLabel } from './runs'
 import { useIssues, useRows } from './store/hooks'
@@ -114,7 +114,7 @@ function ProjectAside({ project }: { project: Project }) {
           <span className="issue-key">{pullRequest(run) ? <PullLink run={run} short /> : `#${String(run.pr_number)}`}</span>
           <Link {...target} className="truncate font-medium">{issue.title}</Link>
         </span>
-        <span className="text-[13px] leading-4 text-muted-foreground">{runStateLabel(run.state)}</span>
+        <span className="text-[13px] leading-4 text-muted-foreground">{[ciLabel(run), runStateLabel(run.state)].filter(Boolean).join(' · ')}</span>
       </div> })}
     </>}
     {working.length > 0 && <>

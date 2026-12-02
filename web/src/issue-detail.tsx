@@ -12,7 +12,7 @@ import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { ReviewGlyph } from './glyphs'
 import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
-import type { InboxItem } from './notices'
+import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
 import { botBlank, formatDuration, latestRun } from './runs'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
@@ -163,8 +163,8 @@ function ReviewBar({ item }: { item: InboxItem }) {
   const now = useNow()
   const asked = typeof item.notice.created_at === 'string' ? Date.parse(item.notice.created_at) : Number.NaN
   return <div className="glass-panel review-bar">
-    <ReviewGlyph /><span>리뷰 요청{Number.isNaN(asked) ? '' : ` · ${formatDuration(now - asked)}`}</span>
-    <ReviewActions item={item} />
+    <ReviewGlyph /><span>{['리뷰 요청', Number.isNaN(asked) ? '' : formatDuration(now - asked), ciLabel(item.run)].filter(Boolean).join(' · ')}</span>
+    <ReviewActions item={item} note={false} />
   </div>
 }
 
