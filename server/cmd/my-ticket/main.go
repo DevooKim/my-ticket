@@ -107,6 +107,7 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth) (*ch
 	if authenticator != nil {
 		router.Use(authenticator.Middleware)
 		router.HandleFunc("/api/login", authenticator.Login)
+		router.HandleFunc("/api/logout", authenticator.Logout)
 		router.HandleFunc("/api/tokens", authenticator.Tokens)
 		router.HandleFunc("/api/tokens/*", authenticator.Tokens)
 		hash = authenticator.Hash

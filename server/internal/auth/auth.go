@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,6 +40,8 @@ type Auth struct {
 	key      []byte
 	mu       sync.Mutex
 	attempts []time.Time
+	streamMu sync.Mutex
+	streams  map[string]map[*http.Request]context.CancelFunc
 }
 
 func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
@@ -48,7 +51,7 @@ func New(db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {
 	if len(sessionKey) < 32 {
 		return nil, errors.New("MT_SESSION_KEY must contain at least 32 bytes")
 	}
-	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey)}, nil
+	return &Auth{db: db, password: []byte(passwordHash), key: []byte(sessionKey), streams: make(map[string]map[*http.Request]context.CancelFunc)}, nil
 }
 
 func (a *Auth) hash(value string) []byte {
@@ -144,9 +147,38 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if cookie, err := r.Cookie("mt_session"); err == nil {
+		hash := a.hash(cookie.Value)
+		a.streamMu.Lock()
+		defer a.streamMu.Unlock()
+		if _, err := a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE hash=?", hash); err != nil {
+			slog.ErrorContext(r.Context(), "revoke session", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		for _, cancel := range a.streams[string(hash)] {
+			cancel()
+		}
+		delete(a.streams, string(hash))
+	}
+	http.SetCookie(w, &http.Cookie{Name: "mt_session", Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *Auth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api" || r.URL.Path == "/api/health" || r.URL.Path == "/api/login" {
+		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api" || r.URL.Path == "/api/health" || r.URL.Path == "/api/login" || r.URL.Path == "/api/logout" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -168,11 +200,37 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			_ = a.db.QueryRowContext(r.Context(), `SELECT t.actor_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`, a.hash(token)).Scan(&id)
 		} else if cookie, err := r.Cookie("mt_session"); err == nil {
-			if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) && !sameOrigin(r) {
+			stream := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+			if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || stream) && !sameOrigin(r) {
 				http.Error(w, "forbidden", 403)
 				return
 			}
-			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, a.hash(cookie.Value), time.Now().UTC().Format(time.RFC3339Nano)).Scan(&id)
+			hash := a.hash(cookie.Value)
+			if stream {
+				a.streamMu.Lock()
+			}
+			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, hash, time.Now().UTC().Format(time.RFC3339Nano)).Scan(&id)
+			if stream {
+				if id != "" {
+					ctx, cancel := context.WithCancel(r.Context())
+					key, request := string(hash), r
+					if a.streams[key] == nil {
+						a.streams[key] = make(map[*http.Request]context.CancelFunc)
+					}
+					a.streams[key][request] = cancel
+					defer func() {
+						cancel()
+						a.streamMu.Lock()
+						defer a.streamMu.Unlock()
+						delete(a.streams[key], request)
+						if len(a.streams[key]) == 0 {
+							delete(a.streams, key)
+						}
+					}()
+					r = r.WithContext(ctx)
+				}
+				a.streamMu.Unlock()
+			}
 		}
 		if id == "" {
 			http.Error(w, "unauthorized", 401)

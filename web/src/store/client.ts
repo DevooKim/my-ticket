@@ -278,11 +278,17 @@ export class LocalStore {
   }
 
   async logout() {
+    try {
+      const response = await fetch('/api/logout', { method: 'POST' })
+      if (!response.ok) throw new Error('Logout failed')
+    } catch {
+      this.publish({ toast: '로그아웃 실패' })
+      return
+    }
     localStorage.setItem(lockKey, '1')
-    this.stop(false)
+    this.stop(true)
     try {
       await deleteCache()
-      this.publish({ loginRequired: true })
     } catch {
       this.publish({ toast: storageError })
     }
