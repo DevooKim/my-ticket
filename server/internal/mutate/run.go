@@ -87,7 +87,7 @@ func (m *mutation) changeRunState(id, state string) error {
 	if !canTransition(run.State, state) {
 		return rejected("invalid run state transition")
 	}
-	if active(state) && !active(run.State) {
+	if active(state) && !active(run.State) && !m.skipSlots {
 		free, err := m.slots()
 		if err != nil {
 			return err
@@ -194,21 +194,26 @@ func (m *mutation) run(action string, args object) error {
 		if issue.DeletedAt.Valid || issue.ReviewerID != m.actor || run.State != "waiting" {
 			return rejected("only the reviewer can answer a waiting run")
 		}
-		return m.appendRunEvent(id, "answer", values["body"].(string))
+		return m.answer(id, values["body"].(string))
 	}
 	return rejected("unknown run mutation")
 }
 
 func (m *mutation) appendRunEvent(run, kind, body string) error {
+	_, err := m.appendRunEventID(run, kind, body)
+	return err
+}
+
+func (m *mutation) appendRunEventID(run, kind, body string) (string, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return fmt.Errorf("generate run event ID: %w", err)
+		return "", fmt.Errorf("generate run event ID: %w", err)
 	}
 	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO run_events (id, run_id, n, type, body)
 		SELECT ?, ?, COALESCE(MAX(n), 0) + 1, ?, ? FROM run_events WHERE run_id = ?`, id.String(), run, kind, body, run)
 	if err != nil {
-		return fmt.Errorf("append run event: %w", err)
+		return "", fmt.Errorf("append run event: %w", err)
 	}
 	m.eventWritten = true
-	return nil
+	return id.String(), nil
 }

@@ -2,22 +2,20 @@
 // Each tool gets its own subpackage with the same shape.
 package adapter
 
-import (
-	"context"
-	"strings"
-)
+import "context"
 
 // Job is one agent session to start in a prepared worktree.
 type Job struct {
-	Run         string
-	Issue       string
-	Title       string
-	Description string
-	ADE         string
-	Model       string
-	Effort      string
-	Attempt     int64
-	Worktree    string
+	Run      string
+	Issue    string
+	ADE      string
+	Model    string
+	Effort   string
+	Attempt  int64
+	Worktree string
+	// Message is the first prompt, the same for every ADE. It starts with
+	// the issue key so an ADE never parses it as a flag.
+	Message string
 }
 
 // EventKind is a terminal state the tool reports while watching.
@@ -49,14 +47,4 @@ type Adapter interface {
 	// terminal exits. A terminal that is already gone yields Exited at once;
 	// Exited is never sent while the tool cannot confirm the terminal is gone.
 	Watch(ctx context.Context, run, terminal string) (<-chan Event, error)
-}
-
-// FirstMessage is the prompt an agent starts with. It begins with the issue
-// key so an ADE never parses it as a flag.
-func FirstMessage(job Job) string {
-	msg := job.Issue + " " + strings.TrimSpace(job.Title)
-	if desc := strings.TrimSpace(job.Description); desc != "" {
-		msg += "\n\n" + desc
-	}
-	return msg
 }

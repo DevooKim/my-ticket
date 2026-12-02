@@ -252,20 +252,22 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 		if err := service.TransitionRun(t.Context(), run, "succeeded"); err == nil {
 			t.Fatal("starting → succeeded accepted")
 		}
-		for _, state := range []string{"running", "waiting"} {
-			if err := service.TransitionRun(t.Context(), run, state); err != nil {
-				t.Fatal(err)
-			}
+		if err := service.TransitionRun(t.Context(), run, "running"); err != nil {
+			t.Fatal(err)
 		}
 		for _, body := range []string{"historical", "last seen"} {
 			if err := service.AppendRunEvent(t.Context(), run, "action", body); err != nil {
 				t.Fatal(err)
 			}
 		}
+		// Only an mt ask can be answered from the web.
+		if err := service.AgentAsk(t.Context(), run, "question"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var history mtsync.RunEventPage
 	jsonCall(t, router, http.MethodGet, fmt.Sprintf("/api/runs/%s/events?after=1", first), nil, &history)
-	if len(history.Events) != 1 || history.Events[0].RunID != first || history.Events[0].N != 2 || history.Events[0].Body != "last seen" {
+	if len(history.Events) != 2 || history.Events[0].RunID != first || history.Events[0].N != 2 || history.Events[0].Body != "last seen" {
 		t.Fatalf("incorrect history: %+v", history)
 	}
 	var snapshot mtsync.Snapshot
@@ -283,7 +285,7 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := wsjson.Write(ctx, ws, map[string]any{"t": "watch", "run": first, "after": 2}); err != nil {
+	if err := wsjson.Write(ctx, ws, map[string]any{"t": "watch", "run": first, "after": 3}); err != nil {
 		t.Fatal(err)
 	}
 	answer := request(t, "run.answer", map[string]any{"id": first, "body": "watched answer"})
@@ -299,7 +301,7 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 		Type string `json:"type"`
 		Body string `json:"body"`
 	}
-	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.N != 3 || event.Type != "answer" || event.Body != "watched answer" {
+	if err := wsjson.Read(ctx, ws, &event); err != nil || event.T != "run_event" || event.Run != first || event.N != 4 || event.Type != "answer" || event.Body != "watched answer" {
 		t.Fatalf("incorrect watched event: %+v, %v", event, err)
 	}
 	change(t, router, "run.cancel", map[string]any{"id": first})

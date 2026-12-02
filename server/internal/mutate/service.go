@@ -131,6 +131,9 @@ type mutation struct {
 	id, actor, now string
 	seq            int64
 	eventWritten   bool
+	// skipSlots lets a run whose agent is already working leave waiting
+	// without a free run slot.
+	skipSlots bool
 }
 
 func (m *mutation) record(entity, id, op string) error {

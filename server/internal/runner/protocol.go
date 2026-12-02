@@ -2,7 +2,11 @@
 // /api/runner/ws, prepares worktrees and drives an execution tool adapter.
 package runner
 
-import "regexp"
+import (
+	"regexp"
+
+	"my-ticket/server/internal/brief"
+)
 
 // Version is reported to the server on connect.
 const Version = "0.1.0"
@@ -14,6 +18,10 @@ const (
 	TypePing   = "ping"
 	TypeState  = "state"
 	TypeExited = "exited"
+	// TypeIdle says the agent has sat idle; the server reminds it once, then fails the run.
+	TypeIdle = "idle"
+	// TypeDelivered confirms that the answer Event reached the terminal.
+	TypeDelivered = "delivered"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
@@ -40,6 +48,8 @@ type Message struct {
 	State    string     `json:"state,omitempty"`
 	Terminal string     `json:"terminal,omitempty"`
 	Error    string     `json:"error,omitempty"`
+	// Event is the run event a deliver carries, echoed back in delivered.
+	Event string `json:"event,omitempty"`
 }
 
 // LocalRun is a run the runner still holds, sent in hello to reconcile.
@@ -61,6 +71,8 @@ type Job struct {
 	Branch      string `json:"branch"`
 	BaseBranch  string `json:"base_branch"`
 	Repo        string `json:"repo"`
+	// Brief is what the runner assembles the first message from.
+	Brief brief.Brief `json:"brief"`
 }
 
 var (

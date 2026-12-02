@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"my-ticket/server/internal/brief"
 )
 
 // Failure reasons are shown to the user, so they follow the UI language.
@@ -36,6 +38,8 @@ type Job struct {
 	BaseBranch  string
 	Repo        string
 	Runner      string
+	// Brief is what the first message is assembled from.
+	Brief brief.Brief
 }
 
 type querier interface {
@@ -43,7 +47,7 @@ type querier interface {
 }
 
 // LoadJob reads the job of a run that a runner already owns.
-func LoadJob(ctx context.Context, q querier, run string) (Job, error) {
+func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 	var job Job
 	var number sql.NullInt64
 	var key string
@@ -66,7 +70,8 @@ func LoadJob(ctx context.Context, q querier, run string) (Job, error) {
 	job.Issue = fmt.Sprintf("%s-%d", key, number.Int64)
 	job.Model, job.Effort, job.Branch, job.BaseBranch = model.String, effort.String, branch.String, base.String
 	job.Runner, job.Repo = runner.String, repo.String
-	return job, nil
+	job.Brief, err = LoadBrief(ctx, q, run)
+	return job, err
 }
 
 // BranchName is the run branch for an issue key (SPEC §8.4).
@@ -229,9 +234,22 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 		switch report.State {
 		case "":
 		case "running":
-			if run.State == "starting" || run.State == "waiting" {
+			switch run.State {
+			case "starting":
 				if err := m.changeRunState(run.ID, "running"); err != nil {
 					return err
+				}
+			case "waiting":
+				// A working terminal ends a dialog wait, but an mt ask waits
+				// until its answer has been delivered.
+				open, err := m.openAsks(run.ID)
+				if err != nil {
+					return err
+				}
+				if open == 0 {
+					if err := m.resume(run.ID); err != nil {
+						return err
+					}
 				}
 			}
 		case "waiting":

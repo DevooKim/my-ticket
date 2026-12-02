@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"my-ticket/server/internal/auth"
+	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/runner"
 	mtsync "my-ticket/server/internal/sync"
@@ -63,6 +64,9 @@ type session struct {
 	ready    bool
 	live     map[string]bool
 	finished map[string]bool
+	// answered holds answer events sent on this connection; the runner
+	// confirms each one, and a new connection sends unconfirmed ones again.
+	answered map[string]bool
 	seen     time.Time
 }
 
@@ -144,8 +148,26 @@ func (h *Hub) pass(ctx context.Context) error {
 	return h.dispatch(ctx, sessions)
 }
 
-// follow relays cancel and finish for runs a runner holds.
+// follow relays cancel, finish and answers for runs a runner holds.
 func (h *Hub) follow(ctx context.Context, s *session) error {
+	answers, err := mutate.PendingAnswers(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, a := range answers {
+		s.mu.Lock()
+		due := s.live[a.Run] && !s.answered[a.Event]
+		if due {
+			s.answered[a.Event] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		if err := s.send(runner.Message{T: runner.TypeDeliver, Run: a.Run, Body: brief.Answer(a.Body), Event: a.Event}); err != nil {
+			h.Log.WarnContext(ctx, "deliver answer to runner", "run", a.Run, "error", err)
+		}
+	}
 	rows, err := h.conn.QueryContext(ctx, `SELECT id, state FROM runs WHERE runner_id = ? AND deleted_at IS NULL
 		AND state IN ('finishing', 'succeeded', 'failed', 'canceled')`, s.runner)
 	if err != nil {
@@ -285,7 +307,7 @@ func wireJob(job mutate.Job) *runner.Job {
 	return &runner.Job{
 		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
 		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt,
-		Branch: job.Branch, BaseBranch: job.BaseBranch, Repo: job.Repo,
+		Branch: job.Branch, BaseBranch: job.BaseBranch, Repo: job.Repo, Brief: job.Brief,
 	}
 }
 
@@ -319,7 +341,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -400,8 +422,36 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			}
 		}
 		return nil
+	case runner.TypeIdle:
+		outcome, err := h.service.RunIdle(ctx, s.runner, msg.Run)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		if err != nil {
+			return err
+		}
+		switch outcome {
+		case mutate.IdleNudge:
+			return s.send(runner.Message{T: runner.TypeDeliver, Run: msg.Run, Body: brief.Nudge})
+		case mutate.IdleFailed:
+			// follow sends the cancel that closes the terminal.
+			h.wake()
+		}
+		return nil
+	case runner.TypeDelivered:
+		err := h.service.AnswerDelivered(ctx, s.runner, msg.Run, msg.Event)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)
+		if msg.Run != "" && msg.Error != "" {
+			// Shown in the run's history, e.g. an answer the terminal refused.
+			if err := h.service.RunnerError(ctx, s.runner, msg.Run, msg.Error); err != nil && !mutate.IsRejected(err) {
+				return err
+			}
+		}
 		return nil
 	}
 	return s.send(runner.Message{T: runner.TypeError, Error: "unknown message type"})

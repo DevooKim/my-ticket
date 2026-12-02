@@ -192,12 +192,24 @@ type Run struct {
 	DeletedAt  sql.NullString
 }
 
+type RunAsk struct {
+	EventID     string
+	RunID       string
+	AnswerID    sql.NullString
+	DeliveredAt sql.NullString
+}
+
 type RunEvent struct {
 	ID    string
 	RunID string
 	N     int64
 	Type  string
 	Body  string
+}
+
+type RunNudge struct {
+	RunID  string
+	SentAt string
 }
 
 type Runner struct {

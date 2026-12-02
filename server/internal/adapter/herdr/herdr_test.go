@@ -78,8 +78,8 @@ func (f *fakeHC) commands() []string {
 }
 
 var job = adapter.Job{
-	Run: "0193a000-0000-7000-8000-000000000001", Issue: "MY-7", Title: "Say hi",
-	Description: "Answer in one line.", ADE: "claude", Model: "opus", Effort: "high", Worktree: "/work/my-7",
+	Run: "0193a000-0000-7000-8000-000000000001", Issue: "MY-7", Message: "MY-7 Say hi\n\nAnswer in one line.",
+	ADE: "claude", Model: "opus", Effort: "high", Worktree: "/work/my-7",
 }
 
 func TestStart(t *testing.T) {
@@ -92,7 +92,10 @@ func TestStart(t *testing.T) {
 			[]string{"claude", "--permission-mode", "auto", "--model", "opus", "--effort", "high", "MY-7 Say hi\n\nAnswer in one line."}},
 		{"claude without model and effort", func(j adapter.Job) adapter.Job { j.Model, j.Effort = "", ""; return j },
 			[]string{"claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}},
-		{"pi through its configured command", func(j adapter.Job) adapter.Job { j.ADE, j.Model, j.Description = "pi", "openai/gpt", ""; return j },
+		{"pi through its configured command", func(j adapter.Job) adapter.Job {
+			j.ADE, j.Model, j.Message = "pi", "openai/gpt", "MY-7 Say hi"
+			return j
+		},
 			[]string{"env", "PATH=/opt/node/bin", "/opt/node/bin/pi", "--model", "openai/gpt:high", "MY-7 Say hi"}},
 	}
 	for _, tt := range tests {

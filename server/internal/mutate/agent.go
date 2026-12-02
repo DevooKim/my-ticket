@@ -1,0 +1,400 @@
+package mutate
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"my-ticket/server/internal/brief"
+)
+
+// ReasonStalled ends a run whose agent stopped again after the idle reminder.
+const ReasonStalled = "mt done 없이 멈춤"
+
+type rowsQuerier interface {
+	querier
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// LoadBrief reads what the agent of a run is told (SPEC §8.7).
+func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, error) {
+	var b brief.Brief
+	var issueID, projectID, key string
+	var parent sql.NullString
+	var number sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT r.attempt, i.id, i.number, i.title, i.description, i.status, i.parent_id,
+		i.project_id, p.key, p.finish, a.name, b.role, b.scope, b.instructions
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
+		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
+		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
+		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &b.Bot, &b.Role, &b.Scope, &b.Instructions)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, rejected("run not found")
+	}
+	if err != nil {
+		return b, fmt.Errorf("read run brief: %w", err)
+	}
+	if !number.Valid {
+		return b, rejected("issue has no number")
+	}
+	b.Issue.Key = fmt.Sprintf("%s-%d", key, number.Int64)
+
+	b.Comments = []brief.Comment{}
+	rows, err := q.QueryContext(ctx, `SELECT a.name, c.body FROM comments c JOIN actors a ON a.id = c.author_id
+		WHERE c.issue_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at, c.id`, issueID)
+	if err != nil {
+		return b, fmt.Errorf("read run comments: %w", err)
+	}
+	for rows.Next() {
+		var c brief.Comment
+		if err := rows.Scan(&c.Author, &c.Body); err != nil {
+			rows.Close()
+			return b, fmt.Errorf("scan run comment: %w", err)
+		}
+		b.Comments = append(b.Comments, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return b, fmt.Errorf("iterate run comments: %w", err)
+	}
+
+	b.Siblings = []brief.Issue{}
+	if !parent.Valid {
+		return b, nil
+	}
+	issues, err := briefIssues(ctx, q, `i.id = ?`, parent.String)
+	if err != nil {
+		return b, err
+	}
+	if len(issues) == 1 {
+		b.Parent = &issues[0]
+	}
+	siblings, err := briefIssues(ctx, q, `i.parent_id = ? AND i.id != ?`, parent.String, issueID)
+	if err != nil {
+		return b, err
+	}
+	b.Siblings = siblings
+	return b, nil
+}
+
+func briefIssues(ctx context.Context, q rowsQuerier, filter string, args ...any) ([]brief.Issue, error) {
+	rows, err := q.QueryContext(ctx, `SELECT p.key, i.number, i.title, i.status, i.description FROM issues i
+		JOIN projects p ON p.id = i.project_id WHERE i.deleted_at IS NULL AND `+filter+` ORDER BY i.number, i.created_at, i.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read related issues: %w", err)
+	}
+	defer rows.Close()
+	issues := []brief.Issue{}
+	for rows.Next() {
+		var i brief.Issue
+		var key string
+		var number sql.NullInt64
+		if err := rows.Scan(&key, &number, &i.Title, &i.Status, &i.Description); err != nil {
+			return nil, fmt.Errorf("scan related issue: %w", err)
+		}
+		i.Key = key + "-…"
+		if number.Valid {
+			i.Key = fmt.Sprintf("%s-%d", key, number.Int64)
+		}
+		issues = append(issues, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate related issues: %w", err)
+	}
+	return issues, nil
+}
+
+// agentRun loads the run a run token acts on. Writes made by the agent are the bot's.
+func (m *mutation) agentRun(id string) (string, error) {
+	run, err := m.getRun(id)
+	if err != nil {
+		return "", err
+	}
+	if terminal(run.State) {
+		return "", rejected("run has ended")
+	}
+	m.actor = run.BotID
+	return run.State, nil
+}
+
+// AgentLog appends a thought or action from `mt log`.
+func (s *Service) AgentLog(ctx context.Context, run, kind, body string) error {
+	if kind != "thought" && kind != "action" {
+		return rejected("log type must be thought or action")
+	}
+	if strings.TrimSpace(body) == "" {
+		return rejected("log text is required")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		if _, err := m.agentRun(run); err != nil {
+			return err
+		}
+		return m.appendRunEvent(run, kind, body)
+	})
+}
+
+// AgentAsk records a question from `mt ask` and parks the run until a
+// person's answer reaches the terminal.
+func (s *Service) AgentAsk(ctx context.Context, run, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return rejected("question is required")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		state, err := m.agentRun(run)
+		if err != nil {
+			return err
+		}
+		if state != "running" && state != "waiting" {
+			return rejected("run is not running")
+		}
+		if state == "running" {
+			if err := m.changeRunState(run, "waiting"); err != nil {
+				return err
+			}
+		}
+		event, err := m.appendRunEventID(run, "question", body)
+		if err != nil {
+			return err
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_asks (event_id, run_id) VALUES (?, ?)`, event, run); err != nil {
+			return fmt.Errorf("record ask: %w", err)
+		}
+		return m.promote()
+	})
+}
+
+// AgentDone ends the agent's part (`mt done`). The CLI has already refused
+// uncommitted changes; the server cannot see the worktree.
+func (s *Service) AgentDone(ctx context.Context, run, summary string) (string, error) {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return "", rejected("summary is required")
+	}
+	var next string
+	err := s.runWrite(ctx, func(m *mutation) error {
+		state, err := m.agentRun(run)
+		if err != nil {
+			return err
+		}
+		if state != "running" {
+			return rejected("run is " + state + ", not running")
+		}
+		var finish string
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish FROM runs r JOIN issues i ON i.id = r.issue_id
+			JOIN projects p ON p.id = i.project_id WHERE r.id = ?`, run).Scan(&finish); err != nil {
+			return fmt.Errorf("read run finish mode: %w", err)
+		}
+		next = "finishing"
+		if finish == "review" {
+			next = "reviewing"
+		}
+		if err := m.update("runs", run, map[string]any{"summary": summary}); err != nil {
+			return err
+		}
+		if err := m.appendRunEvent(run, "result", summary); err != nil {
+			return err
+		}
+		if err := m.changeRunState(run, next); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+	return next, err
+}
+
+// AgentFail ends the run with the agent's reason (`mt fail`).
+func (s *Service) AgentFail(ctx context.Context, run, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return rejected("reason is required")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		if _, err := m.agentRun(run); err != nil {
+			return err
+		}
+		if err := m.appendRunEvent(run, "error", reason); err != nil {
+			return err
+		}
+		if err := m.fail(run, reason); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+}
+
+// openAsks counts asks whose answer has not reached the terminal yet.
+func (m *mutation) openAsks(run string) (int, error) {
+	var n int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM run_asks WHERE run_id = ? AND delivered_at IS NULL`, run).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count open asks: %w", err)
+	}
+	return n, nil
+}
+
+// answer marks every ask that has not reached the terminal with this answer.
+// A newer answer replaces one that could not be delivered.
+func (m *mutation) answer(run, body string) error {
+	open, err := m.openAsks(run)
+	if err != nil {
+		return err
+	}
+	if open == 0 {
+		// A terminal dialog cannot take typed text; a person answers it in the terminal.
+		return rejected("run is not waiting for an answer")
+	}
+	event, err := m.appendRunEventID(run, "answer", body)
+	if err != nil {
+		return err
+	}
+	if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_asks SET answer_id = ? WHERE run_id = ? AND delivered_at IS NULL`, event, run); err != nil {
+		return fmt.Errorf("record answer: %w", err)
+	}
+	return nil
+}
+
+// Answer is an answer waiting to be typed into a run's terminal.
+type Answer struct {
+	Run   string
+	Event string
+	Body  string
+}
+
+// PendingAnswers lists answers that have not reached the terminals of a runner's runs.
+func PendingAnswers(ctx context.Context, q rowsQuerier, runner string) ([]Answer, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT a.run_id, a.answer_id, e.body FROM run_asks a
+		JOIN runs r ON r.id = a.run_id JOIN run_events e ON e.id = a.answer_id
+		WHERE r.runner_id = ? AND r.state = 'waiting' AND r.deleted_at IS NULL AND a.delivered_at IS NULL
+		ORDER BY e.n`, runner)
+	if err != nil {
+		return nil, fmt.Errorf("read pending answers: %w", err)
+	}
+	defer rows.Close()
+	var out []Answer
+	for rows.Next() {
+		var a Answer
+		if err := rows.Scan(&a.Run, &a.Event, &a.Body); err != nil {
+			return nil, fmt.Errorf("scan pending answer: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending answers: %w", err)
+	}
+	return out, nil
+}
+
+// AnswerDelivered closes the asks an answer covered once the runner typed it
+// into the terminal, and the run goes back to running.
+func (s *Service) AnswerDelivered(ctx context.Context, runner, run, event string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_asks SET delivered_at = ? WHERE run_id = ? AND answer_id = ? AND delivered_at IS NULL`,
+			m.now, run, event); err != nil {
+			return fmt.Errorf("record delivered answer: %w", err)
+		}
+		// New input from a person earns the agent a fresh reminder.
+		if _, err := m.tx.ExecContext(m.ctx, `DELETE FROM run_nudges WHERE run_id = ?`, run); err != nil {
+			return fmt.Errorf("reset idle reminder: %w", err)
+		}
+		if current.State != "waiting" {
+			return nil
+		}
+		open, err := m.openAsks(run)
+		if err != nil || open > 0 {
+			return err
+		}
+		if err := m.resume(run); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+}
+
+// resume returns a waiting run to running. Its agent is already at work in a
+// live terminal, so this does not wait for a free run slot.
+func (m *mutation) resume(run string) error {
+	m.skipSlots = true
+	defer func() { m.skipSlots = false }()
+	return m.changeRunState(run, "running")
+}
+
+// Idle outcomes for RunIdle.
+const (
+	IdleIgnored = "ignored"
+	IdleNudge   = "nudge"
+	IdleFailed  = "failed"
+)
+
+// RunIdle handles an agent that stopped while its run is running: the first
+// time it is reminded, the next time the run fails (SPEC §8.3). Runs waiting
+// for an answer, under review or finishing are left alone.
+func (s *Service) RunIdle(ctx context.Context, runner, run string) (string, error) {
+	outcome := IdleIgnored
+	err := s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		if current.State != "running" {
+			return nil
+		}
+		res, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_nudges (run_id, sent_at) VALUES (?, ?) ON CONFLICT (run_id) DO NOTHING`, run, m.now)
+		if err != nil {
+			return fmt.Errorf("record idle reminder: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("record idle reminder: %w", err)
+		} else if n == 1 {
+			outcome = IdleNudge
+			return nil
+		}
+		outcome = IdleFailed
+		if err := m.fail(run, ReasonStalled); err != nil {
+			return err
+		}
+		return m.promote()
+	})
+	return outcome, err
+}
+
+// AgentBrief reads the brief of a run that has not ended, for `mt context`.
+func (s *Service) AgentBrief(ctx context.Context, run string) (brief.Brief, error) {
+	var b brief.Brief
+	err := s.runWrite(ctx, func(m *mutation) error {
+		if _, err := m.agentRun(run); err != nil {
+			return err
+		}
+		var err error
+		b, err = LoadBrief(m.ctx, m.tx, run)
+		return err
+	})
+	return b, err
+}
+
+// RunnerError records a runner problem with an open run in its history.
+func (s *Service) RunnerError(ctx context.Context, runner, run, message string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.RunnerID.String != runner {
+			return rejected("run belongs to another runner")
+		}
+		if terminal(current.State) {
+			return nil
+		}
+		return m.appendRunEvent(run, "error", message)
+	})
+}

@@ -22,9 +22,13 @@ import (
 
 type contextKey struct{}
 type runnerKey struct{}
+type runKey struct{}
 
 // ActorID returns the authenticated actor, or an empty string when unauthenticated.
 func ActorID(ctx context.Context) string { id, _ := ctx.Value(contextKey{}).(string); return id }
+
+// RunID returns the run a run token belongs to; other credentials have none.
+func RunID(ctx context.Context) string { id, _ := ctx.Value(runKey{}).(string); return id }
 
 // RunnerID returns the runner authenticated on a /api/runner/ route.
 func RunnerID(ctx context.Context) string { id, _ := ctx.Value(runnerKey{}).(string); return id }
@@ -196,9 +200,10 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		var id string
+		var run sql.NullString
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			_ = a.db.QueryRowContext(r.Context(), `SELECT t.actor_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`, a.hash(token)).Scan(&id)
+			_ = a.db.QueryRowContext(r.Context(), `SELECT t.actor_id, t.run_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`, a.hash(token)).Scan(&id, &run)
 		} else if cookie, err := r.Cookie("mt_session"); err == nil {
 			stream := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 			if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || stream) && !sameOrigin(r) {
@@ -236,7 +241,11 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
+		ctx := context.WithValue(r.Context(), contextKey{}, id)
+		if run.Valid {
+			ctx = context.WithValue(ctx, runKey{}, run.String)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

@@ -37,6 +37,9 @@ import (
 
 const seedBot = "01938240-6c00-7000-8000-000000000002"
 
+// idleAfter keeps the idle reminder quick in tests.
+const idleAfter = 50 * time.Millisecond
+
 type runnerFixture struct {
 	t        *testing.T
 	conn     *sql.DB
@@ -226,6 +229,7 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		URL: f.server.URL, Token: f.token, Name: "test-runner", Tool: "fake", ADEs: ades,
 		State: f.state, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
+		IdleAfter: idleAfter,
 		Finish: func(_ context.Context, job runner.Job, worktree string) error {
 			finished <- finishCall{job, worktree}
 			return nil
@@ -382,9 +386,11 @@ func TestRunnerRunsQueuedIssueToTheEnd(t *testing.T) {
 	eventually(t, func() bool { return slices.Contains(f.terminal(run.Terminal.String).Delivered, "답변") },
 		func() string { return "deliver did not reach the terminal" })
 
-	// mt done (MY-39) moves the run to finishing; the runner's finish steps end it.
-	if err := mutate.New(f.store).TransitionRun(t.Context(), run.ID, "finishing"); err != nil {
-		t.Fatal(err)
+	// mt done moves a merge project's run to finishing; the runner's finish steps end it.
+	var done struct{ State string }
+	f.call(http.MethodPost, "/api/agent/done", file.Token, map[string]string{"summary": "구현 끝"}, &done)
+	if done.State != "finishing" {
+		t.Fatalf("done state %q", done.State)
 	}
 	select {
 	case call := <-finished:

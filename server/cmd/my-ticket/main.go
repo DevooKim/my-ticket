@@ -150,6 +150,7 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, file
 	api.RegisterV1(schema, store)
 	files := attach.New(store, conn, filesDir)
 	files.Register(router)
+	api.RegisterAgent(schema, store)
 	runners := hub.New(conn, store, hash)
 	hub.Register(router, schema, runners)
 	return router, schema, runners

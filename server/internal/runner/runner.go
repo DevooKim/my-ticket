@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/brief"
 )
 
 // FinishFunc runs the finish steps (test, merge, deploy) of a run in its worktree.
@@ -42,6 +43,9 @@ type Runner struct {
 	// Backoff is the first reconnect delay; it doubles up to MaxBackoff.
 	Backoff    time.Duration
 	MaxBackoff time.Duration
+	// IdleAfter is how long an agent may sit idle before the server hears
+	// of it (30s), so a pause between steps is not taken for a stop.
+	IdleAfter  time.Duration
 	HTTPClient *http.Client
 }
 
@@ -57,6 +61,9 @@ func (r *Runner) defaults() {
 	}
 	if r.MaxBackoff == 0 {
 		r.MaxBackoff = 30 * time.Second
+	}
+	if r.IdleAfter == 0 {
+		r.IdleAfter = 30 * time.Second
 	}
 	if r.Log == nil {
 		r.Log = slog.Default()
@@ -148,7 +155,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	r.Log.Info("runner connected", "server", r.URL, "runs", len(files))
 	for _, file := range files {
 		if file.Terminal != "" {
-			s.watch(file.Run, file.Terminal)
+			s.watch(file.Run, file.Terminal, false)
 		}
 	}
 	go func() {
@@ -205,7 +212,7 @@ func (s *session) handle(msg Message) {
 	case TypeCancel:
 		s.cancel(msg.Run)
 	case TypeDeliver:
-		s.deliver(msg.Run, msg.Body)
+		s.deliver(msg.Run, msg.Body, msg.Event)
 	case TypeFinish:
 		if !validJob(msg.Job) {
 			s.r.Log.Warn("ignore invalid finish")
@@ -237,7 +244,7 @@ func (s *session) start(job Job, token string) {
 			return
 		}
 		s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: file.Terminal})
-		s.watch(job.Run, file.Terminal)
+		s.watch(job.Run, file.Terminal, false)
 		return
 	}
 	if reason := checkRepo(s.ctx, job.Repo, worktree); reason != "" {
@@ -257,8 +264,8 @@ func (s *session) start(job Job, token string) {
 		return
 	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
-		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
-		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt, Worktree: worktree,
+		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort,
+		Attempt: job.Attempt, Worktree: worktree, Message: FirstMessage(job),
 	})
 	if err != nil {
 		fail("실행 도구 시작 실패: " + err.Error())
@@ -270,10 +277,22 @@ func (s *session) start(job Job, token string) {
 	}
 	r.Log.Info("run started", "run", job.Run, "issue", job.Issue, "terminal", terminal)
 	s.report(Message{T: TypeState, Run: job.Run, State: "running", Terminal: terminal})
-	s.watch(job.Run, terminal)
+	s.watch(job.Run, terminal, true)
 }
 
-func (s *session) watch(run, terminal string) {
+// FirstMessage assembles the agent's first prompt; it is the same for every ADE.
+func FirstMessage(job Job) string {
+	b := job.Brief
+	if b.Issue.Key == "" {
+		b.Issue = brief.Issue{Key: job.Issue, Title: job.Title, Description: job.Description}
+	}
+	return brief.FirstMessage(b)
+}
+
+// watch follows a run's terminal. fresh is set for a terminal this session
+// just started: its agent has not worked yet, so an idle before the first
+// working state is the ADE starting up, not a stop.
+func (s *session) watch(run, terminal string, fresh bool) {
 	s.mu.Lock()
 	if _, ok := s.watches[run]; ok {
 		s.mu.Unlock()
@@ -288,11 +307,44 @@ func (s *session) watch(run, terminal string) {
 		s.unwatch(run)
 		return
 	}
-	go func() {
-		// The first status after (re)watching is always reported so the
-		// server catches up with changes made while the runner was away.
-		last := ""
-		for event := range events {
+	go s.follow(ctx, run, events, fresh)
+}
+
+// idleReports caps reports per idle stretch: one to get the reminder, one
+// more to end a run whose agent did not react to it.
+const idleReports = 2
+
+func (s *session) follow(ctx context.Context, run string, events <-chan adapter.Event, fresh bool) {
+	// The first status after (re)watching is always reported so the
+	// server catches up with changes made while the runner was away.
+	last := ""
+	worked := !fresh
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	var idle <-chan time.Time
+	reports := 0
+	stopIdle := func() {
+		timer.Stop()
+		idle = nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-idle:
+			// The server decides: it ignores runs that wait for an answer
+			// or have called mt done, reminds once, then fails the run.
+			s.report(Message{T: TypeIdle, Run: run})
+			idle = nil
+			if reports++; reports < idleReports {
+				timer.Reset(s.r.IdleAfter)
+				idle = timer.C
+			}
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
 			switch event.Kind {
 			case adapter.Exited:
 				s.report(Message{T: TypeExited, Run: run})
@@ -307,6 +359,7 @@ func (s *session) watch(run, terminal string) {
 				s.cancel(run)
 				return
 			case adapter.Blocked:
+				stopIdle()
 				// Each new ask is reported; a dialog can follow another.
 				last = "waiting"
 				s.report(Message{T: TypeState, Run: run, State: "waiting", Body: event.Detail})
@@ -315,9 +368,17 @@ func (s *session) watch(run, terminal string) {
 					last = "running"
 					s.report(Message{T: TypeState, Run: run, State: "running"})
 				}
+				if event.Kind == adapter.Working {
+					worked = true
+					stopIdle()
+				} else if worked && idle == nil {
+					reports = 0
+					timer.Reset(s.r.IdleAfter)
+					idle = timer.C
+				}
 			}
 		}
-	}()
+	}
 }
 
 func (s *session) unwatch(run string) {
@@ -347,7 +408,7 @@ func (s *session) cancel(run string) {
 	s.r.Log.Info("run ended", "run", run, "issue", file.Issue)
 }
 
-func (s *session) deliver(run, body string) {
+func (s *session) deliver(run, body, event string) {
 	file, err := s.r.State.Load(run)
 	if err == nil && file.Terminal == "" {
 		err = errors.New("run has no terminal")
@@ -358,6 +419,10 @@ func (s *session) deliver(run, body string) {
 	if err != nil {
 		s.r.Log.Warn("deliver to terminal", "run", run, "error", err)
 		s.report(Message{T: TypeError, Run: run, Error: "전달 실패: " + err.Error()})
+		return
+	}
+	if event != "" {
+		s.report(Message{T: TypeDelivered, Run: run, Event: event})
 	}
 }
 
