@@ -1,0 +1,325 @@
+package herdr
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"my-ticket/server/internal/adapter"
+)
+
+// fakeHC is an hc stand-in. For each call it records the arguments, then
+// prints <dir>/<command>.<n>.out (or <command>.out), prints <command>.err to
+// stderr and exits with <command>.code. A missing events output keeps the
+// stream open, like a live terminal with nothing new.
+type fakeHC struct {
+	t   *testing.T
+	dir string
+}
+
+const fakeScript = `#!/bin/sh
+dir=%q
+cmd="$1"
+n=$(cat "$dir/$cmd.n" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$dir/$cmd.n"
+{ for arg in "$@"; do printf '%%s\037' "$arg"; done; printf '\036'; } >> "$dir/calls"
+if [ -f "$dir/$cmd.$n.out" ]; then cat "$dir/$cmd.$n.out"
+elif [ -f "$dir/$cmd.out" ]; then cat "$dir/$cmd.out"
+elif [ "$cmd" = events ]; then exec sleep 30
+fi
+[ -f "$dir/$cmd.err" ] && cat "$dir/$cmd.err" >&2
+exit $(cat "$dir/$cmd.code" 2>/dev/null || echo 0)
+`
+
+func newFake(t *testing.T) (*fakeHC, *Adapter) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hc")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(fakeScript, dir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := New(map[string][]string{"pi": {"env", "PATH=/opt/node/bin", "/opt/node/bin/pi"}}, nil)
+	a.HC, a.Retry, a.MaxRetry = path, 20*time.Millisecond, 40*time.Millisecond
+	return &fakeHC{t: t, dir: dir}, a
+}
+
+func (f *fakeHC) set(name, content string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(content), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fakeHC) calls() [][]string {
+	data, _ := os.ReadFile(filepath.Join(f.dir, "calls"))
+	var out [][]string
+	for _, record := range strings.Split(string(data), "\036") {
+		if record == "" {
+			continue
+		}
+		out = append(out, strings.Split(strings.TrimSuffix(record, "\037"), "\037"))
+	}
+	return out
+}
+
+func (f *fakeHC) commands() []string {
+	var out []string
+	for _, call := range f.calls() {
+		out = append(out, call[0])
+	}
+	return out
+}
+
+var job = adapter.Job{
+	Run: "0193a000-0000-7000-8000-000000000001", Issue: "MY-7", Title: "Say hi",
+	Description: "Answer in one line.", ADE: "claude", Model: "opus", Effort: "high", Worktree: "/work/my-7",
+}
+
+func TestStart(t *testing.T) {
+	tests := []struct {
+		name string
+		job  func(adapter.Job) adapter.Job
+		argv []string
+	}{
+		{"claude with model and effort", func(j adapter.Job) adapter.Job { return j },
+			[]string{"claude", "--permission-mode", "auto", "--model", "opus", "--effort", "high", "MY-7 Say hi\n\nAnswer in one line."}},
+		{"claude without model and effort", func(j adapter.Job) adapter.Job { j.Model, j.Effort = "", ""; return j },
+			[]string{"claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}},
+		{"pi through its configured command", func(j adapter.Job) adapter.Job { j.ADE, j.Model, j.Description = "pi", "openai/gpt", ""; return j },
+			[]string{"env", "PATH=/opt/node/bin", "/opt/node/bin/pi", "--model", "openai/gpt:high", "MY-7 Say hi"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hc, a := newFake(t)
+			hc.set("run.out", `{"address":"t42","agent":"claude","name":"mt-my-7","state":"live","turn":0}`)
+			address, err := a.Start(t.Context(), tt.job(job))
+			if err != nil || address != "t42" {
+				t.Fatalf("start: %q %v", address, err)
+			}
+			want := append([]string{"run", "--json", "--bg", "--no-parent", "--name", "mt-my-7", "--cwd", "/work/my-7",
+				"--label", "app=my-ticket", "--label", "issue=MY-7", "--label", "run=" + job.Run, "--"}, tt.argv...)
+			if calls := hc.calls(); len(calls) != 1 || !slices.Equal(calls[0], want) {
+				t.Fatalf("calls %q\nwant %q", calls, want)
+			}
+		})
+	}
+}
+
+func TestStartFailures(t *testing.T) {
+	t.Run("hc reports an error", func(t *testing.T) {
+		hc, a := newFake(t)
+		hc.set("run.err", `{"error":{"kind":"unavailable","message":"core is not running","hint":"hc server start"}}`)
+		hc.set("run.code", "1")
+		_, err := a.Start(t.Context(), job)
+		var hcErr *Error
+		if !errors.As(err, &hcErr) || hcErr.Kind != "unavailable" || err.Error() != "hc run: core is not running" {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("hc is missing", func(t *testing.T) {
+		_, a := newFake(t)
+		a.HC = filepath.Join(t.TempDir(), "hc")
+		if _, err := a.Start(t.Context(), job); err == nil || !strings.HasPrefix(err.Error(), "hc 없음") {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("unknown ADE never reaches hc", func(t *testing.T) {
+		hc, a := newFake(t)
+		bad := job
+		bad.ADE = "vim"
+		if _, err := a.Start(t.Context(), bad); err == nil || len(hc.calls()) != 0 {
+			t.Fatalf("error %v calls %q", err, hc.calls())
+		}
+	})
+}
+
+func TestDeliverAndCancel(t *testing.T) {
+	hc, a := newFake(t)
+	if err := a.Deliver(t.Context(), "t42", "-looks like a flag"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Cancel(t.Context(), "t42"); err != nil {
+		t.Fatal(err)
+	}
+	calls := hc.calls()
+	want := [][]string{
+		{"send", "--json", "--", "t42", "-looks like a flag"},
+		{"interrupt", "--json", "--timeout", "3", "--", "t42"},
+		{"kill", "--json", "--", "t42"},
+	}
+	if !slices.EqualFunc(calls, want, slices.Equal) {
+		t.Fatalf("calls %q", calls)
+	}
+
+	// A terminal that already ended counts as cancelled.
+	hc, a = newFake(t)
+	for _, command := range []string{"interrupt", "kill"} {
+		hc.set(command+".err", `{"error":{"kind":"not_found","message":"no terminal \"t42\""}}`)
+		hc.set(command+".code", "3")
+	}
+	if err := a.Cancel(t.Context(), "t42"); err != nil {
+		t.Fatal(err)
+	}
+
+	hc.set("send.err", `{"error":{"kind":"blocked","message":"t42 is blocked"}}`)
+	hc.set("send.code", "9")
+	if err := a.Deliver(t.Context(), "t42", "hi"); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("deliver to blocked terminal: %v", err)
+	}
+}
+
+const (
+	snapshotLive     = `{"channel":null,"seq":1,"terminals":[{"address":"t42","state":"live","status":null,"labels":{"run":"r"}}]}`
+	snapshotWorking  = `{"channel":null,"seq":1,"terminals":[{"address":"t42","state":"live","status":{"app":"claude-code","state":"working"}}]}`
+	snapshotFinished = `{"channel":null,"seq":1,"terminals":[{"address":"t42","state":"finished","status":null}]}`
+	snapshotEmpty    = `{"channel":null,"seq":1,"terminals":[]}`
+)
+
+func statusLine(state, msg string) string {
+	return `{"jsonrpc":"2.0","method":"event","params":{"data":{"records":{},"reported":true,"status":{"app":"claude-code","kind":"permission","msg":"` + msg + `","state":"` + state + `"}},"seq":2,"terminal":"t42","type":"status"}}`
+}
+
+const finishedLine = `{"jsonrpc":"2.0","method":"event","params":{"data":{"exit_code":0,"reason":"exited"},"seq":9,"terminal":"t42","type":"finished"}}`
+
+func collect(t *testing.T, events <-chan adapter.Event) []adapter.Event {
+	t.Helper()
+	var out []adapter.Event
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				return out
+			}
+			out = append(out, event)
+		case <-timeout:
+			t.Fatalf("watch did not end; got %+v", out)
+		}
+	}
+}
+
+func kinds(events []adapter.Event) []adapter.EventKind {
+	var out []adapter.EventKind
+	for _, event := range events {
+		out = append(out, event.Kind)
+	}
+	return out
+}
+
+func TestWatchMapsStatuses(t *testing.T) {
+	hc, a := newFake(t)
+	hc.set("events.1.out", strings.Join([]string{
+		snapshotWorking,
+		`{"jsonrpc":"2.0","method":"event","params":{"data":{},"seq":2,"terminal":"t99","type":"status"}}`,
+		statusLine("working", ""),
+		statusLine("blocked", "trust this folder"),
+		statusLine("working", ""),
+		statusLine("idle", ""),
+		statusLine("done", "finished"),
+		statusLine("error", "rate limited"),
+		finishedLine,
+	}, "\n")+"\n")
+	hc.set("read.out", "\n  Quick safety check\n ❯ No, exit\n   Yes, I trust this folder\n\n")
+	events, err := a.Watch(t.Context(), "r", "t42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collect(t, events)
+	want := []adapter.EventKind{adapter.Working, adapter.Blocked, adapter.Working, adapter.Idle, adapter.Idle, adapter.Failed, adapter.Exited}
+	if !slices.Equal(kinds(got), want) {
+		t.Fatalf("events %+v", got)
+	}
+	if got[1].Detail != "trust this folder\n\n  Quick safety check\n ❯ No, exit\n   Yes, I trust this folder" {
+		t.Fatalf("blocked detail %q", got[1].Detail)
+	}
+	if !strings.HasPrefix(got[5].Detail, "ADE 오류: rate limited\n\n") {
+		t.Fatalf("failed detail %q", got[5].Detail)
+	}
+	if calls := hc.calls(); !slices.Equal(calls[0], []string{"events", "--json", "--label", "run=r"}) {
+		t.Fatalf("events call %q", calls[0])
+	}
+}
+
+func TestWatchEndsOnlyWhenHCSaysSo(t *testing.T) {
+	for _, snapshot := range []string{snapshotEmpty, snapshotFinished} {
+		hc, a := newFake(t)
+		hc.set("events.out", snapshot+"\n")
+		events, _ := a.Watch(t.Context(), "r", "t42")
+		if got := kinds(collect(t, events)); !slices.Equal(got, []adapter.EventKind{adapter.Exited}) {
+			t.Fatalf("snapshot %s: %v", snapshot, got)
+		}
+	}
+
+	// hc failing or its stream ending is not an exit: watch follows again.
+	hc, a := newFake(t)
+	hc.set("events.1.err", "")
+	hc.set("events.1.out", "")
+	hc.set("events.2.out", snapshotLive+"\n")
+	hc.set("events.3.out", snapshotLive+"\n"+statusLine("working", "")+"\n")
+	hc.set("events.4.out", snapshotEmpty+"\n")
+	events, _ := a.Watch(t.Context(), "r", "t42")
+	if got := kinds(collect(t, events)); !slices.Equal(got, []adapter.EventKind{adapter.Working, adapter.Exited}) {
+		t.Fatalf("events %v", got)
+	}
+	if n := len(hc.commands()); n != 4 {
+		t.Fatalf("hc events calls %d", n)
+	}
+
+	// A cancelled watch closes without inventing an exit.
+	hc, a = newFake(t)
+	hc.set("events.1.out", snapshotWorking+"\n")
+	hc.set("events.2.out", snapshotLive+"\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	events, _ = a.Watch(ctx, "r", "t42")
+	if event := <-events; event.Kind != adapter.Working {
+		t.Fatalf("first event %+v", event)
+	}
+	cancel()
+	if got := collect(t, events); len(got) != 0 {
+		t.Fatalf("events after cancel %+v", got)
+	}
+}
+
+func TestFirstMessageNotSent(t *testing.T) {
+	tests := []struct {
+		name   string
+		screen string
+		resent bool
+	}{
+		{"resent once the agent is idle", "Welcome\n> \n", true},
+		{"not resent when the screen shows it", "> MY-7 Say hi\nWorking…\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hc, a := newFake(t)
+			hc.set("run.out", `{"address":"t42","first_message":{"sent":false,"reason":"not_ready"}}`)
+			hc.set("read.out", tt.screen)
+			hc.set("events.1.out", strings.Join([]string{snapshotLive, statusLine("blocked", "trust"), statusLine("idle", ""), statusLine("idle", "x"), finishedLine}, "\n")+"\n")
+			if _, err := a.Start(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			events, _ := a.Watch(t.Context(), job.Run, "t42")
+			collect(t, events)
+			var sends [][]string
+			for _, call := range hc.calls() {
+				if call[0] == "send" {
+					sends = append(sends, call)
+				}
+			}
+			want := [][]string{}
+			if tt.resent {
+				want = [][]string{{"send", "--json", "--if", "idle", "--", "t42", "MY-7 Say hi\n\nAnswer in one line."}}
+			}
+			if !slices.EqualFunc(sends, want, slices.Equal) {
+				t.Fatalf("sends %q", sends)
+			}
+		})
+	}
+}

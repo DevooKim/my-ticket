@@ -2,7 +2,10 @@
 // Each tool gets its own subpackage with the same shape.
 package adapter
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // Job is one agent session to start in a prepared worktree.
 type Job struct {
@@ -42,7 +45,18 @@ type Adapter interface {
 	Deliver(ctx context.Context, terminal, text string) error
 	// Cancel stops the agent and closes its terminal.
 	Cancel(ctx context.Context, terminal string) error
-	// Watch reports state changes until ctx ends or the terminal exits. A
-	// terminal that is already gone yields Exited at once.
-	Watch(ctx context.Context, terminal string) (<-chan Event, error)
+	// Watch reports state changes of run's terminal until ctx ends or the
+	// terminal exits. A terminal that is already gone yields Exited at once;
+	// Exited is never sent while the tool cannot confirm the terminal is gone.
+	Watch(ctx context.Context, run, terminal string) (<-chan Event, error)
+}
+
+// FirstMessage is the prompt an agent starts with. It begins with the issue
+// key so an ADE never parses it as a flag.
+func FirstMessage(job Job) string {
+	msg := job.Issue + " " + strings.TrimSpace(job.Title)
+	if desc := strings.TrimSpace(job.Description); desc != "" {
+		msg += "\n\n" + desc
+	}
+	return msg
 }

@@ -1,0 +1,423 @@
+// Package herdr drives Herdr Core through its `hc` CLI (SPEC §8.5). Each run
+// is one hc terminal labeled app=my-ticket, issue=<key> and run=<id>.
+package herdr
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/ade"
+)
+
+// callTimeout bounds one hc command; the runner calls them from its socket loop.
+const callTimeout = 30 * time.Second
+
+// Adapter is the Herdr execution tool.
+type Adapter struct {
+	// HC is the hc executable; empty means "hc" on PATH.
+	HC string
+	// Commands replaces an ADE's executable (runner.toml command.<ade>).
+	Commands map[string][]string
+	Log      *slog.Logger
+	// Retry is the first wait before following events again after hc
+	// stopped answering; it doubles up to MaxRetry.
+	Retry    time.Duration
+	MaxRetry time.Duration
+
+	mu sync.Mutex
+	// pending holds first messages hc reported as not delivered.
+	pending map[string]string
+}
+
+var _ adapter.Adapter = (*Adapter)(nil)
+
+func New(commands map[string][]string, log *slog.Logger) *Adapter {
+	return &Adapter{Commands: commands, Log: log}
+}
+
+// Name is the hc terminal name of an issue's run.
+func Name(issue string) string { return "mt-" + strings.ToLower(issue) }
+
+// Error is a failure hc reported on stderr as {error: {kind, message}}.
+type Error struct {
+	Command string
+	Kind    string
+	Message string
+}
+
+func (e *Error) Error() string { return "hc " + e.Command + ": " + e.Message }
+
+func (a *Adapter) bin() string {
+	if a.HC != "" {
+		return a.HC
+	}
+	return "hc"
+}
+
+func (a *Adapter) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
+}
+
+func (a *Adapter) call(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, a.bin(), args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return out, describe(args[0], err, stderr.Bytes())
+	}
+	return out, nil
+}
+
+func describe(command string, err error, stderr []byte) error {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("hc 없음: %w", err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(stderr), []byte("\n"))
+	var body struct {
+		Error struct {
+			Kind    string `json:"kind"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(lines[len(lines)-1], &body) == nil && body.Error.Message != "" {
+		return &Error{Command: command, Kind: body.Error.Kind, Message: body.Error.Message}
+	}
+	if msg := strings.TrimSpace(string(stderr)); msg != "" {
+		return fmt.Errorf("hc %s: %s: %w", command, clip(msg, 300), err)
+	}
+	return fmt.Errorf("hc %s: %w", command, err)
+}
+
+func gone(err error) bool {
+	var hcErr *Error
+	return errors.As(err, &hcErr) && (hcErr.Kind == "not_found" || hcErr.Kind == "finished")
+}
+
+// Start opens the run's terminal with its ADE and first message.
+func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
+	message := adapter.FirstMessage(job)
+	argv, err := ade.Command(job.ADE, a.Commands[job.ADE], job.Model, job.Effort, message)
+	if err != nil {
+		return "", err
+	}
+	args := []string{
+		"run", "--json", "--bg", "--no-parent", "--name", Name(job.Issue), "--cwd", job.Worktree,
+		"--label", "app=my-ticket", "--label", "issue=" + job.Issue, "--label", "run=" + job.Run, "--",
+	}
+	out, err := a.call(ctx, append(args, argv...)...)
+	if err != nil {
+		return "", err
+	}
+	var started struct {
+		Address      string `json:"address"`
+		FirstMessage *struct {
+			Sent   bool   `json:"sent"`
+			Reason string `json:"reason"`
+		} `json:"first_message"`
+	}
+	if err := json.Unmarshal(out, &started); err != nil || started.Address == "" {
+		return "", fmt.Errorf("hc run: unexpected output %q", clip(string(out), 200))
+	}
+	if started.FirstMessage != nil && !started.FirstMessage.Sent {
+		// It may still have arrived, so it is resent only once the agent is
+		// ready and its screen does not show it.
+		a.log().Warn("first message not sent", "terminal", started.Address, "reason", started.FirstMessage.Reason)
+		a.mu.Lock()
+		if a.pending == nil {
+			a.pending = map[string]string{}
+		}
+		a.pending[started.Address] = message
+		a.mu.Unlock()
+	}
+	return started.Address, nil
+}
+
+// Deliver pastes text into the terminal and submits it. hc refuses while
+// the terminal is blocked; that decision belongs to a person.
+func (a *Adapter) Deliver(ctx context.Context, terminal, text string) error {
+	_, err := a.call(ctx, "send", "--json", "--", terminal, text)
+	return err
+}
+
+// Cancel stops the agent's turn, then ends the terminal. The finished
+// terminal stays so its screen can still be read.
+func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
+	if _, err := a.call(ctx, "interrupt", "--json", "--timeout", "3", "--", terminal); err != nil && !gone(err) {
+		a.log().Warn("interrupt terminal", "terminal", terminal, "error", err)
+	}
+	a.takePending(terminal)
+	if _, err := a.call(ctx, "kill", "--json", "--", terminal); err != nil && !gone(err) {
+		return err
+	}
+	return nil
+}
+
+func (a *Adapter) takePending(terminal string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	message, ok := a.pending[terminal]
+	delete(a.pending, terminal)
+	return message, ok
+}
+
+// Watch follows `hc events --label run=<id>`. If hc stops answering it
+// follows again later; only hc itself can say the terminal is gone.
+func (a *Adapter) Watch(ctx context.Context, run, terminal string) (<-chan adapter.Event, error) {
+	retry, maxRetry := a.Retry, a.MaxRetry
+	if retry <= 0 {
+		retry = time.Second
+	}
+	if maxRetry <= 0 {
+		maxRetry = 30 * time.Second
+	}
+	out := make(chan adapter.Event, 8)
+	w := &watcher{a: a, run: run, terminal: terminal, out: out}
+	go func() {
+		defer close(out)
+		delay := retry
+		for {
+			ended, followed, err := w.follow(ctx)
+			if ended || ctx.Err() != nil {
+				return
+			}
+			if followed {
+				delay = retry
+			}
+			a.log().Warn("follow hc events", "terminal", terminal, "error", err, "retry", delay)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			delay = min(delay*2, maxRetry)
+		}
+	}()
+	return out, nil
+}
+
+type status struct {
+	State string `json:"state"`
+	Kind  string `json:"kind"`
+	Msg   string `json:"msg"`
+}
+
+type terminalInfo struct {
+	Address string  `json:"address"`
+	State   string  `json:"state"`
+	Status  *status `json:"status"`
+}
+
+type watcher struct {
+	a        *Adapter
+	run      string
+	terminal string
+	out      chan<- adapter.Event
+	last     string
+}
+
+// follow reads one `hc events` stream. ended means the terminal is gone and
+// Exited was sent; followed means hc answered with a snapshot.
+func (w *watcher) follow(ctx context.Context) (ended, followed bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, w.a.bin(), "events", "--json", "--label", "run="+w.run)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, false, fmt.Errorf("hc events: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return false, false, describe("events", err, nil)
+	}
+	waited := false
+	wait := func() error {
+		if waited {
+			return nil
+		}
+		waited = true
+		if err := cmd.Wait(); err != nil {
+			return describe("events", err, stderr.Bytes())
+		}
+		return errors.New("hc events ended")
+	}
+	defer func() {
+		cancel()
+		_ = wait()
+	}()
+	lines := bufio.NewScanner(stdout)
+	lines.Buffer(make([]byte, 64*1024), 16<<20)
+	if !lines.Scan() {
+		return false, false, wait()
+	}
+	var snapshot struct {
+		Terminals *[]terminalInfo `json:"terminals"`
+	}
+	if err := json.Unmarshal(lines.Bytes(), &snapshot); err != nil || snapshot.Terminals == nil {
+		return false, false, fmt.Errorf("hc events: unexpected snapshot %q", clip(lines.Text(), 200))
+	}
+	var current *terminalInfo
+	for i, info := range *snapshot.Terminals {
+		if info.Address == w.terminal {
+			current = &(*snapshot.Terminals)[i]
+		}
+	}
+	if current == nil || current.State == "finished" {
+		w.emit(ctx, adapter.Event{Kind: adapter.Exited})
+		return true, true, nil
+	}
+	w.status(ctx, current.Status)
+	for lines.Scan() {
+		var event struct {
+			Params struct {
+				Terminal string          `json:"terminal"`
+				Type     string          `json:"type"`
+				Data     json.RawMessage `json:"data"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(lines.Bytes(), &event) != nil || event.Params.Terminal != w.terminal {
+			continue
+		}
+		switch event.Params.Type {
+		case "status":
+			var data struct {
+				Status *status `json:"status"`
+			}
+			if json.Unmarshal(event.Params.Data, &data) == nil {
+				w.status(ctx, data.Status)
+			}
+		case "finished", "removed":
+			w.emit(ctx, adapter.Event{Kind: adapter.Exited})
+			return true, true, nil
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return false, true, fmt.Errorf("hc events: %w", err)
+	}
+	return false, true, wait()
+}
+
+// status turns an OSC 7501 report into an event. Plain programs report none.
+func (w *watcher) status(ctx context.Context, s *status) {
+	if s == nil {
+		return
+	}
+	var kind adapter.EventKind
+	switch s.State {
+	case "working":
+		kind = adapter.Working
+	case "idle", "done":
+		kind = adapter.Idle
+	case "blocked":
+		kind = adapter.Blocked
+	case "error":
+		kind = adapter.Failed
+	default:
+		return
+	}
+	key := string(kind) + "\x00" + s.Msg
+	if key == w.last {
+		return
+	}
+	w.last = key
+	event := adapter.Event{Kind: kind, Detail: s.Msg}
+	switch kind {
+	case adapter.Idle:
+		w.a.resend(ctx, w.terminal)
+	case adapter.Blocked:
+		event.Detail = join(orDefault(s.Msg, "사람의 확인이 필요함"), w.a.screen(ctx, w.terminal))
+	case adapter.Failed:
+		reason := "ADE 오류"
+		if s.Msg != "" {
+			reason += ": " + s.Msg
+		}
+		event.Detail = join(reason, w.a.screen(ctx, w.terminal))
+	}
+	w.emit(ctx, event)
+}
+
+func (w *watcher) emit(ctx context.Context, event adapter.Event) {
+	select {
+	case w.out <- event:
+	case <-ctx.Done():
+	}
+}
+
+// resend delivers a first message hc could not send, once the agent is idle
+// and its screen does not already show it.
+func (a *Adapter) resend(ctx context.Context, terminal string) {
+	message, ok := a.takePending(terminal)
+	if !ok {
+		return
+	}
+	screen, err := a.call(ctx, "read", "--lines", "200", "--", terminal)
+	if err != nil {
+		a.log().Warn("read before resending first message", "terminal", terminal, "error", err)
+		return
+	}
+	first, _, _ := strings.Cut(message, "\n")
+	if strings.Contains(string(screen), first) {
+		return
+	}
+	if _, err := a.call(ctx, "send", "--json", "--if", "idle", "--", terminal, message); err != nil {
+		a.log().Warn("resend first message", "terminal", terminal, "error", err)
+	}
+}
+
+// screen is the end of the visible screen, for a person deciding what the
+// agent is waiting on.
+func (a *Adapter) screen(ctx context.Context, terminal string) string {
+	out, err := a.call(ctx, "read", "--", terminal)
+	if err != nil {
+		return ""
+	}
+	var kept []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimRight(line, " \t\r"); strings.TrimSpace(line) != "" {
+			kept = append(kept, line)
+		}
+	}
+	return clip(strings.Join(kept[max(0, len(kept)-12):], "\n"), 1500)
+}
+
+func join(head, body string) string {
+	if body == "" {
+		return head
+	}
+	return head + "\n\n" + body
+}
+
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	// Cut on a rune boundary so stored reasons stay valid UTF-8.
+	for n > 0 && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	return s[:n] + "…"
+}

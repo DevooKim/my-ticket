@@ -68,7 +68,7 @@ func (a *Adapter) Cancel(_ context.Context, address string) error {
 	return nil
 }
 
-func (a *Adapter) Watch(ctx context.Context, address string) (<-chan adapter.Event, error) {
+func (a *Adapter) Watch(ctx context.Context, _, address string) (<-chan adapter.Event, error) {
 	a.mu.Lock()
 	t, ok := a.terminals[address]
 	a.mu.Unlock()
