@@ -307,10 +307,9 @@ func (s *session) watch(run, terminal string) {
 				s.cancel(run)
 				return
 			case adapter.Blocked:
-				if last != "waiting" {
-					last = "waiting"
-					s.report(Message{T: TypeState, Run: run, State: "waiting", Body: event.Detail})
-				}
+				// Each new ask is reported; a dialog can follow another.
+				last = "waiting"
+				s.report(Message{T: TypeState, Run: run, State: "waiting", Body: event.Detail})
 			case adapter.Working, adapter.Idle:
 				if last != "running" {
 					last = "running"

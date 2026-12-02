@@ -546,12 +546,27 @@ func TestRunnerFollowsTerminalStatus(t *testing.T) {
 	f.tool.Emit(address, adapter.Event{Kind: adapter.Working})
 	f.tool.Emit(address, adapter.Event{Kind: adapter.Blocked, Detail: "trust this folder\n\nYes, I trust this folder"})
 	f.waitState(issue, "waiting")
-	var kind, body string
-	if err := f.conn.QueryRowContext(t.Context(), `SELECT type, body FROM run_events WHERE run_id = ? ORDER BY n DESC LIMIT 1`, run.ID).Scan(&kind, &body); err != nil {
-		t.Fatal(err)
-	}
-	if kind != "question" || body != "trust this folder\n\nYes, I trust this folder" {
-		t.Fatalf("run event %q %q", kind, body)
+	// A second dialog after the first is recorded too.
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Blocked, Detail: "Allow this command?"})
+	var events []string
+	eventually(t, func() bool {
+		events = nil
+		rows, err := f.conn.QueryContext(t.Context(), `SELECT type || ': ' || body FROM run_events WHERE run_id = ? ORDER BY n`, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var event string
+			if err := rows.Scan(&event); err != nil {
+				t.Fatal(err)
+			}
+			events = append(events, event)
+		}
+		return len(events) == 2
+	}, func() string { return fmt.Sprintf("run events %q", events) })
+	if !slices.Equal(events, []string{"question: trust this folder\n\nYes, I trust this folder", "question: Allow this command?"}) {
+		t.Fatalf("run events %q", events)
 	}
 	f.tool.Emit(address, adapter.Event{Kind: adapter.Working})
 	f.waitState(issue, "running")

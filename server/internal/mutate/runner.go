@@ -236,9 +236,11 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 			}
 		case "waiting":
 			// The terminal needs a person (a permission or trust dialog).
-			if run.State == "running" {
-				if err := m.changeRunState(run.ID, "waiting"); err != nil {
-					return err
+			if run.State == "running" || run.State == "waiting" {
+				if run.State == "running" {
+					if err := m.changeRunState(run.ID, "waiting"); err != nil {
+						return err
+					}
 				}
 				body := strings.TrimSpace(report.Body)
 				if body == "" {
