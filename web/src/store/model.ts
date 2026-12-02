@@ -177,6 +177,7 @@ const rejections = new Map([
   ['sub-issues cannot have sub-issues', '하위 이슈에는 하위 이슈를 만들 수 없습니다'],
   ["a sub-issue must stay in its parent's project", '하위 이슈는 상위 이슈와 같은 프로젝트에 있어야 합니다'],
   ['an issue with sub-issues cannot change its project', '하위 이슈가 있는 이슈는 프로젝트를 바꿀 수 없습니다'],
+  ['cannot move an issue with an open run', '실행이 끝나지 않은 이슈는 프로젝트를 바꿀 수 없습니다'],
   ['an issue with sub-issues cannot become a sub-issue', '하위 이슈가 있는 이슈는 하위 이슈가 될 수 없습니다'],
   ['issue is not waiting for review', '확인 대기 중인 실행이 없습니다'],
   ['issue cannot start a run', '실행을 시작할 수 없습니다'],

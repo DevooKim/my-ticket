@@ -64,6 +64,17 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 		}
 	}
 	if project, ok := values["project_id"].(string); ok && (old == nil || project != old.ProjectID) {
+		if old != nil {
+			// The runner finishes a run in the repository and branch it started
+			// in, which come from the project; moving would mix the two.
+			open, err := m.ids(`SELECT id FROM runs WHERE issue_id = ? AND `+openRun+` LIMIT 1`, id)
+			if err != nil {
+				return err
+			}
+			if len(open) > 0 {
+				return rejected("cannot move an issue with an open run")
+			}
+		}
 		var number int64
 		err := m.tx.QueryRowContext(m.ctx, `UPDATE projects SET next_number = next_number + 1
 			WHERE id = ? RETURNING next_number - 1`, project).Scan(&number)
