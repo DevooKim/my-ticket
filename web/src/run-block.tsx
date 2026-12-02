@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronRight, GitBranch, Terminal } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { copyText } from './clipboard'
@@ -9,7 +9,7 @@ import {
   attachCommand, clock, eventLabel, isOpenRun, isWorkingRun, runDuration, runnerConnected, runSpec, runStateLabel,
 } from './runs'
 import { pullRequest } from './notices'
-import { store, useRunLog } from './store/hooks'
+import { store, useIssues, useRows, useRunLog } from './store/hooks'
 import type { RunEvent } from './store/run-events'
 import type { Row } from './store/model'
 import { stamp } from './timeline'
@@ -72,10 +72,22 @@ export function CopyCommand({ command }: { command: string }) {
   </>
 }
 
+// Canceling a run ends the open runs of its sub-issues too (SPEC §9).
+function useChildRuns(run: Row): number {
+  const issues = useIssues()
+  const runs = useRows('runs')
+  return useMemo(() => {
+    const children = new Set(issues.filter(issue => issue.parent_id === run.issue_id).map(issue => issue.id))
+    return runs.filter(item => children.has(String(item.issue_id)) && isOpenRun(item)).length
+  }, [issues, runs, run.issue_id])
+}
+
 function CancelRun({ run, label }: { run: Row; label: string }) {
+  const children = useChildRuns(run)
   return <Confirm title="실행을 취소할까요?" confirmLabel="실행 취소" onConfirm={() => { void store.request('run.cancel', { id: run.id }) }}
     trigger={<Button type="button" variant="ghost" className="mobile-control">실행 취소</Button>}>
     <p className="text-muted-foreground">{label} · 시도 {String(run.attempt)}</p>
+    {children > 0 && <p className="text-muted-foreground">하위 이슈 실행 {children}개도 함께 취소됩니다</p>}
   </Confirm>
 }
 

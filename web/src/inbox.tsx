@@ -5,6 +5,7 @@ import { Button } from './components/ui/button'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
 import { cardSummary, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { ChildSummary } from './child-summary'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
 import { CopyCommand, PullLink, useNow } from './run-block'
 import { attachCommand } from './runs'
@@ -46,8 +47,11 @@ function IssueLink({ item, className }: { item: InboxItem; className: string }) 
   return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className}>{item.issue.title}</Link>
 }
 
+// The issue a review action is about; a sub-issue under review has no inbox item, only its issue and run.
+type Target = Pick<InboxItem, 'issue' | 'project' | 'run'>
+
 // A pull request is merged on GitHub: approving opens it and says so, and nothing is sent (SPEC §8.8).
-export const approve = (item: InboxItem) => {
+export const approve = (item: Target) => {
   const pull = pullRequest(item.run)
   if (!pull) {
     void store.request('issue.approve', { id: item.issue.id })
@@ -57,7 +61,7 @@ export const approve = (item: InboxItem) => {
   store.notify('GitHub에서 머지하세요', true)
 }
 
-function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
+function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactElement }) {
   const [body, setBody] = useState('')
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -80,8 +84,8 @@ function ReworkSheet({ item, open, onOpenChange, trigger }: { item: InboxItem; o
 }
 
 // 승인 and 수정 요청. With `keys`, E and R do the same (desktop detail).
-export function ReviewActions({ item, keys = false, reworking, onReworking }: {
-  item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void
+export function ReviewActions({ item, keys = false, reworking, onReworking, size = 'lg' }: {
+  item: Target; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void; size?: 'default' | 'lg'
 }) {
   const [own, setOwn] = useState(false)
   const open = reworking ?? own
@@ -100,9 +104,9 @@ export function ReviewActions({ item, keys = false, reworking, onReworking }: {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [keys])
   return <div className="notice-actions">
-    <Button size="lg" className="mobile-control" onClick={() => approve(item)}><Check />승인{keys && <kbd className="kbd notice-kbd">E</kbd>}</Button>
+    <Button size={size} className="mobile-control" onClick={() => approve(item)}><Check />승인{keys && <kbd className="kbd notice-kbd">E</kbd>}</Button>
     <ReworkSheet item={item} open={open} onOpenChange={setOpen}
-      trigger={<Button size="lg" variant="outline" className="mobile-control"><RotateCcw />수정 요청{keys && <kbd className="kbd">R</kbd>}</Button>} />
+      trigger={<Button size={size} variant="outline" className="mobile-control"><RotateCcw />수정 요청{keys && <kbd className="kbd">R</kbd>}</Button>} />
   </div>
 }
 
@@ -128,9 +132,13 @@ function TerminalNote({ run }: { run?: Row }) {
   </div>
 }
 
+export function RetryButton({ run, size = 'lg' }: { run: Row; size?: 'default' | 'lg' }) {
+  return <Button size={size} variant="outline" className="mobile-control" onClick={() => { void store.request('run.retry', { id: run.id }) }}><RotateCcw />재실행</Button>
+}
+
 function FailedActions({ item }: { item: InboxItem }) {
   return <div className="notice-actions">
-    {item.run && <Button size="lg" variant="outline" className="mobile-control" onClick={() => { void store.request('run.retry', { id: item.run?.id }) }}><RotateCcw />재실행</Button>}
+    {item.run && <RetryButton run={item.run} />}
     <Button size="lg" variant="outline" className="mobile-control" onClick={() => { void store.request('notice.resolve', { id: item.notice.id }) }}>닫기</Button>
   </div>
 }
@@ -156,6 +164,7 @@ function NoticeDetail({ item }: { item: InboxItem }) {
     {item.notice.type === 'review' ? <>
       {typeof description === 'string' && description.trim() && <section className="notice-qa"><h3>요청</h3><p>{description}</p></section>}
       <section className="notice-qa"><h3>결과</h3><p>{summary}</p></section>
+      <ChildSummary issue={item.issue} />
       <p className="notice-facts">
         {typeof item.run?.branch === 'string' && <span className="run-branch"><GitBranch /><span className="font-mono">{item.run.branch}</span></span>}
         <PullLink run={item.run} />
@@ -181,6 +190,7 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
       <NoticeHead item={item} />
       <h2><IssueLink item={item} className="notice-title" /></h2>
       <p className="notice-body">{cardSummary(item)}</p>
+      {review && <ChildSummary issue={item.issue} />}
       {(meta || pullRequest(item.run)) && <p className="issue-key">
         {pullRequest(item.run) && <><PullLink run={item.run} />{meta && ' · '}</>}{meta}
       </p>}

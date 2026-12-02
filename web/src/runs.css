@@ -126,3 +126,25 @@
 .run-notice { padding: 12px 16px; border-top: 1px solid var(--hair); }
 .run-feedback { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; padding: 8px 16px 12px 44px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-feedback > span { color: var(--muted-foreground); }
+
+/* Sub-issue tree on the parent issue */
+.child-tree { display: grid; gap: 2px; margin-left: 7px; padding-left: 16px; border-left: 1px solid var(--hair); min-width: 0; }
+.child { display: grid; gap: 4px; min-width: 0; padding-block: 4px; }
+.child + .child { border-top: 1px solid var(--hair); }
+.sub-issues a.child-link { display: grid; grid-template-columns: 16px max-content minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; min-width: 0; min-height: 28px; color: var(--foreground); font-size: 13px; line-height: 16px; }
+.sub-issues .child-link .run-mark { margin-right: 0; }
+.sub-issues .child-link .run-line { grid-column: 2 / -1; }
+.child-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-left: 24px; font-size: 13px; line-height: 16px; }
+.child-meta .property-badge { max-width: 100%; }
+.child-meta .notice-actions { margin-left: auto; }
+.run-line { min-width: 0; color: var(--muted-foreground); font: 400 13px/16px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-line[data-failed] { color: var(--destructive); }
+.bot-kids li { display: grid; gap: 2px; padding-block: 2px; }
+.bot-kids .run-line { padding-left: 24px; }
+
+/* Inbox: sub-issues of a parent under review */
+.child-summary { display: grid; gap: 4px; min-width: 0; }
+.child-summary h3 { font-size: 13px; line-height: 16px; font-weight: 400; color: var(--faint); }
+.child-summary ul { display: grid; gap: 4px; min-width: 0; }
+.child-summary li { display: grid; grid-template-columns: 16px max-content minmax(0, 1fr); align-items: center; gap: 2px 8px; min-width: 0; font-size: 13px; line-height: 16px; }
+.child-summary-line { grid-column: 2 / -1; min-width: 0; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { Button } from './components/ui/button'
-import { StatusIcon } from './issue-ui'
-import { store, useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef, uuid7, type Issue } from './store/model'
+import { ReviewActions, RetryButton } from './inbox'
+import { ActorName, Picker, StatusIcon, statuses, type Choice } from './issue-ui'
+import { RunLine, RunMark, useLatestRuns } from './run-marks'
+import { store, useBlockers, useIssues, useRows } from './store/hooks'
+import { issueNumber, issueRef, uuid7, type Issue, type Project, type Row } from './store/model'
 
 export function useSubIssues(issue: Issue) {
   const issues = useIssues()
@@ -46,21 +48,65 @@ function AddSubIssue({ parent }: { parent: Issue }) {
   </form>
 }
 
+const openStatuses = new Set(['todo', 'in_progress', 'in_review'])
+
+// What the person can do to a sub-issue from its row: the bot's own work is reviewed by the orchestrator, but the person may step in.
+function ChildActions({ issue, project, run }: { issue: Issue; project?: Project; run?: Row }) {
+  if (run?.state === 'reviewing') return <ReviewActions item={{ issue, project, run }} size="default" />
+  if (run?.state === 'failed' && openStatuses.has(issue.status)) return <RetryButton run={run} size="default" />
+  return null
+}
+
+function reassign(issue: Issue, assignee: string) {
+  if (assignee === issue.assignee_id) return
+  // A run starts only for an issue that is todo, so work in progress goes back there with its new bot.
+  const patch: Row = { assignee_id: assignee, ...(issue.status === 'in_progress' || issue.status === 'in_review' ? { status: 'todo' } : {}) }
+  void store.request('issue.update', { id: issue.id, patch })
+}
+
+function ChildRow({ issue, project, run, assignee, blockers, botChoices }: {
+  issue: Issue; project?: Project; run?: Row; assignee?: Row; blockers: readonly string[]; botChoices: readonly Choice[]
+}) {
+  const key = issueNumber(issue, project)
+  const waiting = blockers.length > 0 && run === undefined
+  return <li className="child" data-run={run ? String(run.state) : undefined}>
+    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="child-link">
+      <StatusIcon status={issue.status} /><span className="issue-key">{key}</span><span className="truncate" title={issue.title}>{issue.title}</span>
+      <RunMark run={run} issueStatus={issue.status} />
+      {run && <RunLine run={run} />}
+    </Link>
+    <div className="child-meta">
+      <Picker label="담당자" className="property-badge" choices={botChoices} selected={String(issue.assignee_id ?? '')}
+        trigger={<ActorName actor={assignee} />} onSelect={id => reassign(issue, id)} />
+      {issue.status !== 'in_progress' && <span className="text-faint">{statuses[issue.status]}</span>}
+      {waiting && <span className="text-faint">선행 이슈 {blockers.join(', ')}</span>}
+      <ChildActions issue={issue} project={project} run={run} />
+    </div>
+  </li>
+}
+
 export function SubIssues({ issue }: { issue: Issue }) {
   const children = useSubIssues(issue)
   const projects = useRows('projects')
+  const actors = useRows('actors')
+  const bots = useRows('bots')
+  const latest = useLatestRuns()
+  const blockers = useBlockers()
+  const botChoices = useMemo<Choice[]>(() => {
+    // Sub-issues go to workers: an orchestrator could not split them further (depth is one).
+    const enabled = new Set(bots.filter(bot => bot.enabled !== false && bot.role !== 'orchestrator').map(bot => String(bot.actor_id)))
+    return actors.filter(actor => enabled.has(String(actor.id))).map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))
+  }, [actors, bots])
   if (typeof issue.parent_id === 'string') return null
   const projectMap = new Map(projects.map(project => [project.id, project]))
+  const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   const done = children.filter(item => item.status === 'done').length
   return <section className="sub-issues">
     {children.length > 0 && <>
       <h2 className="text-[13px] text-faint">하위 이슈 <span className="font-mono">{done}/{children.length}</span></h2>
-      <ul>{children.map(item => {
-        const project = projectMap.get(item.project_id)
-        return <li key={item.id}><Link to="/issue/$ref" params={{ ref: issueRef(item, project) }}>
-          <StatusIcon status={item.status} /><span className="issue-key">{issueNumber(item, project)}</span><span className="truncate">{item.title}</span>
-        </Link></li>
-      })}</ul>
+      <ul className="child-tree">{children.map(item => <ChildRow key={item.id} issue={item} project={projectMap.get(item.project_id)} run={latest.get(item.id)}
+        assignee={actorMap.get(String(item.assignee_id))} botChoices={botChoices}
+        blockers={(blockers.get(item.id) ?? []).map(blocker => issueNumber(blocker, projectMap.get(blocker.project_id)))} />)}</ul>
     </>}
     <AddSubIssue parent={issue} />
   </section>

@@ -17,6 +17,14 @@ test('says what changed from what to what', () => {
   expect(describe('labels', null, null)).toBe('labels 변경')
 })
 
+test('says which sub-issue the orchestrator approved or sent back', () => {
+  const key = (id: string) => ({ child: 'WEB-43' })[id] ?? id
+  const sub = (type: string, from: string | null) => describeActivity(activity(type, from, 'child'), id => names[id] ?? id, key)
+  expect(sub('child_approve', null)).toBe('하위 이슈 WEB-43 승인')
+  expect(sub('child_rework', '빈 목록도')).toBe('하위 이슈 WEB-43 수정 요청: 빈 목록도')
+  expect(sub('child_rework', null)).toBe('하위 이슈 WEB-43 수정 요청')
+})
+
 test('picks 로 or 으로 by the last syllable', () => {
   expect([toward('완료'), toward('할 일'), toward('높음'), toward('claude-opus'), toward('나'), toward('')]).toEqual(['로', '로', '으로', '로', '로', '로'])
 })

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { attachCommand, botSpec, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec } from './runs'
+import { attachCommand, botSpec, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec, runSummary } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -65,4 +65,12 @@ test('picks the newest attempt', () => {
   ]
   expect(latestRun(runs)?.id).toBe('c')
   expect(latestRun([])).toBeUndefined()
+})
+
+test('summarizes a run by its failure, its summary, or the fix it was asked for', () => {
+  expect(runSummary({ state: 'failed', error: '테스트 2개 실패', summary: '무시' })).toBe('테스트 2개 실패')
+  expect(runSummary({ state: 'reviewing', error: null, summary: ' 목록 정렬 추가 ' })).toBe('목록 정렬 추가')
+  expect(runSummary({ state: 'queued', feedback: '빈 목록도' })).toBe('수정 요청 · 빈 목록도')
+  expect(runSummary({ state: 'queued', feedback: null })).toBe('')
+  expect(runSummary({ state: 'running' })).toBe('')
 })

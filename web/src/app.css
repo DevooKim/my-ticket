@@ -243,6 +243,7 @@ select.field option { background: var(--background); }
 .relation-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timeline { display: grid; gap: 4px; }
 .activity { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 16px; color: var(--muted-foreground); }
+.activity > span { word-break: keep-all; overflow-wrap: anywhere; }
 .activity .actor-tag { display: inline-block; margin-right: 8px; vertical-align: middle; }
 .comment-card { display: grid; gap: 8px; padding: 12px 16px; border-radius: var(--radius); }
 .comment-card > header { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; line-height: 16px; }

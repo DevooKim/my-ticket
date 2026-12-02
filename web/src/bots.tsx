@@ -3,8 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { Settings } from 'lucide-react'
 import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { RunStateIcon, useNow } from './run-block'
-import { RunMark, toolName } from './run-marks'
-import { adeName, botSpec, eventLabel, formatDuration, maxRunning, runDuration, runnerADEs, runnerConnected } from './runs'
+import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
+import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected } from './runs'
 import { useBlockers, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
 
@@ -25,8 +25,26 @@ function IssueKey({ issue, project }: { issue: Issue; project?: Project }) {
   return <span className="inline-flex flex-none items-center gap-2">{project && <Dot color={project.color} />}<span className="issue-key">{issueNumber(issue, project)}</span></span>
 }
 
-function RunCard({ run, issue, project, bot, kids, actors, projects }: {
+// A sub-issue under its parent's run: its own run's state and newest line, or its status while it has no run.
+function ChildRun({ issue, project, run, actor, blockers }: { issue: Issue; project?: Project; run?: Row; actor?: Row; blockers: readonly string[] }) {
+  const now = useNow()
+  // A failed run still speaks for the sub-issue: it is what the person has to act on.
+  const open = run !== undefined && (isOpenRun(run) || run.state === 'failed')
+  const duration = open && isOpenRun(run) ? runDuration(run, now) : undefined
+  return <li>
+    <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }}>
+      {open ? <RunStateIcon state={String(run.state)} /> : <StatusIcon status={issue.status} />}
+      <IssueKey issue={issue} project={project} />
+      <span className="truncate text-muted-foreground">{issue.title}</span>
+      <span className="ml-auto flex flex-none items-center gap-2">{actor && <ActorName actor={actor} badge />}{duration && <span className="issue-key">{duration}</span>}</span>
+    </Link>
+    {open ? <RunLine run={run} /> : blockers.length > 0 && <p className="run-line">선행 이슈 {blockers.join(', ')}</p>}
+  </li>
+}
+
+function RunCard({ run, issue, project, bot, kids, actors, projects, latest, blockers }: {
   run: Row; issue?: Issue; project?: Project; bot?: Row; kids: readonly Issue[]; actors: ReadonlyMap<string, Row>; projects: ReadonlyMap<string, Project>
+  latest: ReadonlyMap<string, Row>; blockers: ReadonlyMap<string, readonly Issue[]>
 }) {
   const now = useNow()
   if (!issue) return null
@@ -41,14 +59,8 @@ function RunCard({ run, issue, project, bot, kids, actors, projects }: {
     </Link>
     {state === 'waiting_children' && <p className="bot-hint">하위 이슈 대기</p>}
     {state !== 'waiting_children' && <LastLine run={run} />}
-    {kids.length > 0 && <ul className="bot-kids">{kids.map(kid => {
-      const assignee = actors.get(String(kid.assignee_id))
-      return <li key={kid.id}><Link to="/issue/$ref" params={{ ref: issueRef(kid, projects.get(kid.project_id)) }}>
-        <StatusIcon status={kid.status} /><IssueKey issue={kid} project={projects.get(kid.project_id)} />
-        <span className="truncate text-muted-foreground">{kid.title}</span>
-        {assignee && <span className="ml-auto"><ActorName actor={assignee} badge /></span>}
-      </Link></li>
-    })}</ul>}
+    {kids.length > 0 && <ul className="bot-kids">{kids.map(kid => <ChildRun key={kid.id} issue={kid} project={projects.get(kid.project_id)} run={latest.get(kid.id)}
+      actor={actors.get(String(kid.assignee_id))} blockers={(blockers.get(kid.id) ?? []).map(item => issueNumber(item, projects.get(item.project_id)))} />)}</ul>}
   </article>
 }
 
@@ -77,14 +89,21 @@ export function Bots() {
   const sorted = [...bots].sort((a, b) => String(actorMap.get(String(a.actor_id))?.name).localeCompare(String(actorMap.get(String(b.actor_id))?.name)))
   const anyRunner = runners.length > 0
   const connected = runners.some(runner => runnerConnected(runner, now))
-  const kidsOf = (issue: Issue) => issues.filter(item => item.parent_id === issue.id)
+  const latest = useLatestRuns()
+  const kidsOf = (issue: Issue) => issues.filter(item => item.parent_id === issue.id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id.localeCompare(b.id))
+  // A sub-issue's run is written under its parent's run when that one is going too; otherwise it stands alone.
+  const parents = new Set(running.map(run => String(run.issue_id)))
+  const standing = running.filter(run => {
+    const parent = issueMap.get(String(run.issue_id))?.parent_id
+    return typeof parent !== 'string' || !parents.has(parent)
+  })
   useEffect(() => { document.title = 'my-ticket' }, [])
   return <div className="bots-layout">
     {anyRunner && !connected && <p role="alert" className="bots-away">러너 연결 끊김</p>}
     <div className="bots-col">
       <h2 className="bots-label">실행 중 <span className="font-mono">{running.length}</span></h2>
-      {running.map(run => <RunCard key={String(run.id)} run={run} issue={issueMap.get(String(run.issue_id))} project={projectMap.get(String(issueMap.get(String(run.issue_id))?.project_id))}
-        bot={actorMap.get(String(run.bot_id))} kids={kidsOf(issueMap.get(String(run.issue_id)) as Issue)} actors={actorMap} projects={projectMap} />)}
+      {standing.map(run => <RunCard key={String(run.id)} run={run} issue={issueMap.get(String(run.issue_id))} project={projectMap.get(String(issueMap.get(String(run.issue_id))?.project_id))}
+        bot={actorMap.get(String(run.bot_id))} kids={kidsOf(issueMap.get(String(run.issue_id)) as Issue)} actors={actorMap} projects={projectMap} latest={latest} blockers={blockers} />)}
       {!running.length && <p className="text-muted-foreground">실행 중인 봇 없음</p>}
       <h2 className="bots-label">대기 중 <span className="font-mono">{queued.length + blocked.length}</span></h2>
       {queued.map(run => {

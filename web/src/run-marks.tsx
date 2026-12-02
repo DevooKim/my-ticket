@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
 import { FailGlyph } from './glyphs'
 import { RunDots, RunStateIcon, useNow } from './run-block'
-import { isWorkingRun, runnerConnected, runStateLabel } from './runs'
-import { useRows } from './store/hooks'
+import { eventLabel, isWorkingRun, runnerConnected, runStateLabel, runSummary } from './runs'
+import { useRows, useRunLog } from './store/hooks'
 import type { Row } from './store/model'
 
 // The newest run of each issue by attempt, so a retried issue shows its current state, not an old failure.
@@ -41,6 +41,22 @@ export function RunMark({ run, issueStatus, plain = false }: { run?: Row; issueS
     {plain || kind === 'queued' ? null : kind === 'failed' ? <FailGlyph /> : kind === 'working' ? <RunDots /> : <RunStateIcon state={state} />}
     {runStateLabel(state)}
   </span>
+}
+
+// One line on what a run is doing or did last: the newest log line while it works, its question while it waits,
+// otherwise its summary or why it failed. Only runs at work are followed live.
+export function RunLine({ run }: { run: Row }) {
+  const state = String(run.state)
+  const working = state === 'starting' || state === 'running'
+  const log = useRunLog(String(run.id), working || state === 'waiting', working)
+  let text = runSummary(run)
+  if (working || state === 'waiting') {
+    const last = state === 'waiting' ? [...log.events].reverse().find(event => event.type === 'question') : log.events.at(-1)
+    text = last ? `${eventLabel(last.type)}: ${last.body.split('\n').find(line => line.trim()) ?? ''}` : ''
+    // A fresh attempt with no log yet still shows what it was asked to fix.
+    if (!text && typeof run.feedback === 'string' && run.feedback) text = `수정 요청 · ${run.feedback}`
+  }
+  return text ? <p className="run-line" title={text} data-failed={state === 'failed' || undefined}>{text}</p> : null
 }
 
 // Runner connection for the sidebar footer: the first runner, because v1 has one.

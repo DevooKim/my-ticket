@@ -25,7 +25,7 @@ export function toward(word: string): string {
 }
 
 // "누가"는 호출한 쪽이 이름표로 그리고, 여기서는 "무엇을 무엇에서 무엇으로"만 만든다.
-export function describeActivity(activity: Row, actorName: (id: string) => string): string {
+export function describeActivity(activity: Row, actorName: (id: string) => string, issueKey: (id: string) => string = id => id): string {
   const from = typeof activity.from_value === 'string' ? activity.from_value : undefined
   const to = typeof activity.to_value === 'string' ? activity.to_value : undefined
   const change = (label: string, show: (value: string | undefined) => string, quote = '') => {
@@ -37,6 +37,9 @@ export function describeActivity(activity: Row, actorName: (id: string) => strin
     case 'priority': return change('우선순위를', value => priorities[Number(value)] ?? value ?? '')
     case 'assignee_id': return change('담당자를', value => value ? actorName(value) : '담당자 없음')
     case 'title': return change('제목을', value => value ?? '', '"')
+    // On the parent: a sub-issue (to_value) was approved or sent back with the note in from_value.
+    case 'child_approve': return `하위 이슈 ${issueKey(to ?? '')} 승인`
+    case 'child_rework': return `하위 이슈 ${issueKey(to ?? '')} 수정 요청${from ? `: ${from}` : ''}`
     default: return `${text(activity.type)} 변경`
   }
 }

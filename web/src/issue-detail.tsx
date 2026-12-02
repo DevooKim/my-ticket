@@ -11,11 +11,11 @@ import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { ReviewGlyph } from './glyphs'
-import { ReviewActions, RunNoticeActions, useInbox } from './inbox'
+import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
 import type { InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
 import { botBlank, formatDuration, latestRun } from './runs'
-import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useRows } from './store/hooks'
+import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
 import { buildTimeline, describeActivity, stamp } from './timeline'
@@ -179,8 +179,22 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
   const runners = useRows('runners')
   const latest = latestRun(runs)
   const inbox = useInbox()
+  const issues = useIssues()
+  const projects = useRows('projects')
+  const project = projects.find(item => item.id === issue.project_id)
   const items = buildTimeline(comments, activities, runs)
   if (!items.length) return null
+  const keyOf = (id: string) => {
+    const other = issues.find(item => item.id === id)
+    return other ? issueNumber(other, projects.find(item => item.id === other.project_id)) : id
+  }
+  // A sub-issue that a bot reviews has no inbox item; the person may still step in on its latest run.
+  const botReviewed = actorMap.get(String(issue.reviewer_id))?.kind === 'bot'
+  const stepIn = (run: Row) => {
+    if (!botReviewed || run !== latest) return undefined
+    if (run.state === 'reviewing') return <ReviewActions item={{ issue, project, run }} />
+    return run.state === 'failed' ? <div className="notice-actions"><RetryButton run={run} /></div> : undefined
+  }
   return <ol className="timeline" aria-label="활동">
     {items.map(item => {
       if (item.kind === 'comment') {
@@ -190,12 +204,12 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
       if (item.kind === 'run') {
         const open = inbox.find(entry => entry.run?.id === item.run.id)
         return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
-          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={open && !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} />} /></li>
+          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={open ? !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} /> : stepIn(item.run)} /></li>
       }
       const actor = actorMap.get(String(item.activity.actor_id ?? '')) ?? human
       return <li key={item.id} className="activity">
         <time className="font-mono text-faint" dateTime={item.at} title={new Date(item.at).toLocaleString('ko-KR')}>{stamp(item.at)}</time>
-        <span>{actor && <ActorName actor={actor} badge />} {describeActivity(item.activity, name)}</span>
+        <span>{actor && <ActorName actor={actor} badge />} {describeActivity(item.activity, name, keyOf)}</span>
       </li>
     })}
   </ol>

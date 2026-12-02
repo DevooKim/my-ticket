@@ -72,6 +72,13 @@ export function botSpec(bot: Row): string {
   return [adeName(bot.ade), model, typeof bot.effort === 'string' && bot.effort ? bot.effort : undefined].filter(Boolean).join(' · ')
 }
 
+// What a finished or waiting run says about itself: why it failed, else its summary; a queued attempt says what it was asked to fix.
+export function runSummary(run: Row): string {
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
+  if (run.state === 'queued') return text(run.feedback) ? `수정 요청 · ${text(run.feedback)}` : ''
+  return text(run.error) || text(run.summary)
+}
+
 export const attachCommand = (run: Row) => typeof run.terminal === 'string' && run.terminal ? `hc attach ${run.terminal}` : undefined
 
 // A bot is autonomous for a field when it has no fixed value; the issue then picks one when assigning.

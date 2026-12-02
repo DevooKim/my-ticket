@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vitest'
-import { Inbox, NoticeActions } from './inbox'
+import { Inbox, NoticeActions, RetryButton, ReviewActions } from './inbox'
 import type { InboxItem } from './notices'
 
 vi.mock('./store/hooks', () => ({}))
+vi.mock('./sheet-history', () => ({ useSheetHistory: () => undefined }))
 
 const item = (notice: Partial<InboxItem['notice']>): InboxItem => ({
   notice: { id: 'n1', type: 'question', ...notice },
@@ -30,4 +31,11 @@ test('a failure offers 재실행 and 닫기', () => {
   const failed = renderToStaticMarkup(<NoticeActions item={item({ type: 'failed' })} />)
   expect(failed).toContain('재실행')
   expect(failed).toContain('닫기')
+})
+
+test('a sub-issue under review needs no inbox item to be approved or sent back', () => {
+  const html = renderToStaticMarkup(<ReviewActions item={{ issue: item({}).issue }} size="default" />)
+  expect(html).toContain('승인')
+  expect(html).toContain('수정 요청')
+  expect(renderToStaticMarkup(<RetryButton run={{ id: 'r1' }} size="default" />)).toContain('재실행')
 })
