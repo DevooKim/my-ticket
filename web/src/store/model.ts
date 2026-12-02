@@ -164,10 +164,10 @@ export function openBlockers(relations: readonly Relation[], issues: readonly Is
   return blockers
 }
 
-// "LIB-24에 막힘" for an open issue with unfinished blockers.
+// "선행 이슈 LIB-24" for an open issue with unfinished blockers (SPEC §10.6).
 export function blockedText(issue: Issue, blockers: readonly Issue[] | undefined, projects: ReadonlyMap<string, Project>): string | undefined {
   if (!blockers?.length || issue.status === 'done' || issue.status === 'canceled') return undefined
-  return `${blockers.map(blocker => issueNumber(blocker, projects.get(blocker.project_id))).join(', ')}에 막힘`
+  return `선행 이슈 ${blockers.map(blocker => issueNumber(blocker, projects.get(blocker.project_id))).join(', ')}`
 }
 
 const rejections = new Map([

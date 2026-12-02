@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { CircleX } from 'lucide-react'
+import { FailGlyph } from './glyphs'
 import { RunDots, RunStateIcon, useNow } from './run-block'
 import { isWorkingRun, runnerConnected, runStateLabel } from './runs'
 import { useRows } from './store/hooks'
@@ -19,14 +19,26 @@ export function useLatestRuns(): ReadonlyMap<string, Row> {
   }, [runs])
 }
 
-// Row marker for issues a bot is working on, waiting on me for, or has failed.
-export function RunMark({ run, issueStatus }: { run?: Row; issueStatus: string }) {
-  if (!run) return null
+// What a bot is doing with an issue that a row should show: working, waiting on me, failed, or queued.
+export type RunMarkKind = 'working' | 'waiting' | 'failed' | 'queued'
+export function runMarkKind(run: Row | undefined, issueStatus: string): RunMarkKind | undefined {
+  if (!run) return undefined
   const state = String(run.state)
-  const failed = state === 'failed' && (issueStatus === 'todo' || issueStatus === 'in_progress')
-  if (!isWorkingRun(run) && state !== 'waiting' && state !== 'queued' && !failed) return null
+  if (isWorkingRun(run)) return 'working'
+  if (state === 'waiting') return 'waiting'
+  if (state === 'queued') return 'queued'
+  return state === 'failed' && (issueStatus === 'todo' || issueStatus === 'in_progress') ? 'failed' : undefined
+}
+
+// Row marker for issues a bot is working on, waiting on me for, or has failed.
+// In a list row (plain) the glyph of a failed or waiting run replaces the status glyph, so only the word stays.
+export function RunMark({ run, issueStatus, plain = false }: { run?: Row; issueStatus: string; plain?: boolean }) {
+  const kind = runMarkKind(run, issueStatus)
+  if (!run || !kind) return null
+  const state = String(run.state)
+  if (plain && kind === 'working') return <span className="run-mark" data-state={state}><RunDots /></span>
   return <span className="run-mark" data-state={state}>
-    {state === 'queued' ? null : failed ? <CircleX className="text-destructive" /> : isWorkingRun(run) ? <RunDots /> : <RunStateIcon state={state} />}
+    {plain || kind === 'queued' ? null : kind === 'failed' ? <FailGlyph /> : kind === 'working' ? <RunDots /> : <RunStateIcon state={state} />}
     {runStateLabel(state)}
   </span>
 }

@@ -6,14 +6,14 @@ import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { blockedText, issueNumber, issueRef, uuid7, type Issue, type Project, type Relation } from './store/model'
 
 type Kind = 'blocked' | 'blocks' | 'related'
-const kinds: readonly { id: Kind; label: string }[] = [{ id: 'blocked', label: '막힘' }, { id: 'blocks', label: '막음' }, { id: 'related', label: '관련' }]
+const kinds: readonly { id: Kind; label: string }[] = [{ id: 'blocked', label: '선행' }, { id: 'blocks', label: '후행' }, { id: 'related', label: '관련' }]
 
 function kindOf(relation: Relation, me: string): Kind {
   if (relation.type === 'related') return 'related'
   return relation.other_id === me ? 'blocked' : 'blocks'
 }
 
-// "LIB-24에 막힘" under the title while an unfinished issue still blocks this one.
+// "선행 이슈 LIB-24" under the title while an unfinished issue still blocks this one.
 export function BlockedNotice({ issue }: { issue: Issue }) {
   const blockers = useBlockers()
   const projects = useRows('projects')

@@ -1,7 +1,8 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
-import { Bot, CircleDot, Folder, Inbox, Layers2, Plus, Search, Settings } from 'lucide-react'
+import { Bot, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { Mark } from './glyphs'
 import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
@@ -36,6 +37,11 @@ export function App() {
   const working = useRows('runs').filter(isWorkingRun).length
   const { pathname } = useLocation()
   const issues = useIssues()
+  const projectTotals = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const issue of issues) totals.set(issue.project_id, (totals.get(issue.project_id) ?? 0) + 1)
+    return totals
+  }, [issues])
   const issueRef = pathname.startsWith('/issue/') ? decodeURIComponent(pathname.slice('/issue/'.length)) : undefined
   const openIssue = issueRef === undefined ? undefined : findIssue(issues, projects, issueRef)
   useRecordRecent(openIssue?.id)
@@ -56,15 +62,15 @@ export function App() {
   if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
-      <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
+      <Link className="wordmark" to="/"><Mark />my-ticket</Link>
       <nav aria-label="메뉴" className="side-links">
-        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="ml-auto font-mono text-brand">{count}</span>}{to === '/bots' && working > 0 && <span className="ml-auto font-mono text-faint">{working}</span>}</Link>)}
+        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="side-count" data-hot="">{count}</span>}{to === '/bots' && working > 0 && <span className="side-count">{working}</span>}</Link>)}
         <Link to="/search"><Search />검색<kbd className="kbd ml-auto">/</kbd></Link>
       </nav>
       <div className="side-projects">
         <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings" />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
         <nav className="side-links" aria-label="프로젝트">
-          {projects.map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span></Link>)}
+          {projects.map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span><span className="side-count">{projectTotals.get(item.id) ?? 0}</span></Link>)}
         </nav>
       </div>
       <div className="side-footer">

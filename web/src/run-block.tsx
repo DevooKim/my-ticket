@@ -1,8 +1,9 @@
 import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Check, ChevronRight, CircleCheck, CircleDot, CircleX, Circle, CircleDashed, GitBranch, Terminal } from 'lucide-react'
+import { Check, ChevronRight, GitBranch, Terminal } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { copyText } from './clipboard'
 import { Confirm } from './confirm'
+import { AskGlyph, BacklogGlyph, CanceledGlyph, DoneGlyph, FailGlyph, ReviewGlyph, TodoGlyph } from './glyphs'
 import { ActorName } from './issue-ui'
 import {
   attachCommand, clock, eventLabel, isOpenRun, isWorkingRun, runDuration, runnerConnected, runSpec, runStateLabel,
@@ -38,18 +39,14 @@ export function RunDots() {
   return <span className="run-dots" role="img" aria-label="실행 중"><i /><i /><i /></span>
 }
 
-export function AskGlyph() {
-  return <svg className="status-glyph text-status-ask" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" /><path d="M6.4 5.6v4.8M9.6 5.6v4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-}
-
 export function RunStateIcon({ state }: { state: string }) {
   if (state === 'running' || state === 'starting' || state === 'finishing') return <RunDots />
   if (state === 'waiting') return <AskGlyph />
-  if (state === 'reviewing') return <CircleDot className="text-brand" />
-  if (state === 'succeeded') return <CircleCheck className="text-status-done" />
-  if (state === 'failed') return <CircleX className="text-destructive" />
-  if (state === 'canceled') return <CircleX />
-  return state === 'waiting_children' ? <CircleDashed /> : <Circle />
+  if (state === 'reviewing') return <ReviewGlyph />
+  if (state === 'succeeded') return <DoneGlyph />
+  if (state === 'failed') return <FailGlyph />
+  if (state === 'canceled') return <CanceledGlyph />
+  return state === 'waiting_children' ? <BacklogGlyph /> : <TodoGlyph />
 }
 
 export function CopyCommand({ command }: { command: string }) {

@@ -5,16 +5,17 @@
 .app-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 .app-sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .wordmark { display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 40px; font-size: 16px; font-weight: 500; }
-.wordmark svg.lucide { width: 18px; height: 18px; }
+.wordmark svg { width: 18px; height: 18px; flex: none; }
 .side-links { display: grid; gap: 2px; }
 .side-links a { min-height: 32px; display: flex; align-items: center; gap: 10px; border-radius: 8px; padding: 0 8px; color: var(--muted-foreground); }
 .side-links a:hover, .side-links a[data-status="active"], .settings-link[data-status="active"], .segmented button[aria-pressed="true"], .picker-options button[aria-pressed="true"] { background: var(--glass-state); color: var(--foreground); }
+.side-count { margin-left: auto; font: 400 13px/16px var(--font-mono); color: var(--faint); }
+.side-count[data-hot] { color: var(--brand); }
 .side-projects { display: flex; flex-direction: column; min-height: 0; margin-top: 16px; }
 .side-projects > div { display: flex; align-items: center; justify-content: space-between; padding-left: 8px; font-size: 13px; color: var(--faint); }
 .side-projects nav { overflow: auto; }
 .side-projects nav a { color: var(--foreground); }
 .side-footer { margin-top: auto; padding-top: 8px; }
-.side-footer .connection-status { padding: 8px; }
 .app-main { min-width: 0; position: relative; }
 .app-header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 24px; }
 .app-header h1 { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 1; font-size: 20px; line-height: 28px; font-weight: 500; }
@@ -24,10 +25,16 @@
 .app-header .project-dot, .project-card h2 .project-dot { width: 10px; height: 10px; }
 .project-cards, .project-issues, .issue-list, .settings-stack { display: grid; gap: 16px; align-content: start; min-width: 0; }
 .project-cards { max-width: 768px; }
-.project-card, .settings-section { display: grid; gap: 12px; padding: 16px; border-radius: var(--radius); }
+.project-card, .settings-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-radius: var(--radius); }
 .project-card:hover:is(a) { background: var(--glass-state); }
 .project-layout { display: grid; grid-template-columns: minmax(0, 1fr) 264px; align-items: start; gap: 24px; }
+.project-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
 .project-info { padding: 8px 16px; border-radius: var(--radius); }
+.project-aside-label { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 13px; line-height: 16px; font-weight: 400; color: var(--faint); }
+.project-run { display: grid; gap: 8px; padding: 16px; border-radius: var(--radius); min-width: 0; }
+.project-run-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.project-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
+.project-now > span { display: inline-flex; align-items: center; gap: 8px; }
 .project-info dl > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; }
 .project-info dl > div + div { border-top: 1px solid var(--hair); }
 .project-info dt { color: var(--faint); font-size: 13px; }
@@ -49,12 +56,12 @@
 .issue-group + .issue-group, .issue-row { border-top: 1px solid var(--hair); }
 .issue-row { position: relative; overflow: clip; touch-action: pan-y; }
 .row-surface { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 6px; }
-.issue-line { display: grid; grid-template-columns: 76px minmax(0, 1fr) max-content 108px; align-items: center; gap: 8px; min-width: 0; }
-.issue-project { grid-column: 4; }
+.issue-line { display: grid; grid-template-columns: 88px minmax(0, 1fr) max-content; align-items: center; gap: 8px; min-width: 0; }
+.issue-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .issue-title, .issue-key, .issue-project, .actor-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-key { color: var(--faint); font: 400 13px/16px var(--font-mono); }
 .issue-project { display: flex; align-items: center; color: var(--muted-foreground); font-size: 13px; }
-.issue-controls { display: grid; grid-template-columns: 58px 40px 112px 44px; align-items: center; gap: 4px; }
+.issue-controls { display: grid; grid-template-columns: 58px 40px 124px 44px; align-items: center; gap: 4px; }
 .issue-note { grid-column: 3; color: var(--muted-foreground); font-size: 13px; line-height: 16px; white-space: nowrap; }
 .issue-when { text-align: right; color: var(--faint); font: 400 13px/16px var(--font-mono); white-space: nowrap; }
 .row-surface:has(> .issue-line[data-status="active"]) { background: var(--glass-state); }
@@ -64,8 +71,8 @@
 .row-control svg:not(.lucide) { width: 16px; height: 16px; }
 .group-heading > svg:not(.lucide), .status-counts svg:not(.lucide) { width: 16px; height: 16px; }
 .row-control .actor-icon { display: none; }
-.actor-control { justify-content: start; min-width: 0; }
-.actor-tag { display: block; width: fit-content; max-width: 100%; padding: 3px 8px; background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
+.actor-control { justify-content: start; min-width: 0; padding-inline: 0; }
+.actor-tag { display: block; width: fit-content; max-width: 100%; padding: 3px 8px; font-size: 13px; line-height: 16px; background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
 .row-value { min-width: 0; overflow: hidden; }
 .property-badge { background: var(--glass-control); padding: 0 8px; box-shadow: inset 0 1px 0 var(--glass-control-rim), 0 0 0 1px var(--glass-edge); }
 .property-badge svg { width: 14px; height: 14px; }
@@ -82,13 +89,15 @@
 .solid-popup { font-size: 14px; line-height: 20px; }
 
 .field { height: 36px; min-width: 0; max-width: 100%; padding: 0 12px; border-radius: 10px; border: 1px solid var(--field-edge); background: var(--field); box-shadow: inset 0 1px 0 var(--field-rim); }
+select.field { appearance: none; padding-right: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3a3a3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
 select.field option { background: var(--background); }
 .create-title:focus-visible { outline: none; }
 .create-title { background: transparent; border-color: transparent; box-shadow: none; padding-inline: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .login-layout { display: grid; place-items: center; padding: 16px; }
 .login-panel { display: grid; gap: 16px; width: min(100%, 356px); padding: 20px; border-radius: var(--radius); }
 .login-panel .wordmark { padding: 0; height: auto; min-height: 0; }
-.settings-stack { max-width: 800px; }
+.settings-section .grid { grid-template-columns: minmax(0, 1fr); }
+.settings-stack { max-width: 800px; grid-template-columns: minmax(0, 1fr); }
 .settings-section h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 .settings-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; }
 .settings-form label:has(.field) { display: grid; gap: 4px; min-width: 0; }
@@ -110,22 +119,21 @@ select.field option { background: var(--background); }
 .color-choice .project-dot { pointer-events: none; width: 12px; height: 12px; }
 
 @media (min-width: 1024px) {
-  .issue-list[data-scoped] .issue-line { grid-template-columns: 76px minmax(0, 1fr) max-content; }
-  .all-issues .issue-toolbar, .project-layout .issue-toolbar { position: absolute; right: 132px; top: 12px; }
+    /* Right edge sits 12px left of the 114px new-issue button in the header. */
+  .all-issues .issue-toolbar, .project-layout .issue-toolbar { position: absolute; right: 150px; top: 12px; }
 }
 @media (width < 1024px) {
   .project-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .project-info { grid-row: 1; }
+  .project-side { grid-row: 1; }
   .issue-controls { display: flex; gap: 2px; }
   .row-value { display: none; }
   .row-control .actor-icon { display: block; }
   .actor-control { justify-content: center; width: auto; }
   /* Too narrow for one line: title on top, key, project and sub-issue count below. */
   .row-surface { height: auto; min-height: 52px; padding-block: 4px; }
-  .issue-line { grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 8px; }
+  .issue-line { grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; }
   .issue-title { grid-area: 1 / 1 / 2 / -1; }
-  .issue-project { grid-column: auto; order: 1; }
-  .issue-note { grid-column: auto; order: 2; }
+  .issue-note { grid-column: auto; }
   .issue-when { display: none; }
 }
 @media (width < 768px) {
@@ -149,6 +157,11 @@ select.field option { background: var(--background); }
   .issue-controls { gap: 0; }
   .row-control { min-width: 44px; min-height: 44px; }
   .row-control:has(.row-value) { padding-inline: 4px; }
+  /* The mockup's phone row shows the assignee tag, not three icons; priority and label are changed in the issue. */
+  .priority-control, .label-control { display: none; }
+  .actor-control { justify-content: end; }
+  .actor-control .row-value { display: block; }
+  .row-control .actor-icon { display: none; }
   .property-badge { min-height: 36px; }
   .picker-options button { min-height: 44px; }
   /* Not a scroller: while dragged down the popup overflows it, and the drawer would then treat the drag as a scroll. */
@@ -176,8 +189,8 @@ select.field option { background: var(--background); }
   .issues-layout[data-detail] { grid-template-columns: 400px minmax(0, 1fr); }
   .issues-layout[data-detail] > .issue-list { display: grid; position: sticky; top: 0; max-height: calc(100dvh - 80px); overflow: auto; overscroll-behavior: contain; }
   .issues-layout[data-detail] .row-surface { grid-template-columns: 28px minmax(0, 1fr); }
-  .issues-layout[data-detail] .issue-line { grid-template-columns: 76px minmax(0, 1fr); }
-  .issues-layout[data-detail] :is(.issue-controls, .issue-project, .issue-note) { display: none; }
+  .issues-layout[data-detail] .issue-line { grid-template-columns: 88px minmax(0, 1fr); }
+  .issues-layout[data-detail] :is(.issue-controls, .issue-note) { display: none; }
 }
 
 /* Issue detail */
@@ -220,6 +233,7 @@ select.field option { background: var(--background); }
 .detail-blocked { display: flex; align-items: center; gap: 8px; margin-block: -4px; color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
 .detail-blocked svg { width: 14px; height: 14px; flex: none; }
 .issue-note > span + span::before { content: "·"; margin-inline: 6px; color: var(--faint); }
+.issue-note > .run-mark:has(.run-dots) + span::before { content: none; }
 .relations { display: grid; gap: 4px; }
 .relations li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; color: var(--muted-foreground); font-size: 13px; }
 .relations li a { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
@@ -314,7 +328,7 @@ select.field option { background: var(--background); }
 .kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 5px; font: 400 13px/1 var(--font-mono); color: var(--muted-foreground); background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
 .quick-trigger .kbd { margin-left: 4px; color: inherit; background: oklch(0 0 0 / 14%); box-shadow: none; }
 .issue-row { scroll-margin-block: 72px 24px; }
-.issue-row[data-selected] { background: var(--glass-state); box-shadow: inset 2px 0 0 var(--brand); }
+.issue-row[data-selected] { background: var(--glass-state); }
 .shortcut-list { display: grid; gap: 2px; }
 .shortcut-list > div { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 4px; }
 .shortcut-list dt { color: var(--muted-foreground); }

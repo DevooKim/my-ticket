@@ -41,10 +41,10 @@
 .run-mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; color: var(--muted-foreground); }
 .run-mark[data-state="failed"] { color: var(--destructive); }
 .run-mark[data-state="waiting"] { color: var(--status-ask); }
+.issue-note .run-mark[data-state] { color: var(--muted-foreground); }
 .issue-note { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
-.issue-row[data-working] { box-shadow: inset 2px 0 0 var(--brand); }
 
-.runner-status { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
+.runner-status { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
 
 /* Bots tab */
 .bots-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 16px; min-width: 0; }
@@ -84,6 +84,9 @@
 .bot-item + .bot-item { border-top: 1px solid var(--hair); }
 .bot-item-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 0; text-align: left; }
 .bot-item-head[aria-expanded="true"] .run-chevron { transform: rotate(90deg); }
+.bot-item-head > * { flex: none; }
+.bot-item-head > .bots-spec { flex: 1 1 0; min-width: 0; }
+.bot-item-head > :last-child { white-space: nowrap; }
 .bot-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0 16px; }
 .bot-form label:has(.field) { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted-foreground); }
 .bot-form .field { color: var(--foreground); font-size: 14px; width: 100%; }
@@ -107,9 +110,11 @@
 .assign-panel { display: grid; gap: 12px; padding: 16px; margin-top: 12px; border-radius: var(--radius); justify-items: start; }
 .assign-panel > .flex { justify-self: stretch; }
 .assign-panel .field, .detail-props .field { width: 100%; }
-.detail-props dd .field { height: 28px; font-size: 13px; padding: 0 8px; }
+/* A value in the property list, not a boxed input: the box shows only on hover and focus. */
+.detail-props dd .field { height: 28px; margin-left: -8px; width: calc(100% + 8px); font-size: 13px; padding: 0 8px; background: transparent; border-color: transparent; box-shadow: none; }
+.detail-props dd .field:hover, .detail-props dd .field:focus-visible { background: var(--field); border-color: var(--field-edge); }
 .assign-fields { display: flex; flex-wrap: wrap; gap: 8px; }
-.assign-field { display: grid; gap: 4px; min-width: 0; flex: 1 1 160px; font-size: 13px; color: var(--muted-foreground); }
+.assign-field { min-width: 0; flex: 0 1 200px; }
 
 /* Without an explicit track the timeline grew to the run header's nowrap width and overlapped the properties panel. */
 .timeline { grid-template-columns: minmax(0, 1fr); }

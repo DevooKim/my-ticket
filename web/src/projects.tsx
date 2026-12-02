@@ -3,9 +3,13 @@ import { Link } from '@tanstack/react-router'
 import { ChevronRight, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { IssueList } from './issue-list'
-import { ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
+import { AskGlyph, FailGlyph } from './glyphs'
+import { useInbox } from './inbox'
+import { ActorName, ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
+import { RunDots, RunStateIcon } from './run-block'
+import { runStateLabel } from './runs'
 import { useIssues, useRows } from './store/hooks'
-import type { Project, Status } from './store/model'
+import { issueNumber, issueRef, type Project, type Row, type Status } from './store/model'
 
 const barColors: Record<Status, string> = {
   in_progress: 'var(--foreground)', in_review: 'var(--brand)', todo: 'var(--muted-foreground)',
@@ -34,9 +38,48 @@ function Counts({ counts }: { counts?: Partial<Record<Status, number>> }) {
   </>
 }
 
+const onTheJob = new Set(['starting', 'running', 'waiting', 'waiting_children', 'finishing'])
+
+// Runs that belong to a project's issues, newest attempt of each issue only.
+function useProjectRuns() {
+  const runs = useRows('runs')
+  const issues = useIssues()
+  return useMemo(() => {
+    const projectOf = new Map(issues.map(issue => [issue.id, issue.project_id]))
+    const latest = new Map<string, Row>()
+    for (const run of runs) {
+      const prior = latest.get(String(run.issue_id))
+      if (projectOf.has(String(run.issue_id)) && (!prior || Number(run.attempt) > Number(prior.attempt))) latest.set(String(run.issue_id), run)
+    }
+    const byProject = new Map<string, Row[]>()
+    for (const run of latest.values()) {
+      const id = projectOf.get(String(run.issue_id)) ?? ''
+      byProject.set(id, [...(byProject.get(id) ?? []), run])
+    }
+    return byProject
+  }, [runs, issues])
+}
+
+// Which bots are working in a project, and what waits on me there (phone card, SPEC §10.2).
+function ProjectNow({ project, runs }: { project: Project; runs: readonly Row[] }) {
+  const items = useInbox().filter(item => item.project?.id === project.id)
+  const actors = useRows('actors')
+  const names = [...new Set(runs.filter(run => String(run.state) === 'running' || String(run.state) === 'starting' || String(run.state) === 'finishing')
+    .map(run => String(actors.find(actor => actor.id === run.bot_id)?.name ?? '')).filter(Boolean))]
+  const asks = items.filter(item => item.notice.type === 'question').length
+  const failed = items.filter(item => item.notice.type === 'failed').length
+  if (!names.length && !asks && !failed) return null
+  return <div className="project-now">
+    {names.length > 0 && <span><RunDots />{names.join(', ')}</span>}
+    {asks > 0 && <span><AskGlyph />질문 {asks}</span>}
+    {failed > 0 && <span><FailGlyph />실패 {failed}</span>}
+  </div>
+}
+
 export function Projects() {
   const projects = useRows('projects')
   const totals = useProjectCounts()
+  const projectRuns = useProjectRuns()
   return <div className="project-cards">
     {projects.map(project => <Link key={project.id} to="/projects/$projectId" params={{ projectId: project.id }} className="glass-panel project-card">
       <div className="flex items-center gap-2">
@@ -45,10 +88,41 @@ export function Projects() {
         <span className="ml-auto issue-key">{Object.values(totals.get(project.id) ?? {}).reduce((sum, n) => sum + n, 0)}</span><ChevronRight />
       </div>
       <Counts counts={totals.get(project.id)} />
+      <ProjectNow project={project} runs={projectRuns.get(project.id) ?? []} />
     </Link>)}
     {!projects.length && <p className="text-muted-foreground">프로젝트 없음</p>}
     <Button render={<Link to="/settings" />} nativeButton={false} size="lg" className="justify-self-start">프로젝트 만들기</Button>
   </div>
+}
+
+// Open pull requests and the bots on the job, under the project facts (SPEC §10.2).
+function ProjectAside({ project }: { project: Project }) {
+  const issues = useIssues()
+  const projects = useRows('projects')
+  const actors = useRows('actors')
+  const runs = useProjectRuns().get(project.id) ?? []
+  const issueOf = (run: Row) => issues.find(issue => issue.id === run.issue_id)
+  const pulls = runs.filter(run => run.pr_number != null && run.pr_state !== 'merged' && run.pr_state !== 'closed')
+  const working = runs.filter(run => onTheJob.has(String(run.state)))
+  const link = (run: Row) => { const issue = issueOf(run); return issue && { to: '/issue/$ref' as const, params: { ref: issueRef(issue, projects.find(item => item.id === issue.project_id)) } } }
+  return <>
+    {pulls.length > 0 && <>
+      <h2 className="project-aside-label">PR <span className="font-mono">{pulls.length}</span></h2>
+      {pulls.map(run => { const issue = issueOf(run); const target = link(run); return issue && target && <Link key={String(run.id)} {...target} className="glass-panel project-run">
+        <span className="flex min-w-0 items-center gap-2"><span className="issue-key">#{String(run.pr_number)}</span><span className="truncate font-medium">{issue.title}</span></span>
+        <span className="text-[13px] leading-4 text-muted-foreground">{runStateLabel(run.state)}</span>
+      </Link> })}
+    </>}
+    {working.length > 0 && <>
+      <h2 className="project-aside-label">실행 중 <span className="font-mono">{working.length}</span></h2>
+      <div className="glass-panel project-run">
+        {working.map(run => { const issue = issueOf(run); const target = link(run); return issue && target && <Link key={String(run.id)} {...target} className="project-run-line">
+          <RunStateIcon state={String(run.state)} /><span className="issue-key">{issueNumber(issue, project)}</span>
+          <span className="ml-auto"><ActorName actor={actors.find(actor => actor.id === run.bot_id)} badge /></span>
+        </Link> })}
+      </div>
+    </>}
+  </>
 }
 
 export function ProjectView({ project }: { project: Project }) {
@@ -60,6 +134,7 @@ export function ProjectView({ project }: { project: Project }) {
       <div className="glass-panel project-card"><Counts counts={totals.get(project.id)} /></div>
       <IssueList key={project.id} projectId={project.id} />
     </div>
+    <div className="project-side">
     <aside className="glass-panel project-info">
       <dl>
         <div><dt>저장소</dt><dd className="font-mono">{String(project.github_repo || paths.join(', ') || '없음')}</dd></div>
@@ -67,7 +142,9 @@ export function ProjectView({ project }: { project: Project }) {
         <div><dt>머지</dt><dd>{project.merge_via === 'github' ? 'GitHub PR' : '로컬'}</dd></div>
         <div><dt>완료 시</dt><dd>{finishText.get(String(project.finish)) ?? '리뷰 요청'}</dd></div>
       </dl>
-      <Button variant="outline" className="mobile-control" render={<Link to="/settings/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />설정</Button>
+      <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/settings/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />설정</Button>
     </aside>
+    <ProjectAside project={project} />
+    </div>
   </div>
 }

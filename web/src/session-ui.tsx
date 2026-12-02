@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
-import { Layers2, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { Mark } from './glyphs'
 import { login } from './store/client'
 import { store, useStore } from './store/hooks'
 import { reopenWithUpdate, useUpdateReady } from './pwa'
@@ -24,7 +25,7 @@ export function Login() {
     setError(true)
   }
   return <main className="login-layout"><div className="glass-panel login-panel">
-    <div className="wordmark"><Layers2 />my-ticket</div>
+    <div className="wordmark"><Mark />my-ticket</div>
     <h1 className="text-xl font-medium">로그인</h1>
     <form className="grid gap-4" onSubmit={submit}>
       <label className="grid gap-2">비밀번호<input className="field" name="password" type="password" autoComplete="current-password" required /></label>
@@ -51,10 +52,13 @@ export function connectionLabel(socketOnline: boolean, deviceOnline: boolean) {
 export function ConnectionStatus() {
   const { online, pending } = useStore()
   const deviceOnline = useSyncExternalStore(subscribeNetwork, () => navigator.onLine, () => true)
+  // Only worth a line when something is off or still unsent.
+  if (online && pending === 0) return null
   return (
-    <p role="status" className="connection-status flex flex-wrap gap-x-2 text-[13px]/4 text-muted-foreground">
+    <p role="status" className="runner-status">
+      <span className="led" aria-hidden="true" />
       <span>{connectionLabel(online, deviceOnline)}</span>
-      {pending > 0 && <span>보낼 것 {pending}개</span>}
+      {pending > 0 && <span className="ml-auto text-faint">전송 대기 {pending}개</span>}
     </p>
   )
 }

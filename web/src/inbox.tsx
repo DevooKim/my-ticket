@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowUp, Check, CircleDot, CircleX, GitBranch, RotateCcw } from 'lucide-react'
+import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
 import { inboxItems, inTerminal, noticeMeta, noticeSummary, reviewFacts, type InboxItem, type NoticeKind } from './notices'
-import { AskGlyph, CopyCommand, useNow } from './run-block'
+import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
+import { CopyCommand, useNow } from './run-block'
 import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
@@ -27,9 +28,8 @@ export function useInbox(): InboxItem[] {
 }
 
 function NoticeGlyph({ type }: { type: NoticeKind }) {
-  if (type === 'review') return <CircleDot className="text-brand" />
-  if (type === 'question') return <AskGlyph />
-  return <CircleX className="text-destructive" />
+  if (type === 'review') return <ReviewGlyph />
+  return type === 'question' ? <AskGlyph /> : <FailGlyph />
 }
 
 // The project shows by name in a card or detail, by its dot in a compact list row.

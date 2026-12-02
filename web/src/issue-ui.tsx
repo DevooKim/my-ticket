@@ -1,8 +1,9 @@
 import { useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { Drawer } from '@base-ui/react/drawer'
 import { Popover } from '@base-ui/react/popover'
-import { Bot, Check, Circle, CircleCheck, CircleDashed, CircleDot, CircleX, Search, User, X } from 'lucide-react'
+import { Bot, Check, Search, User, X } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { StatusGlyph } from './glyphs'
 import { useSheetHistory } from './sheet-history'
 import type { Project, Row, Status } from './store/model'
 
@@ -14,11 +15,7 @@ export const priorities = ['없음', '긴급', '높음', '보통', '낮음']
 export const finishText = new Map([['review', '리뷰 요청'], ['merge', '자동 머지'], ['deploy', '자동 배포']])
 
 export function StatusIcon({ status }: { status: Status }) {
-  if (status === 'in_progress') return <svg className="status-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" /></svg>
-  if (status === 'in_review') return <CircleDot className="text-brand" />
-  if (status === 'done') return <CircleCheck className="text-status-done" />
-  if (status === 'canceled') return <CircleX />
-  return status === 'backlog' ? <CircleDashed /> : <Circle />
+  return <StatusGlyph status={status} />
 }
 
 export const colors = [

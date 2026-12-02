@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { CircleUserRound, Folder, ListFilter, Signal, Tag } from 'lucide-react'
+import { CircleUserRound, Folder, ListFilter, Settings, Signal, Tag } from 'lucide-react'
 import { useSwipe, type SwipeAction } from './swipe-row'
 import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { useIsSelected, select } from './selection'
-import { RunMark, useLatestRuns } from './run-marks'
+import { AskGlyph, FailGlyph } from './glyphs'
+import { RunMark, runMarkKind, useLatestRuns } from './run-marks'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { blockedText, issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -50,15 +51,16 @@ export function useLabelLinks() {
 
 type SubIssues = { done: number; total: number }
 
-function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions, subIssues, blocked, run }: {
-  issue: Issue; project?: Project; scoped: boolean; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string; run?: Row
+function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssues, blocked, run }: {
+  issue: Issue; project?: Project; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string; run?: Row
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
   const selected = [...(labels?.keys() ?? [])]
   const focused = useIsSelected(issue.id)
   const [choosing, setChoosing] = useState(false)
-  const working = run?.state === 'running' || run?.state === 'starting' || run?.state === 'finishing'
+  const mark = runMarkKind(run, issue.status)
+  const working = mark === 'working'
   // Right finishes the issue (or reopens a closed one); left opens the status list. Same rule for every row.
   const closed = issue.status === 'done' || issue.status === 'canceled'
   const finish: SwipeAction = closed
@@ -73,20 +75,19 @@ function IssueRow({ issue, project, scoped, actor, labels, actors, labelOptions,
   }}>
     {swipe.reveal}
     <div className="row-surface swipe-surface">
-    <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={<StatusIcon status={issue.status} />} open={choosing} onOpenChange={setChoosing} onSelect={id => { if (id !== issue.status) updateIssue(issue, { status: id }) }} />
+    <Picker label={`${issue.title} 상태`} choices={statusChoices} selected={issue.status} className="row-control text-muted-foreground" trigger={mark === 'failed' ? <FailGlyph /> : mark === 'waiting' ? <AskGlyph /> : <StatusIcon status={issue.status} />} open={choosing} onOpenChange={setChoosing} onSelect={id => { if (id !== issue.status) updateIssue(issue, { status: id }) }} />
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title} onClick={() => nameTitleRow(issue.id)}>
-      <span className="issue-key">{issueNumber(issue, project)}</span>
+      <span className="issue-id">{project && <Dot color={project.color} />}<span className="issue-key">{issueNumber(issue, project)}</span></span>
       <span className="issue-title">{issue.title}</span>
       {(subIssues || blocked || (run && !(blocked && run.state === 'queued'))) && <span className="issue-note">
-        <RunMark run={blocked && run?.state === 'queued' ? undefined : run} issueStatus={issue.status} />
+        <RunMark plain run={blocked && run?.state === 'queued' ? undefined : run} issueStatus={issue.status} />
         {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
         {blocked && <span>{blocked}</span>}
       </span>}
-      {project && !scoped && <span className="issue-project"><ProjectName project={project} /></span>}
     </Link>
     <div className="issue-controls">
-      <Picker label={`${issue.title} 우선순위`} choices={priorityChoices} selected={String(priority)} className="row-control" trigger={<><Signal /><span className="row-value">{priorities[priority]}</span></>} onSelect={id => { if (Number(id) !== priority) updateIssue(issue, { priority: Number(id) }) }} />
-      <Picker label={`${issue.title} 라벨`} choices={labelOptions} selected={selected} className="row-control" multiple trigger={<><Tag />{selected.length > 0 && <span>{selected.length}</span>}</>} onSelect={id => {
+      <Picker label={`${issue.title} 우선순위`} choices={priorityChoices} selected={String(priority)} className="row-control priority-control" trigger={<><Signal />{priority > 0 && <span className="row-value">{priorities[priority]}</span>}</>} onSelect={id => { if (Number(id) !== priority) updateIssue(issue, { priority: Number(id) }) }} />
+      <Picker label={`${issue.title} 라벨`} choices={labelOptions} selected={selected} className="row-control label-control" multiple trigger={<><Tag />{selected.length > 0 && <span>{selected.length}</span>}</>} onSelect={id => {
         const link = labels?.get(id)
         if (link) void store.request('label.detach', { id: link.id })
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
@@ -165,6 +166,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         </div>
         <Button variant="ghost" className="mobile-control" onClick={() => { setFilters(noFilters); setPage(0) }}>필터 초기화</Button>
       </Sheet>
+      {projectId && <Button variant="outline" className="max-lg:hidden" render={<Link to="/settings/$projectId" params={{ projectId }} />} nativeButton={false}><Settings />설정</Button>}
     </div>
     <div className="glass-panel list-panel">
       {(grouping === 'status' ? statusKeys : projects.map(project => project.id)).map(id => {
@@ -173,7 +175,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} scoped={projectId != null} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}
