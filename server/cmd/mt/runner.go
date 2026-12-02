@@ -222,7 +222,12 @@ func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
 }
 
 func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
-	if _, err := c.runnerConfig(); err != nil {
+	cfg, err := c.runnerConfig()
+	if err != nil {
+		return err
+	}
+	// launchd would restart a runner that exits at once, forever.
+	if _, err := c.newAdapter(cfg.Tool); err != nil {
 		return err
 	}
 	program, err := c.executable()

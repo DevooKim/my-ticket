@@ -247,10 +247,20 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 	return stop
 }
 
+// connected reports the server's view; a deleted runner counts as gone.
 func (f *runnerFixture) connected() bool {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, f.server.URL+"/api/runner", nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer resp.Body.Close()
 	var self struct{ Connected bool }
-	f.call(http.MethodGet, "/api/runner", f.token, nil, &self)
-	return self.Connected
+	return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&self) == nil && self.Connected
 }
 
 func (f *runnerFixture) terminal(address string) fake.Terminal {
@@ -511,9 +521,14 @@ func TestRunnerTokensStayOnRunnerRoutes(t *testing.T) {
 		t.Fatalf("bot set a repository path: %+v", out.Results)
 	}
 
-	// Deleting the runner revokes its token.
-	var created struct{ ID string }
-	f.call(http.MethodPost, "/api/runners", f.human, map[string]string{"name": "spare"}, &created, http.StatusCreated)
+	// Deleting the runner revokes its token and ends the runs it held.
+	f.setRepo(gitRepo(t))
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	issue := f.assign(seedBot)
+	f.waitState(issue, "running")
 	f.call(http.MethodDelete, "/api/runners/"+f.runnerID, f.human, nil, nil, http.StatusNoContent)
 	f.call(http.MethodGet, "/api/runner", f.token, nil, nil, http.StatusUnauthorized)
+	if run := f.waitState(issue, "failed"); run.Error.String != mutate.ReasonRunnerDeleted {
+		t.Fatalf("deleted runner run error %q", run.Error.String)
+	}
 }

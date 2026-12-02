@@ -15,6 +15,8 @@ const (
 	ReasonNoADE      = "러너에 ADE 없음: "
 	ReasonExited     = "터미널이 mt done 없이 끝남"
 	ReasonRunnerLost = "러너에 실행 정보 없음"
+	// ReasonRunnerDeleted ends runs whose runner was removed.
+	ReasonRunnerDeleted = "러너 삭제됨"
 )
 
 // Job is everything a runner needs to prepare and start a run.
@@ -295,7 +297,20 @@ func (s *Service) DeleteRunner(ctx context.Context, id string) error {
 		if err := m.update("runners", id, map[string]any{"deleted_at": m.now, "token_hash": nil}); err != nil {
 			return err
 		}
-		return m.record("runners", id, "delete")
+		if err := m.record("runners", id, "delete"); err != nil {
+			return err
+		}
+		// Its runs can never report back, so they would hold run slots forever.
+		runs, err := m.ids(`SELECT id FROM runs WHERE runner_id = ? AND `+openRun+` ORDER BY id`, id)
+		if err != nil {
+			return err
+		}
+		for _, run := range runs {
+			if err := m.fail(run, ReasonRunnerDeleted); err != nil {
+				return err
+			}
+		}
+		return m.promote()
 	})
 }
 

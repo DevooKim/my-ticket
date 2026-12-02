@@ -92,6 +92,12 @@ func TestRunnerInstallWritesPlist(t *testing.T) {
 	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil {
 		t.Fatal("installed an unregistered runner")
 	}
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "herdr", ADEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil || len(calls) != 0 {
+		t.Fatalf("installed a runner without an adapter: %v %v", err, calls)
+	}
 	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "fake", ADEs: []string{}}); err != nil {
 		t.Fatal(err)
 	}
