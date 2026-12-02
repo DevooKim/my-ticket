@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Layers2, X } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { login } from './store/client'
 import { store, useStore } from './store/hooks'
+import { reopenWithUpdate, useUpdateReady } from './pwa'
 
 export function Login() {
   const [error, setError] = useState(false)
@@ -33,13 +34,38 @@ export function Login() {
   </div></main>
 }
 
+function subscribeNetwork(listener: () => void) {
+  window.addEventListener('online', listener)
+  window.addEventListener('offline', listener)
+  return () => {
+    window.removeEventListener('online', listener)
+    window.removeEventListener('offline', listener)
+  }
+}
+
+export function connectionLabel(socketOnline: boolean, deviceOnline: boolean) {
+  if (socketOnline) return '온라인'
+  return deviceOnline ? '다시 연결 중' : '오프라인'
+}
+
 export function ConnectionStatus() {
   const { online, pending } = useStore()
+  const deviceOnline = useSyncExternalStore(subscribeNetwork, () => navigator.onLine, () => true)
   return (
     <p role="status" className="connection-status flex flex-wrap gap-x-2 text-[13px]/4 text-muted-foreground">
-      <span>{online ? '온라인' : '다시 연결 중'}</span>
-      {pending > 0 && <span>동기화 대기 {pending}개</span>}
+      <span>{connectionLabel(online, deviceOnline)}</span>
+      {pending > 0 && <span>보낼 것 {pending}개</span>}
     </p>
+  )
+}
+
+export function UpdatePrompt() {
+  if (!useUpdateReady()) return null
+  return (
+    <div role="status" className="update-prompt fixed inset-x-4 z-[60] ml-auto flex items-center gap-3 rounded-xl border border-border bg-popover p-3 pl-4 text-sm md:left-auto md:max-w-md">
+      <p className="flex-1">새 버전이 있습니다.</p>
+      <Button onClick={reopenWithUpdate}>다시 열기</Button>
+    </div>
   )
 }
 

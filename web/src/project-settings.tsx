@@ -119,7 +119,7 @@ export function Settings({ projectId }: { projectId?: string }) {
     </section>
     <section className="glass-panel settings-section">
       <h2>로그아웃</h2>
-      {pending > 0 && <p className="text-muted-foreground" role="status">동기화 대기 {pending}개</p>}
+      {pending > 0 && <p className="text-muted-foreground" role="status">보낼 것 {pending}개</p>}
       {!online && <p className="text-muted-foreground">다시 연결 중</p>}
       <Button type="button" variant="outline" size="lg" disabled={loggingOut || pending > 0} className="justify-self-start" onClick={async () => {
         setLoggingOut(true)

@@ -100,6 +100,14 @@ export class LocalStore {
       if (event.key === lockKey && event.newValue !== null) this.stop(true)
     }, { signal })
     window.addEventListener('offline', () => this.ws?.close(), { signal })
+    // Regaining the network should not wait out the backoff timer.
+    window.addEventListener('online', () => {
+      if (this.retry === undefined) return
+      clearTimeout(this.retry)
+      this.retry = undefined
+      this.delay = 1000
+      void this.connect()
+    }, { signal })
     try {
       const db = await openCache()
       if (signal.aborted) { db.close(); return }

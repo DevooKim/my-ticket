@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { Bot, CircleDot, Folder, Inbox, Layers2, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
-import { ConnectionStatus, Login, MutationToast } from './session-ui'
+import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
 import { useIssues, useRows, useStore } from './store/hooks'
@@ -29,7 +29,7 @@ export function App() {
     : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
   const count = notices.filter(notice => notice.resolved_at == null).length
 
-  if (loginRequired) return <><Login /><MutationToast /></>
+  if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
       <Link className="wordmark" to="/"><Layers2 />my-ticket</Link>
@@ -68,6 +68,7 @@ export function App() {
     <nav aria-label="하단 탭" className="glass-panel tabbar">
       {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}</Link>)}
     </nav>
+    <UpdatePrompt />
     <MutationToast />
   </div>
 }
