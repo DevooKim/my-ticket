@@ -344,6 +344,23 @@ func TestApprovingAPullRequestMergesItOnGitHub(t *testing.T) {
 	}
 }
 
+func TestApprovingStillMergesWhenTheWorktreeIsGone(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	gh := f.githubProject()
+	f.startRunner([]string{"claude"}, nil)
+	issue, _, worktree, n := f.pullReady()
+	gitIn(t, repo, "worktree", "remove", "--force", worktree)
+	gitIn(t, repo, "branch", "-D", "mt/test-1")
+	f.mutate("issue.approve", map[string]any{"id": issue})
+	f.waitState(issue, "succeeded")
+	// The cleanup had nothing left to do, but the pull request must still be merged.
+	if len(gh.merged) != 1 || gh.prs[n].state != "MERGED" {
+		t.Fatalf("done without merging: %v, %s", gh.merged, gh.prs[n].state)
+	}
+}
+
 func TestPullRequestMergedOnGitHubCompletesTheIssue(t *testing.T) {
 	f := newRunnerFixture(t, "review")
 	repo, _ := reviewRepo(t)

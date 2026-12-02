@@ -92,15 +92,13 @@ var methodNames = map[string]string{"merge": "머지 커밋", "squash": "스쿼�
 
 // finishPullRequest merges the pull request of a run on GitHub and cleans up
 // (SPEC §8.8). It is safe to run again after a lost report: a pull request
-// that is already merged only needs the cleanup. A project that merges by
+// that is already merged only needs the cleanup, so a missing worktree or
+// branch says nothing about whether it was merged. A project that merges by
 // itself tests the branch first, and `deploy` deploys what the merge brought in.
 func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string, output func(string)) error {
 	b := job.Brief
 	if job.PR == nil || job.PR.Number <= 0 || b.GithubRepo == "" {
 		return errors.New("PR 정보 없음")
-	}
-	if finished(ctx, job.Repo, worktree, job.Branch) {
-		return nil
 	}
 	repo, number := b.GithubRepo, int(job.PR.Number)
 	if err := r.GitHub.Check(ctx); err != nil {
