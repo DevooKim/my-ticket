@@ -314,10 +314,16 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	// Inside a run's worktree the bot acts as itself (SPEC §8.7): what it
 	// creates is the bot's, and it reviews the sub-issues it makes.
 	var cfg config
-	if file, findErr := c.findRun(); findErr == nil {
+	file, findErr := c.findRun()
+	switch {
+	case findErr == nil:
 		cfg = config{URL: file.URL, Token: file.Token}
-	} else if cfg, err = c.load(); err != nil {
-		return err
+	case inRunWorktree():
+		return errRunGone
+	default:
+		if cfg, err = c.load(); err != nil {
+			return err
+		}
 	}
 	if !validURL(cfg.URL) {
 		return errors.New("invalid server URL; run mt login")

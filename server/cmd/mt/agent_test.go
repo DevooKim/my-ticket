@@ -179,3 +179,50 @@ func TestAgentCommands(t *testing.T) {
 		t.Fatalf("ended run: %v", err)
 	}
 }
+
+// In a run worktree whose run file is gone (the run ended, or the file is
+// unreadable) mt must not fall back to the person's login.
+func TestRunWorktreeNeverUsesThePersonsLogin(t *testing.T) {
+	var mu sync.Mutex
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Header.Get("Authorization")+" "+r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	c, _ := runnerCLI(t, server)
+	if err := c.save(config{URL: server.URL, Token: "human-token"}); err != nil {
+		t.Fatal(err)
+	}
+	state := runner.State{Dir: t.TempDir()}
+	worktree := state.Worktree("TEST-1")
+	if err := os.MkdirAll(filepath.Join(state.Dir, "runs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(worktree, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	t.Chdir(filepath.Join(worktree, "src"))
+	for _, args := range [][]string{{"approve", "TEST-2"}, {"issue", "list"}} {
+		if err := c.run(ctx, args); err == nil || !strings.Contains(err.Error(), "mt login 설정을 쓰지 않는다") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	// A folder that merely sits in some worktrees folder is not a run worktree.
+	other := filepath.Join(t.TempDir(), "worktrees", "app")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(other)
+	if err := c.run(ctx, []string{"approve", "TEST-2"}); err != nil {
+		t.Fatalf("outside a run worktree: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 1 || requests[0] != "Bearer human-token /api/v1/issues/TEST-2/approve" {
+		t.Fatalf("requests %q", requests)
+	}
+}

@@ -128,13 +128,8 @@ func (c *cli) findRun() (runner.RunFile, error) {
 		return runner.RunFile{}, fmt.Errorf("현재 폴더를 알 수 없음: %w", err)
 	}
 	dirs := []string{c.stateDir}
-	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
-		for dir := resolved; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-			if filepath.Base(filepath.Dir(dir)) == "worktrees" {
-				dirs = append([]string{filepath.Dir(filepath.Dir(dir))}, dirs...)
-				break
-			}
-		}
+	if dir, ok := runState(cwd); ok {
+		dirs = append([]string{dir}, dirs...)
 	}
 	for _, dir := range dirs {
 		if file, err := (runner.State{Dir: dir}).FindByDir(cwd); err == nil {
@@ -143,6 +138,39 @@ func (c *cli) findRun() (runner.RunFile, error) {
 	}
 	return runner.RunFile{}, errors.New("봇 실행의 워크트리 밖이다. mt context, log, ask, done, fail은 실행의 워크트리 안에서 부른다")
 }
+
+// runState returns the runner state folder whose worktrees hold dir: a
+// <state>/worktrees/<key> folder next to <state>/runs.
+func runState(dir string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", false
+	}
+	for dir := resolved; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(filepath.Dir(dir)) != "worktrees" {
+			continue
+		}
+		state := filepath.Dir(filepath.Dir(dir))
+		if info, err := os.Stat(filepath.Join(state, "runs")); err == nil && info.IsDir() {
+			return state, true
+		}
+	}
+	return "", false
+}
+
+// inRunWorktree reports whether the current folder is inside a run worktree.
+func inRunWorktree() bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	_, ok := runState(cwd)
+	return ok
+}
+
+// errRunGone refuses a board command in a run worktree without a run: the
+// person's login must not stand in for a bot whose run has ended.
+var errRunGone = errors.New("실행이 이미 끝났거나 실행 정보를 읽지 못했다. 실행의 워크트리 안에서는 mt login 설정을 쓰지 않는다")
 
 // uncommitted refuses mt done while the worktree has changes git would lose
 // track of, including new files.
