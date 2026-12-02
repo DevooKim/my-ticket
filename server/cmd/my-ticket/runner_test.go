@@ -29,6 +29,7 @@ import (
 	"my-ticket/server/internal/adapter/fake"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/github"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/runner"
 	"my-ticket/server/internal/runner/hub"
@@ -54,6 +55,8 @@ type runnerFixture struct {
 	state    runner.State
 	tool     *fake.Adapter
 	issues   int
+	// gh stands in for the runner machine's gh; nil runs the real one.
+	gh *github.Client
 }
 
 func newID(t testing.TB) string {
@@ -230,7 +233,7 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		URL: f.server.URL, Token: f.token, Name: "test-runner", Tool: "fake", ADEs: ades,
 		State: f.state, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
-		IdleAfter: idleAfter,
+		IdleAfter: idleAfter, GitHub: f.gh,
 	}
 	if finished != nil {
 		r.Finish = func(_ context.Context, job runner.Job, worktree string, _ func(string)) error {

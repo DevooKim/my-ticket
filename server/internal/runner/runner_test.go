@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"my-ticket/server/internal/brief"
 )
 
 func gitRepo(t *testing.T) string {
@@ -220,5 +222,13 @@ func TestTail(t *testing.T) {
 				t.Fatalf("tail = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFinishNeverMergesAPullRequest(t *testing.T) {
+	repo := gitRepo(t)
+	job := Job{Repo: repo, Branch: "mt/web-1", BaseBranch: "main", Brief: brief.Brief{PullRequest: true, Finish: "merge", Push: true}}
+	if err := Finish(t.Context(), job, filepath.Join(t.TempDir(), "wt"), func(string) {}); err == nil || !strings.Contains(err.Error(), "GitHub") {
+		t.Fatalf("Finish = %v", err)
 	}
 }

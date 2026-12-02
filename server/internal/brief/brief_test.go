@@ -42,6 +42,15 @@ func TestFirstMessage(t *testing.T) {
 			b.Approved = true
 			return b
 		}, false, []string{"확인자가 승인했다. 테스트하고 머지하고 배포한 뒤 `mt done`을 부른다.", "배포 명령: `./deploy.sh`"}, []string{"배포하지 않는다"}},
+		{"commit bot's pull request is opened by the runner", func(b Brief) Brief { b.PullRequest, b.GithubRepo, b.Finish = true, "acme/web-app", "merge"; return b }, false,
+			[]string{"러너가 브랜치를 push하고 PR을 연다. 머지는 GitHub에서 한다."}, []string{"테스트와 머지는 러너가 한다.", "gh pr create"}},
+		{"deploy bot opens the pull request itself", func(b Brief) Brief {
+			b = deployBot(b, "review")
+			b.PullRequest, b.GithubRepo, b.Push = true, "acme/web-app", true
+			return b
+		}, false, []string{"브랜치를 push하고 PR을 연 다음 `mt done`을 부른다.", "`git push origin mt/web-41`",
+			"`gh pr create --repo acme/web-app --base main --head mt/web-41 ", "테스트 명령: `make test`", "머지하지 않고 배포하지 않는다."},
+			[]string{"git merge", "\"승인됨\"", "배포 명령"}},
 		{"deploy bot in a merge project never deploys", func(b Brief) Brief {
 			b = deployBot(b, "merge")
 			b.DeployCmd = "./deploy.sh"
