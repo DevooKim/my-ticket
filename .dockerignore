@@ -4,6 +4,8 @@
 !server/**
 !web/
 !web/**
+**/.env
+**/.env.*
 server/web/static/dist/
 web/node_modules/
 web/dist/
