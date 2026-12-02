@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // setProject sets the project's finish settings.
@@ -160,7 +161,9 @@ func TestDeployBotMergesAfterApproval(t *testing.T) {
 
 	f.mutate("issue.approve", map[string]any{"id": issue})
 	f.waitState(issue, "running")
-	eventually(t, func() bool { return slices.Contains(f.terminal(address).Delivered, "승인됨. 테스트하고 머지한 뒤 `mt done --summary`를 다시 부른다.") },
+	eventually(t, func() bool {
+		return slices.Contains(f.terminal(address).Delivered, "승인됨. 테스트하고 머지한 뒤 `mt done --summary`를 다시 부른다.")
+	},
 		func() string { return "approval not delivered" })
 	if got := f.issueStatus(issue); got != "in_review" {
 		t.Fatalf("issue status %s while the bot merges", got)
@@ -205,6 +208,9 @@ func TestDeployBotApprovalRestartsAClosedTerminal(t *testing.T) {
 	issue, run, _, worktree := f.toReview("hello.txt", "hello\n")
 	old := f.run(issue).Terminal.String
 	f.tool.Exit(old)
+	// Let the runner report the exit while the run waits in review; reported after
+	// the approval it would fail the run that is running again by then.
+	time.Sleep(150 * time.Millisecond)
 
 	f.mutate("issue.approve", map[string]any{"id": issue})
 	var address string

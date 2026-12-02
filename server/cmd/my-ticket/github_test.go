@@ -80,7 +80,9 @@ func (g *fakeGH) set(n int, state string, rollup ...map[string]any) {
 	g.prs[n].rollup = rollup
 }
 
-func checkRun(status, conclusion string) map[string]any { return namedCheck("check", status, conclusion) }
+func checkRun(status, conclusion string) map[string]any {
+	return namedCheck("check", status, conclusion)
+}
 
 func namedCheck(name, status, conclusion string) map[string]any {
 	return map[string]any{"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion}
