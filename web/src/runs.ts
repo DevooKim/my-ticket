@@ -89,3 +89,12 @@ export function latestRun(runs: readonly Row[]): Row | undefined {
   return runs.reduce<Row | undefined>((best, run) => !best || Number(run.attempt) > Number(best.attempt)
     || (Number(run.attempt) === Number(best.attempt) && String(run.created_at) > String(best.created_at)) ? run : best, undefined)
 }
+
+// Runners test, merge and deploy for scope `commit` bots with the project's commands (SPEC §8.6).
+export function finishWarnings(finish: string, testCmd: string, deployCmd: string, bots: readonly Row[]): string[] {
+  if (finish === 'review' || !bots.some(bot => bot.enabled !== false && bot.scope !== 'deploy')) return []
+  const warnings: string[] = []
+  if (!testCmd.trim()) warnings.push('테스트 명령이 없어 테스트 없이 머지합니다')
+  if (finish === 'deploy' && !deployCmd.trim()) warnings.push('배포 명령이 없어 배포하지 않습니다')
+  return warnings
+}

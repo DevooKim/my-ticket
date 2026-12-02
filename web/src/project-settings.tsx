@@ -5,6 +5,7 @@ import { Button } from './components/ui/button'
 import { Dot, colors, finishText } from './issue-ui'
 import { projectKeyProblem } from './project-key'
 import { BotSettings, ConcurrencySetting } from './settings-bots'
+import { finishWarnings } from './runs'
 import { RunnerSettings, TokenSettings } from './settings-access'
 import { NotificationSettings } from './settings-push'
 import { store, useRows, useStore } from './store/hooks'
@@ -19,26 +20,40 @@ function ColorInput({ value, onChange }: { value: string; onChange: (value: stri
   </div></fieldset>
 }
 
+// What a project row holds when a field was never set.
+const projectDefaults: Readonly<Record<string, unknown>> = { finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false }
+
 function ProjectForm({ project }: { project?: Project }) {
   const projects = useRows('projects')
+  const bots = useRows('bots')
   const [keyError, setKeyError] = useState<string>()
   const [color, setColor] = useState(String(project?.color ?? colors[0][1]))
+  const [finish, setFinish] = useState(String(project?.finish ?? 'review'))
+  const [testCmd, setTestCmd] = useState(String(project?.test_cmd ?? ''))
+  const [deployCmd, setDeployCmd] = useState(String(project?.deploy_cmd ?? ''))
   const [busy, setBusy] = useState(false)
+  const warnings = finishWarnings(finish, testCmd, deployCmd, bots)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
-    const fields = { name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish: String(data.get('finish')) }
+    const fields = {
+      name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish,
+      test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null, push_after_merge: data.get('push_after_merge') === 'on',
+    }
     const problem = projectKeyProblem(String(data.get('key')), projects, project?.id)
     setKeyError(problem)
     if (!fields.name || problem) return
-    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== (project?.[key] ?? (key === 'finish' ? 'review' : undefined))))
+    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== (project?.[key] ?? projectDefaults[key])))
     setBusy(true)
     if (project) {
       if (Object.keys(patch).length) await store.request('project.update', { id: project.id, patch })
     } else if (await store.request('project.create', { id: uuid7(), ...fields })) {
       form.reset()
       setColor(colors[0][1])
+      setFinish('review')
+      setTestCmd('')
+      setDeployCmd('')
     }
     setBusy(false)
   }
@@ -47,9 +62,13 @@ function ProjectForm({ project }: { project?: Project }) {
     <label>키<input className="field key-field" name="key" defaultValue={project?.key} minLength={2} maxLength={5} pattern="[A-Za-z]{2,5}" autoCapitalize="characters" aria-invalid={keyError !== undefined} aria-describedby={keyError ? 'key-error' : undefined} onChange={() => setKeyError(undefined)} required /></label>
     {keyError && <p id="key-error" role="alert" className="w-full text-destructive">{keyError}</p>}
     <ColorInput value={color} onChange={setColor} />
-    <label>완료 시<select className="field" name="finish" defaultValue={String(project?.finish ?? 'review')}>
+    <label>완료 시<select className="field" name="finish" value={finish} onChange={event => setFinish(event.target.value)}>
       {[...finishText].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></label>
+    <label>테스트 명령<input className="field path-field" name="test_cmd" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
+    <label>배포 명령<input className="field path-field" name="deploy_cmd" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
+    <label className="check-label"><input type="checkbox" name="push_after_merge" defaultChecked={project?.push_after_merge === true} />머지 후 push</label>
+    {warnings.map(warning => <p key={warning} role="status" className="w-full text-status-ask">{warning}</p>)}
     <Button type="submit" size="lg" disabled={busy}>{project ? '저장' : '프로젝트 만들기'}</Button>
   </form>
 }
@@ -111,7 +130,7 @@ export function Settings({ projectId }: { projectId?: string }) {
         <Link to="/settings" activeOptions={{ exact: true }} className="settings-link"><Plus />새 프로젝트</Link>
         {projects.map(item => <Link key={item.id} to="/settings/$projectId" params={{ projectId: item.id }} className="settings-link"><Dot color={item.color} />{item.name}</Link>)}
       </nav>
-      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish])} project={project} />
+      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish, project?.test_cmd, project?.deploy_cmd, project?.push_after_merge])} project={project} />
       {project && <div className="grid gap-3 border-t border-hair pt-4">
         <h3>저장소 경로</h3>
         {!runners.length && <p className="text-muted-foreground">러너 없음</p>}
