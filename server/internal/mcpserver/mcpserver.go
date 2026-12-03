@@ -176,7 +176,7 @@ func issuePath(key string, rest ...string) string {
 type listIssuesIn struct {
 	Project  string `json:"project,omitempty" jsonschema:"project key such as LIB"`
 	Status   string `json:"status,omitempty" jsonschema:"backlog, todo, in_progress, in_review, done or canceled"`
-	Assignee string `json:"assignee,omitempty" jsonschema:"assignee name, a bot such as claude-opus or the person"`
+	Assignee string `json:"assignee,omitempty" jsonschema:"a bot name such as claude-opus, or a person's login, which also lists the issues of that person's bots"`
 	Parent   string `json:"parent,omitempty" jsonschema:"parent issue key, to list its sub-issues"`
 }
 

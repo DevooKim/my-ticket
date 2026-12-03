@@ -55,7 +55,7 @@ mt project list
 mt issue list [--project WEB] [--status todo] [--assignee worker] [--parent WEB-12]
 mt issue show WEB-12
 ```
-목록과 상세. 상세에는 설명, 댓글, 하위 이슈, 관계가 나온다.
+목록과 상세. 상세에는 설명, 댓글, 하위 이슈, 관계가 나온다. `--assignee`에 사람의 아이디를 주면 그 사람과 그 사람의 봇이 담당인 이슈가 나온다.
 
 ```
 mt issue create --project WEB --title "목록 이미지 늦게 뜸" --desc "설명" [--status backlog]

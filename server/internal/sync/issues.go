@@ -56,7 +56,8 @@ func (s *Store) ListIssues(ctx context.Context, account string, f IssueFilter) (
 		args = append(args, f.Status)
 	}
 	if f.Assignee != "" {
-		query += " AND i.assignee_id = (" + actorLookup + ")"
+		// A person also stands for their bots; a bot for itself (SPEC §8.7).
+		query += " AND i.assignee_id IN (SELECT x.id FROM actors x, (" + actorLookup + ") l WHERE x.id = l.id OR x.owner_id = l.id)"
 		args = append(args, lookupArgs(f.Assignee, account)...)
 	}
 	if f.Parent != "" {
