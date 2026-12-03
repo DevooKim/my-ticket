@@ -45,6 +45,9 @@
 .issue-note { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
 
 .runner-status { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }
+.runner-state { margin-left: auto; flex: none; color: var(--faint); }
+/* A runner that is not connected reads brighter than the ones that are, so it is the line the eye lands on. */
+.runner-status:not([data-state="connected"]) .runner-state { color: var(--muted-foreground); }
 
 /* Bots tab */
 .bots-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 16px; min-width: 0; }

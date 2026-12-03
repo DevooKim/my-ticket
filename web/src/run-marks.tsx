@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
+import { runnerLines } from './bot-runners'
 import { FailGlyph } from './glyphs'
 import { RunDots, RunStateIcon, useNow } from './run-block'
-import { eventLabel, isWorkingRun, runnerState, runnerStateText, runStateLabel, runSummary } from './runs'
+import { eventLabel, isWorkingRun, runStateLabel, runSummary } from './runs'
 import { useRows, useRunLog } from './store/hooks'
 import type { Row } from './store/model'
 
@@ -59,18 +60,19 @@ export function RunLine({ run }: { run: Row }) {
   return text ? <p className="run-line" title={text} data-failed={state === 'failed' || undefined}>{text}</p> : null
 }
 
-// Runner connection for the sidebar footer: the first runner, because v1 has one.
+// Runner connection for the sidebar footer: a line per runner, or one summing them up when there are many (SPEC §10.6).
 export function RunnerStatus() {
   const runners = useRows('runners')
   const now = useNow()
-  const runner = runners[0]
-  if (!runner) return null
-  const state = runnerState(runner, now)
-  return <p role="status" className="runner-status">
-    <span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />
-    <span className="truncate">{String(runner.name)}{runner.tool ? ` · ${toolName(runner.tool)}` : ''}</span>
-    <span className="ml-auto text-faint">{runnerStateText[state]}</span>
-  </p>
+  const lines = runnerLines(runners, now)
+  if (!lines.length) return null
+  return <div className="runner-list">
+    {lines.map(line => <p key={line.key} role="status" className="runner-status" data-state={line.state} title={line.detail}>
+      <span className="led" data-on={line.state === 'connected' || undefined} data-state={line.state} aria-hidden="true" />
+      <span className="truncate">{line.name}{line.tool ? ` · ${toolName(line.tool)}` : ''}</span>
+      <span className="runner-state">{line.text}</span>
+    </p>)}
+  </div>
 }
 
 export const toolName = (tool: unknown) => String(tool) === 'herdr' ? 'Herdr' : String(tool ?? '')

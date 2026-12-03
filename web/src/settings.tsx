@@ -7,7 +7,7 @@ import { Confirm } from './confirm'
 import { usePhone } from './issue-ui'
 import { usePush } from './push'
 import { useNow } from './run-block'
-import { runnerState, runnerStateText } from './runs'
+import { runnerGroup } from './bot-runners'
 import { useTokenList } from './settings-access'
 import { AreaHead, Group, SettingsContext, useSettingsData } from './settings-ui'
 import { setupSteps, setupVisible, type SetupStep } from './settings-steps'
@@ -49,14 +49,13 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
   const runners = useRows('runners')
   const now = useNow()
   const phone = usePhone()
-  const first = runners[0]
-  const state = first && runnerState(first, now)
+  const group = runnerGroup(runners, now)
   return {
     '/settings/projects': projects.length,
     '/settings/bots': bots.length,
     '/settings/labels': labels.length,
     '/settings/runners': phone
-      ? first && state ? <><span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />{String(first.name)} {runnerStateText[state]}</> : '없음'
+      ? group ? <><span className="led" data-on={group.state === 'connected' || undefined} data-state={group.state} aria-hidden="true" />{group.name} {group.text}</> : '없음'
       : runners.length,
     '/settings/tokens': tokens?.length,
     '/settings/notifications': phone && push.state.kind !== 'loading' ? push.state.kind === 'ready' && push.state.on ? '켜짐' : '꺼짐' : undefined,
