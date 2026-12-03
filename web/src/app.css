@@ -391,6 +391,12 @@ select.field option { background: var(--background); }
 .comment-card { display: grid; gap: 8px; padding: 12px 16px; border-radius: var(--radius); }
 .comment-card > header { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; line-height: 16px; }
 .comment-box { display: grid; gap: 8px; }
+.mention-field { position: relative; }
+.mention-menu { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 20; max-height: 220px; overflow: auto; display: grid; gap: 2px; padding: 4px; border: 1px solid var(--popover-edge); border-radius: var(--radius); background: var(--popover); box-shadow: 0 12px 32px oklch(0 0 0 / 50%); }
+.mention-option { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 14px; line-height: 20px; }
+.mention-option:hover, .mention-option[aria-selected="true"] { background: var(--glass-state); }
+.mention-avatar { width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex: none; font-size: 13px; line-height: 1; background: var(--muted); border: 1px solid var(--hair); }
+.mention { color: var(--brand); font-weight: 500; }
 .attach-bar { display: flex; align-items: center; gap: 8px; }
 .attach-button { color: var(--muted-foreground); }
 /* Images in descriptions and comments stay small in the timeline; tapping one opens the viewer. */
@@ -524,10 +530,17 @@ select.field option { background: var(--background); }
 
 /* Inbox: list and detail side by side on desktop (mockup 확인함), cards on the phone. */
 .notice-split { display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; }
+.notice-split[data-solo] { grid-template-columns: minmax(0, 640px); }
 .notice-list { display: grid; gap: 2px; padding: 4px; border-radius: var(--radius); }
 .notice-row { display: grid; gap: 4px; min-width: 0; padding: 12px; border-radius: 10px; text-align: left; }
 .notice-row:hover, .notice-row[aria-selected="true"] { background: var(--glass-state); }
 .notice-row[aria-selected="true"] { box-shadow: inset 0 1px 0 var(--glass-state-rim); }
+.notice-person { display: grid; gap: 4px; min-width: 0; color: inherit; text-decoration: none; }
+.notice-person-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.notice-person-head > svg { flex: none; color: var(--muted-foreground); }
+.notice-person-head > .issue-key, .notice-person-head > .project-dot { flex: none; }
+.notice-time { margin-left: auto; flex: none; font: 400 13px/16px var(--font-mono); color: var(--faint); }
+.notice-person-card { padding: 14px 16px; }
 .notice-row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice-row-summary { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 16px; color: var(--muted-foreground); }

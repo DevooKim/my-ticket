@@ -80,3 +80,13 @@ test('shows other images as links instead of loading them', () => {
   expect(render('<img src="https://tracker.example/p.png">')).not.toMatch(/<img\b/i)
   expect(render('`<img src="x" alt="y" />`')).not.toMatch(/<img\b/i)
 })
+
+test('highlights only project member @mentions outside code and links', () => {
+  const members = new Set(['minji', 'seoyeon-work'])
+  const html = render('@minji 확인 부탁, @outsider 는 그대로, `@minji` 와 mail@minji 와 [@minji](https://example.com)', members)
+  expect(html).toContain('<span class="mention">@minji</span> 확인 부탁')
+  expect(html).not.toContain('<span class="mention">@outsider</span>')
+  expect(html).toContain('<code>@minji</code>')
+  expect(html).toContain('mail@minji')
+  expect(html).toContain('<a href="https://example.com">@minji</a>')
+})

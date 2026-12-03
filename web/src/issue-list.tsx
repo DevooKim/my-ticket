@@ -74,6 +74,15 @@ const noLabels: Choice[] = []
 type Filters = { project: string; actor: string; label: string; priority: string }
 const noFilters: Filters = { project: '*', actor: '*', label: '*', priority: '*' }
 
+// "내 이슈" shows issues assigned to me or my own bots (SPEC §10.2).
+export function isMyIssue(issue: Issue, actors: ReadonlyMap<unknown, Row>, me: string): boolean {
+  const id = issue.assignee_id
+  if (typeof id !== 'string' || !id) return false
+  if (id === me) return true
+  const actor = actors.get(id)
+  return actor?.kind === 'bot' && actor.owner_id === me
+}
+
 // labels are the issue's label links by label id; names gives each label's name.
 export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined, names: ReadonlyMap<string, string>) {
   return (filters.project === '*' || issue.project_id === filters.project)
@@ -198,8 +207,8 @@ export function IssueList({ projectId }: { projectId?: string }) {
   // An archived project drops out of the filter once none of its issues are left to look for.
   const listedProjects = useMemo(() => projects.filter(project => project.archived_at == null || issues.some(issue => issue.project_id === project.id)), [issues, projects])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
-  const filtered = useMemo(() => sorted.filter(issue => (!projectId || issue.project_id === projectId)
-    && matchesFilters(issue, filters, labelLinks.get(issue.id), labelNames)), [filters, labelLinks, labelNames, projectId, sorted])
+  const filtered = useMemo(() => sorted.filter(issue => (projectId ? issue.project_id === projectId : (!me || isMyIssue(issue, actorMap, me)))
+    && matchesFilters(issue, filters, labelLinks.get(issue.id), labelNames)), [actorMap, filters, labelLinks, labelNames, me, projectId, sorted])
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1)
   const current = Math.min(page, lastPage)
   const key = (issue: Issue) => grouping === 'status' ? issue.status : issue.project_id

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
 import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
 import { currentAccount, useMe } from './account'
@@ -9,6 +9,7 @@ import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, sta
 import { AutoTextarea, submitKey } from './auto-textarea'
 import { AttachButton, useImageField } from './image-field'
 import { Markdown } from './markdown'
+import { activeMentionQuery, applyMention, filterMentionMembers, projectMentionMembers, type MentionMember } from './mentions'
 import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
@@ -93,7 +94,74 @@ function Description({ issue }: { issue: Issue }) {
     : <button type="button" className="detail-empty" onClick={edit}>설명 추가</button>
 }
 
-function CommentCard({ comment, author, own }: { comment: Comment; author?: Row; own: boolean }) {
+function MentionTextarea({
+  area, value, onValue, members, onKeyDown, ...props
+}: {
+  area: RefObject<HTMLTextAreaElement | null>
+  value: string
+  onValue: (next: string) => void
+  members: readonly MentionMember[]
+} & Omit<ComponentProps<typeof AutoTextarea>, 'ref' | 'value' | 'onChange'>) {
+  const [caret, setCaret] = useState<number>(value.length)
+  const [dismissed, setDismissed] = useState<number>()
+  const [active, setActive] = useState(0)
+  const query = activeMentionQuery(value, caret)
+  const matches = useMemo(() => (query && dismissed !== query.start ? filterMentionMembers(members, query.query) : []), [dismissed, members, query])
+  const open = query !== undefined && matches.length > 0
+  const index = open ? Math.min(active, matches.length - 1) : 0
+
+  function pick(member: MentionMember) {
+    if (!query) return
+    const next = applyMention(value, query.start, query.end, member.login)
+    onValue(next.value)
+    setCaret(next.caret)
+    setDismissed(undefined)
+    requestAnimationFrame(() => {
+      area.current?.focus()
+      area.current?.setSelectionRange(next.caret, next.caret)
+    })
+  }
+
+  return <div className="mention-field">
+    <AutoTextarea ref={area} {...props} value={value}
+      onChange={event => {
+        setDismissed(undefined)
+        setActive(0)
+        setCaret(event.target.selectionStart ?? event.target.value.length)
+        onValue(event.target.value)
+      }}
+      onClick={event => setCaret(event.currentTarget.selectionStart ?? value.length)}
+      onKeyUp={event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Escape') {
+          setCaret(event.currentTarget.selectionStart ?? value.length)
+        }
+      }}
+      onKeyDown={event => {
+        if (open) {
+          if (event.key === 'ArrowDown') { event.preventDefault(); setActive(current => (current + 1) % matches.length); return }
+          if (event.key === 'ArrowUp') { event.preventDefault(); setActive(current => (current - 1 + matches.length) % matches.length); return }
+          if ((event.key === 'Enter' || event.key === 'Tab') && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            const chosen = matches[index]
+            if (chosen) pick(chosen)
+            return
+          }
+          if (event.key === 'Escape') { event.preventDefault(); setDismissed(query.start); return }
+        }
+        onKeyDown?.(event)
+      }} />
+    {open && <div className="mention-menu" role="listbox" aria-label="멤버">
+      {matches.map((member, i) => <button key={member.id} type="button" role="option" aria-selected={i === index} className="mention-option"
+        onMouseDown={event => { event.preventDefault(); pick(member) }}>
+        <span className="mention-avatar" aria-hidden="true">{member.name.slice(0, 1)}</span>
+        <span className="truncate">{member.name}</span>
+        <span className="font-mono text-faint">@{member.login}</span>
+      </button>)}
+    </div>}
+  </div>
+}
+
+function CommentCard({ comment, author, own, members, mentionLogins }: { comment: Comment; author?: Row; own: boolean; members: readonly MentionMember[]; mentionLogins: ReadonlySet<string> }) {
   const [draft, setDraft] = useState<string>()
   const [confirming, setConfirming] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -129,8 +197,8 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
         </>}
       </span>
     </header>
-    {draft === undefined ? <Markdown source={comment.body} /> : <>
-      <AutoTextarea ref={area} className="field detail-text" aria-label="댓글 수정" autoFocus value={draft} onChange={event => setDraft(event.target.value)} {...images.bind}
+    {draft === undefined ? <Markdown source={comment.body} mentions={mentionLogins} /> : <>
+      <MentionTextarea area={area} className="field detail-text" aria-label="댓글 수정" autoFocus value={draft} onValue={setDraft} members={members} {...images.bind}
         onKeyDown={event => {
           if (event.key === 'Escape') { if (!images.busy) setDraft(undefined) }
           else if (submitKey(event)) { event.preventDefault(); void save() }
@@ -144,7 +212,7 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
   </article>
 }
 
-function CommentBox({ issue }: { issue: Issue }) {
+function CommentBox({ issue, members }: { issue: Issue; members: readonly MentionMember[] }) {
   const [body, setBody] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
   const images = useImageField(issue.id, area, (markdown, caret) => setBody(insertAt(body, caret, markdown).value))
@@ -155,7 +223,7 @@ function CommentBox({ issue }: { issue: Issue }) {
     if (!await store.request('comment.create', { id: uuid7(), issue_id: issue.id, body: text })) setBody(text)
   }
   return <form className="comment-box" onSubmit={event => { event.preventDefault(); void submit() }}>
-    <AutoTextarea ref={area} className="field detail-text" aria-label="댓글 쓰기" placeholder="댓글 쓰기" value={body} onChange={event => setBody(event.target.value)} {...images.bind}
+    <MentionTextarea area={area} className="field detail-text" aria-label="댓글 쓰기" placeholder="댓글 쓰기" value={body} onValue={setBody} members={members} {...images.bind}
       onKeyDown={event => { if (submitKey(event)) { event.preventDefault(); void submit() } }} />
     <div className="attach-bar">
       <AttachButton busy={images.busy} onFiles={files => void images.upload(files)} />
@@ -168,13 +236,14 @@ function CommentBox({ issue }: { issue: Issue }) {
 function ReviewBar({ item }: { item: InboxItem }) {
   const now = useNow()
   const asked = typeof item.notice.created_at === 'string' ? Date.parse(item.notice.created_at) : Number.NaN
+  if (!item.issue) return null
   return <div className="glass-panel review-bar">
     <ReviewGlyph /><span>{['리뷰 요청', Number.isNaN(asked) ? '' : formatDuration(now - asked), ciLabel(item.run)].filter(Boolean).join(' · ')}</span>
-    <ReviewActions item={item} note={false} />
+    <ReviewActions item={{ issue: item.issue, project: item.project, run: item.run }} note={false} />
   </div>
 }
 
-function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: readonly Row[]; stickyReview: boolean }) {
+function Timeline({ issue, actors, stickyReview, members, mentionLogins }: { issue: Issue; actors: readonly Row[]; stickyReview: boolean; members: readonly MentionMember[]; mentionLogins: ReadonlySet<string> }) {
   const comments = useComments(issue.id)
   const activities = useActivities(issue.id)
   // Offline comments carry no author until the server fills it in; only the human writes from the web.
@@ -207,7 +276,7 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
     {items.map(item => {
       if (item.kind === 'comment') {
         const author = actorMap.get(String(item.comment.author_id ?? '')) ?? human
-        return <li key={item.id}><CommentCard comment={item.comment} author={author} own={author === human} /></li>
+        return <li key={item.id}><CommentCard comment={item.comment} author={author} own={author === human} members={members} mentionLogins={mentionLogins} /></li>
       }
       if (item.kind === 'run') {
         const open = inbox.find(entry => entry.run?.id === item.run.id && !inTerminal(entry))
@@ -302,14 +371,17 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
 function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; onRemoved: () => void }) {
   const projects = useRows('projects')
   const actors = useRows('actors')
+  const projectMembers = useRows('project_members')
   const navigate = useNavigate()
   const router = useRouter()
   const phone = usePhone()
   const afterSheets = useAfterSheets()
   const [confirming, setConfirming] = useState(false)
   const subIssues = useSubIssues(issue).length
-  const review = useInbox().find(item => item.issue.id === issue.id && item.notice.type === 'review')
+  const review = useInbox().find(item => item.issue?.id === issue.id && item.notice.type === 'review')
   const project = projects.find(item => item.id === issue.project_id)
+  const mentionMembers = useMemo(() => projectMentionMembers(actors, projectMembers, issue.project_id), [actors, projectMembers, issue.project_id])
+  const mentionLogins = useMemo(() => new Set(mentionMembers.map(member => member.login)), [mentionMembers])
   const ref = issueRef(issue, project)
   // Land on the canonical address: lowercase keys, ids once a number exists, and the new key after a project move.
   useEffect(() => {
@@ -356,8 +428,8 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
       <Description issue={issue} />
       <SubIssues issue={issue} />
       <Relations issue={issue} />
-      <Timeline issue={issue} actors={actors} stickyReview={phone && review !== undefined} />
-      <CommentBox issue={issue} />
+      <Timeline issue={issue} actors={actors} stickyReview={phone && review !== undefined} members={mentionMembers} mentionLogins={mentionLogins} />
+      <CommentBox issue={issue} members={mentionMembers} />
     </div>
     {!phone && <aside><Properties issue={issue} project={project} actors={actors} /></aside>}
     {phone && review && <ReviewBar item={review} />}

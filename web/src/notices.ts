@@ -1,21 +1,27 @@
 import { formatDuration, runSpec } from './runs'
 import type { Issue, Project, Row } from './store/model'
 
-export type NoticeKind = 'review' | 'question' | 'failed'
+export type NoticeKind = 'review' | 'question' | 'failed' | 'assigned' | 'mention' | 'added'
+export type PersonNoticeKind = 'assigned' | 'mention' | 'added'
+
+export function isPersonNotice(type: NoticeKind): type is PersonNoticeKind {
+  return type === 'assigned' || type === 'mention' || type === 'added'
+}
 
 export type InboxItem = {
   notice: Row & { readonly id: string; readonly type: NoticeKind }
-  issue: Issue
+  issue?: Issue
   project?: Project
   run?: Row
   bot?: Row
+  actor?: Row
 }
 
-const kinds = new Set<string>(['review', 'question', 'failed'])
+const kinds = new Set<string>(['review', 'question', 'failed', 'assigned', 'mention', 'added'])
 const time = (value: unknown) => typeof value === 'string' ? Date.parse(value) : Number.NaN
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
-// Open items whose issue still exists, newest first.
+// Open items whose issue (or project, for added) still exists, newest first.
 export function inboxItems(notices: readonly Row[], issues: readonly Issue[], projects: readonly Project[], actors: readonly Row[], runs: readonly Row[]): InboxItem[] {
   const issueMap = new Map(issues.map(issue => [issue.id, issue]))
   const projectMap = new Map(projects.map(project => [project.id, project]))
@@ -23,16 +29,32 @@ export function inboxItems(notices: readonly Row[], issues: readonly Issue[], pr
   const runMap = new Map(runs.map(run => [run.id, run]))
   const items: InboxItem[] = []
   for (const notice of notices) {
+    if (notice.resolved_at != null || typeof notice.id !== 'string' || !kinds.has(String(notice.type))) continue
+    const actor = actorMap.get(notice.actor_id)
+    if (notice.type === 'added') {
+      const project = projectMap.get(String(notice.project_id))
+      if (!project) continue
+      items.push({ notice: notice as InboxItem['notice'], project, actor })
+      continue
+    }
     const issue = issueMap.get(String(notice.issue_id))
-    if (notice.resolved_at != null || !issue || typeof notice.id !== 'string' || !kinds.has(String(notice.type))) continue
+    if (!issue) continue
     const run = runMap.get(notice.run_id)
-    items.push({ notice: notice as InboxItem['notice'], issue, project: projectMap.get(issue.project_id), run, bot: actorMap.get(run?.bot_id) })
+    items.push({ notice: notice as InboxItem['notice'], issue, project: projectMap.get(issue.project_id), run, bot: actorMap.get(run?.bot_id), actor })
   }
   return items.sort((a, b) => (time(b.notice.created_at) || 0) - (time(a.notice.created_at) || 0) || String(b.notice.id).localeCompare(String(a.notice.id)))
 }
 
-// The one-line text of an item: the bot's summary, the question, or why it failed.
+// The one-line text of an item: the bot's summary, the question, why it failed,
+// or who assigned, mentioned or added me (SPEC §10.2, §10.6).
 export function noticeSummary(item: InboxItem): string {
+  const actor = text(item.actor?.name)
+  if (item.notice.type === 'assigned') return actor ? `${actor} 님이 나에게 할당` : '나에게 할당'
+  if (item.notice.type === 'added') return actor ? `${actor} 님이 프로젝트에 추가` : '프로젝트에 추가'
+  if (item.notice.type === 'mention') {
+    const body = text(item.notice.body)
+    return actor && body ? `${actor}: ${body}` : body
+  }
   return text(item.notice.body) || text(item.run?.summary) || text(item.run?.error)
 }
 

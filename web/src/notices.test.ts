@@ -66,3 +66,23 @@ test('the checks of a pull request read as CI', () => {
   expect(ciLabel(pull)).toBeUndefined()
   expect(ciLabel({ checks: 'passing' })).toBeUndefined()
 })
+
+test('people notices (assigned, mention, added) format per SPEC §10.6 and added works without an issue', () => {
+  const items = inboxItems([
+    { id: 'n1', type: 'assigned', issue_id: 'i1', actor_id: 'u2', body: '', created_at: '2026-12-03T10:01:00Z', resolved_at: null },
+    { id: 'n2', type: 'mention', issue_id: 'i1', actor_id: 'u3', body: '@seoyeon 배포 전에 확인 부탁', created_at: '2026-12-03T10:02:00Z', resolved_at: null },
+    { id: 'n3', type: 'added', issue_id: null, project_id: 'p1', actor_id: 'u2', body: '', created_at: '2026-12-03T10:03:00Z', resolved_at: null },
+    { id: 'n4', type: 'added', issue_id: null, project_id: 'gone', actor_id: 'u2', body: '', created_at: '2026-12-03T10:04:00Z', resolved_at: null },
+  ], [issue], [{ id: 'p1', name: '디자인 시스템', key: 'DS' }], [
+    { id: 'u2', kind: 'human', name: '민지' },
+    { id: 'u3', kind: 'human', name: '준호' },
+  ], [])
+  expect(items.map(item => item.notice.id)).toEqual(['n3', 'n2', 'n1'])
+  expect(items[0]?.issue).toBeUndefined()
+  expect(items[0]?.project?.name).toBe('디자인 시스템')
+  expect(items.map(noticeSummary)).toEqual([
+    '민지 님이 프로젝트에 추가',
+    '준호: @seoyeon 배포 전에 확인 부탁',
+    '민지 님이 나에게 할당',
+  ])
+})

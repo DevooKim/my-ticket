@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { assigneeChoices, matchesFilters, reviewerChoices } from './issue-list'
+import { assigneeChoices, isMyIssue, matchesFilters, reviewerChoices } from './issue-list'
 import { actorLabel } from './issue-ui'
 import type { Issue } from './store/model'
 
@@ -37,4 +37,19 @@ test('offers members and my bots as assignees', () => {
   expect(reviewerChoices(actors, members, 'web').map(choice => choice.id)).toEqual(['minji', 'me', 'opus', 'sonnet'])
   expect(actorLabel(actors[5]!, actors[0], 'me')).toBe('sonnet · 민지')
   expect(actorLabel(actors[4]!, actors[1], 'me')).toBe('claude-opus')
+})
+
+test('내 이슈 matches only issues assigned to me or my own bots (SPEC §10.2)', () => {
+  const actors = new Map([
+    ['me', { id: 'me', kind: 'human', name: '서연' }],
+    ['minji', { id: 'minji', kind: 'human', name: '민지' }],
+    ['my-bot', { id: 'my-bot', kind: 'bot', name: 'claude-opus', owner_id: 'me' }],
+    ['her-bot', { id: 'her-bot', kind: 'bot', name: 'sonnet', owner_id: 'minji' }],
+  ])
+  const make = (assignee_id: string | null): Issue => ({ id: 'i', project_id: 'p', number: 1, title: 't', status: 'todo', created_at: '', assignee_id })
+  expect(isMyIssue(make('me'), actors, 'me')).toBe(true)
+  expect(isMyIssue(make('my-bot'), actors, 'me')).toBe(true)
+  expect(isMyIssue(make('minji'), actors, 'me')).toBe(false)
+  expect(isMyIssue(make('her-bot'), actors, 'me')).toBe(false)
+  expect(isMyIssue(make(null), actors, 'me')).toBe(false)
 })

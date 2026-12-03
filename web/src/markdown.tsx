@@ -20,10 +20,37 @@ function limitImages(html: string): string {
   })
 }
 
+// Highlights @login handles for current project members outside code blocks and links (SPEC §11).
+const preMention = /[a-zA-Z0-9._-]/
+const postMention = /[a-zA-Z0-9_-]/
+const mentionToken = /@([a-z0-9-]{2,31})/g
+
+function highlightMentions(html: string, mentions: ReadonlySet<string>): string {
+  if (!mentions.size) return html
+  let skipDepth = 0
+  return html.replace(/(<[^>]+>)|([^<]+)/g, (segment, tag: string | undefined, text: string | undefined) => {
+    if (tag) {
+      const open = /^<(code|pre|a)\b/i.exec(tag)
+      if (open && !tag.endsWith('/>')) skipDepth++
+      else if (/^<\/(code|pre|a)>/i.test(tag) && skipDepth > 0) skipDepth--
+      return tag
+    }
+    if (!text || skipDepth > 0) return segment
+    return text.replace(mentionToken, (match, login: string, offset: number, whole: string) => {
+      if (!mentions.has(login)) return match
+      if (offset > 0 && preMention.test(whole[offset - 1] ?? '')) return match
+      const after = whole[offset + match.length]
+      if (after && postMention.test(after)) return match
+      return `<span class="mention">@${login}</span>`
+    })
+  })
+}
+
 // micromark escapes raw HTML and drops unsafe URL protocols (javascript:, data:, vbscript:) unless
 // told otherwise, so its output is safe to inject. Do not pass allowDangerous* options here.
-export function renderMarkdown(source: string): string {
-  return limitImages(micromark(source))
+export function renderMarkdown(source: string, mentions?: ReadonlySet<string>): string {
+  const html = limitImages(micromark(source))
+  return mentions?.size ? highlightMentions(html, mentions) : html
 }
 
 type Viewed = { src: string; alt: string }
@@ -41,8 +68,8 @@ function ImageViewer({ image, onClose }: { image?: Viewed; onClose: () => void }
   </Dialog.Root>
 }
 
-export function Markdown({ source }: { source: string }) {
-  const html = useMemo(() => renderMarkdown(source), [source])
+export function Markdown({ source, mentions }: { source: string; mentions?: ReadonlySet<string> }) {
+  const html = useMemo(() => renderMarkdown(source, mentions), [source, mentions])
   const [viewed, setViewed] = useState<Viewed>()
   const open = (target: EventTarget | null) => {
     if (!(target instanceof HTMLImageElement)) return false

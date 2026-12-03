@@ -9,6 +9,9 @@ export const pushKinds = [
   { kind: 'review', label: '리뷰 요청' },
   { kind: 'question', label: '질문' },
   { kind: 'failed', label: '실패' },
+  { kind: 'assigned', label: '할당됨' },
+  { kind: 'mention', label: '멘션' },
+  { kind: 'added', label: '프로젝트에 추가됨' },
 ] as const
 export type PushKind = (typeof pushKinds)[number]['kind']
 

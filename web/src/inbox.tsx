@@ -1,22 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowDown, ArrowUp, Check, CornerDownLeft, GitBranch, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowUp, AtSign, Check, CornerDownLeft, FolderPlus, GitBranch, RotateCcw, UserRoundCheck } from 'lucide-react'
 import { api } from './api'
 import type { components } from './generated/api'
 import { Button } from './components/ui/button'
 import { clearIfSent, useSaving } from './draft'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
 import { isEditable } from './keys'
-import { cardSummary, ciLabel, ciState, inboxItems, inTerminal, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
+import { cardSummary, ciLabel, ciState, inboxItems, inTerminal, isPersonNotice, noticeMeta, noticeSummary, pullRequest, reviewFacts, type InboxItem, type NoticeKind } from './notices'
 import { ChildSummary } from './child-summary'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
 import { CopyCommand, PullStatus, useNow } from './run-block'
 import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef, type Row } from './store/model'
+import { issueNumber, issueRef, relativeTime, type Row } from './store/model'
 
-const kindLabels: Record<NoticeKind, string> = { review: '리뷰 요청', question: '질문', failed: '실패' }
+const kindLabels: Record<NoticeKind, string> = {
+  review: '리뷰 요청',
+  question: '질문',
+  failed: '실패',
+  assigned: '할당됨',
+  mention: '멘션',
+  added: '프로젝트에 추가됨',
+}
 
 export function Inbox() {
   return <p className="glass-panel rounded-xl p-4 text-muted-foreground">확인할 것이 없습니다</p>
@@ -33,20 +40,27 @@ export function useInbox(): InboxItem[] {
 
 function NoticeGlyph({ type }: { type: NoticeKind }) {
   if (type === 'review') return <ReviewGlyph />
-  return type === 'question' ? <AskGlyph /> : <FailGlyph />
+  if (type === 'question') return <AskGlyph />
+  if (type === 'failed') return <FailGlyph />
+  if (type === 'assigned') return <UserRoundCheck />
+  if (type === 'mention') return <AtSign />
+  return <FolderPlus />
 }
+
+const resolveNotice = (item: InboxItem) => { void store.request('notice.resolve', { id: item.notice.id }) }
 
 // The project shows by name in a card or detail, by its dot in a compact list row.
 function NoticeHead({ item, compact = false }: { item: InboxItem; compact?: boolean }) {
   return <div className="notice-head">
     <NoticeGlyph type={item.notice.type} /><span>{kindLabels[item.notice.type]}</span>
     {item.project && (compact ? <Dot color={item.project.color} /> : <ProjectName project={item.project} />)}
-    <span className="issue-key">{issueNumber(item.issue, item.project)}</span>
+    {item.issue && <span className="issue-key">{issueNumber(item.issue, item.project)}</span>}
     {item.bot && <span className="notice-bot"><ActorName actor={item.bot} badge /></span>}
   </div>
 }
 
 function IssueLink({ item, className }: { item: InboxItem; className: string }) {
+  if (!item.issue) return null
   return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className}>{item.issue.title}</Link>
 }
 
@@ -54,7 +68,7 @@ function IssueLink({ item, className }: { item: InboxItem; className: string }) 
 type Target = Pick<InboxItem, 'issue' | 'project' | 'run'>
 
 // The runner merges a pull request when it is approved (SPEC §8.8), so it is the usual request.
-export const approve = (item: Target) => { void store.request('issue.approve', { id: item.issue.id }) }
+export const approve = (item: Target) => { if (item.issue) void store.request('issue.approve', { id: item.issue.id }) }
 
 // Next to 승인: the checks of a pull request that have not passed. Approving is still the person's call.
 function CiNote({ run }: { run?: Row }) {
@@ -72,6 +86,7 @@ function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open
     if (!sent.trim()) return
     // The comment stays in the sheet until the store has it.
     await saving(async () => {
+      if (!item.issue) return false
       const kept = await store.request('issue.rework', { id: item.issue.id, body: sent.trim() })
       if (kept) {
         setBody(clearIfSent(sent, ''))
@@ -82,7 +97,7 @@ function ReworkSheet({ item, open, onOpenChange, trigger }: { item: Target; open
   }
   return <Sheet title="수정 요청" open={open} onOpenChange={onOpenChange} trigger={trigger}>
     <form className="grid gap-3" onSubmit={event => void submit(event)}>
-      <p className="text-muted-foreground"><span className="issue-key mr-2">{issueNumber(item.issue, item.project)}</span>{item.issue.title}</p>
+      {item.issue && <p className="text-muted-foreground"><span className="issue-key mr-2">{issueNumber(item.issue, item.project)}</span>{item.issue.title}</p>}
       <textarea className="field rework-field" aria-label="의견" autoFocus value={body} onChange={event => setBody(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void submit(event) }} />
       <div className="flex justify-end gap-2">
@@ -207,7 +222,7 @@ function FailedActions({ item }: { item: InboxItem }) {
 }
 
 export function NoticeActions({ item, keys, reworking, onReworking }: { item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void }) {
-  if (item.notice.type === 'review') return <ReviewActions item={item} keys={keys} reworking={reworking} onReworking={onReworking} />
+  if (item.notice.type === 'review' && item.issue) return <ReviewActions item={{ issue: item.issue, project: item.project, run: item.run }} keys={keys} reworking={reworking} onReworking={onReworking} />
   if (item.notice.type === 'failed') return <FailedActions item={item} />
   if (inTerminal(item)) return <TerminalNote item={item} copy />
   return item.run ? <AnswerForm run={item.run} /> : null
@@ -218,7 +233,30 @@ export function RunNoticeActions({ item }: { item: InboxItem }) {
   return inTerminal(item) ? <TerminalNote item={item} /> : <NoticeActions item={item} />
 }
 
+function PersonNoticeContent({ item }: { item: InboxItem }) {
+  const created = typeof item.notice.created_at === 'string' ? item.notice.created_at : ''
+  return <>
+    <div className="notice-person-head">
+      <NoticeGlyph type={item.notice.type} />
+      {item.notice.type === 'added' && item.project
+        ? <><Dot color={item.project.color} /><span className="notice-row-title">{item.project.name}</span></>
+        : item.issue && <><span className="issue-key">{issueNumber(item.issue, item.project)}</span><span className="notice-row-title">{item.issue.title}</span></>}
+      {created && <time className="notice-time" dateTime={created} title={new Date(created).toLocaleString('ko-KR')}>{relativeTime(created)}</time>}
+    </div>
+    <span className="notice-row-summary">{noticeSummary(item)}</span>
+  </>
+}
+
+function PersonNoticeLink({ item, className }: { item: InboxItem; className: string }) {
+  if (item.notice.type === 'added' && item.project) {
+    return <Link to="/projects/$projectId" params={{ projectId: item.project.id }} className={className} onClick={() => resolveNotice(item)}><PersonNoticeContent item={item} /></Link>
+  }
+  if (!item.issue) return null
+  return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className} onClick={() => resolveNotice(item)}><PersonNoticeContent item={item} /></Link>
+}
+
 function NoticeDetail({ item }: { item: InboxItem }) {
+  if (!item.issue) return null
   const summary = noticeSummary(item)
   const description = item.issue.description
   return <article className="glass-panel notice-detail" aria-label={item.issue.title}>
@@ -241,11 +279,25 @@ function NoticeDetail({ item }: { item: InboxItem }) {
 function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
   const row = useRef<HTMLElement>(null)
   const [reworking, setReworking] = useState(false)
+  const person = isPersonNotice(item.notice.type)
   const review = item.notice.type === 'review'
-  const swipe = useSwipe(row, review ? {
-    right: { label: '승인', icon: <Check />, tone: 'done', run: () => approve(item) },
-    left: { label: '수정 요청', icon: <RotateCcw />, run: () => setReworking(true) },
-  } : {})
+  const dismiss = { label: '확인', icon: <Check />, tone: 'done' as const, run: () => resolveNotice(item) }
+  const swipe = useSwipe(row, person
+    ? { right: dismiss, left: dismiss }
+    : review && item.issue
+      ? {
+          right: { label: '승인', icon: <Check />, tone: 'done', run: () => approve({ issue: item.issue!, project: item.project, run: item.run }) },
+          left: { label: '수정 요청', icon: <RotateCcw />, run: () => setReworking(true) },
+        }
+      : {})
+  if (person) {
+    return <article ref={row} {...swipe.bind} className="glass-panel notice-card">
+      {swipe.reveal}
+      <div className="swipe-surface notice-card-body notice-person-card">
+        <PersonNoticeLink item={item} className="notice-person" />
+      </div>
+    </article>
+  }
   const meta = noticeMeta(item, now)
   return <article ref={row} {...swipe.bind} className="glass-panel notice-card" data-terminal={inTerminal(item) || undefined}>
     {swipe.reveal}
@@ -253,7 +305,7 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
       <NoticeHead item={item} />
       <h2><IssueLink item={item} className="notice-title" /></h2>
       {!inTerminal(item) && <p className="notice-body">{cardSummary(item)}</p>}
-      {review && <ChildSummary issue={item.issue} />}
+      {review && item.issue && <ChildSummary issue={item.issue} />}
       {(meta || pullRequest(item.run)) && <p className="issue-key">
         {pullRequest(item.run) && <><PullStatus run={item.run} />{meta && ' · '}</>}{meta}
       </p>}
@@ -269,14 +321,17 @@ export function NoticeList() {
   const [chosen, setChosen] = useState<string>()
   if (!items.length) return <Inbox />
   if (phone) return <div className="notice-cards">{items.map(item => <NoticeCard key={item.notice.id} item={item} now={now} />)}</div>
-  const current = items.find(item => item.notice.id === chosen) ?? items[0]
-  return <div className="notice-split">
+  const botItems = items.filter(item => !isPersonNotice(item.notice.type))
+  const current = botItems.find(item => item.notice.id === chosen) ?? botItems[0]
+  return <div className="notice-split" data-solo={current === undefined || undefined}>
     <div className="glass-panel notice-list" role="listbox" aria-label="확인함">
-      {items.map(item => <button key={item.notice.id} type="button" role="option" aria-selected={item === current} className="notice-row" onClick={() => setChosen(item.notice.id)}>
-        <NoticeHead item={item} compact />
-        <span className="notice-row-title">{item.issue.title}</span>
-        <span className="notice-row-summary">{inTerminal(item) ? '터미널에서 확인 필요' : noticeSummary(item)}</span>
-      </button>)}
+      {items.map(item => isPersonNotice(item.notice.type)
+        ? <PersonNoticeLink key={item.notice.id} item={item} className="notice-row notice-person" />
+        : <button key={item.notice.id} type="button" role="option" aria-selected={item === current} className="notice-row" onClick={() => setChosen(item.notice.id)}>
+            <NoticeHead item={item} compact />
+            <span className="notice-row-title">{item.issue?.title}</span>
+            <span className="notice-row-summary">{inTerminal(item) ? '터미널에서 확인 필요' : noticeSummary(item)}</span>
+          </button>)}
     </div>
     {current && <NoticeDetail key={current.notice.id} item={current} />}
   </div>
