@@ -157,6 +157,56 @@ func TestFinishReplaysAFailureAfterALostReport(t *testing.T) {
 	}
 }
 
+// A finish sent again after its success report was lost repeats the
+// success; it does not merge or deploy a second time, even though a failed
+// cleanup left the worktree and branch behind.
+func TestFinishReplaysASuccessAfterALostReport(t *testing.T) {
+	for _, tc := range []struct {
+		name, leftover string
+		lock           bool
+	}{
+		{name: "cleaned up"},
+		{name: "cleanup failed", lock: true, leftover: "워크트리 정리 실패: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := gitRepo(t)
+			state := State{Dir: t.TempDir()}
+			worktree, branch := workOn(t, repo, state, "TEST-8")
+			if tc.lock {
+				gitIn(t, repo, "worktree", "lock", worktree)
+			}
+			r := &Runner{State: state, Finish: Finish}
+			r.defaults()
+			run := "01938240-6c00-7000-8000-0000000000a8"
+			deploys := filepath.Join(t.TempDir(), "deploys")
+			job := Job{Run: run, Issue: "TEST-8", Repo: repo, Branch: branch, BaseBranch: "main",
+				Brief: brief.Brief{Finish: "deploy", DeployCmd: "echo deployed >> " + deploys}}
+			for attempt := range 2 {
+				err := r.runFinish(t.Context(), job, func(string) {})
+				left, ok := onlyLeftover(err)
+				switch {
+				case tc.leftover == "" && err != nil:
+					t.Fatalf("finish %d = %v", attempt, err)
+				case tc.leftover != "" && (!ok || !strings.HasPrefix(left.Error(), tc.leftover)):
+					t.Fatalf("finish %d = %v, want a leftover %q", attempt, err, tc.leftover)
+				}
+			}
+			if out, err := os.ReadFile(deploys); err != nil || string(out) != "deployed\n" {
+				t.Fatalf("deploys: %q %v", out, err)
+			}
+			if merges := gitIn(t, repo, "rev-list", "--merges", "--count", "main"); merges != "1" {
+				t.Fatalf("merges on main: %s", merges)
+			}
+			if file, err := state.Load(run); err != nil || !file.Succeeded || !file.Ended || file.Terminal != "" {
+				t.Fatalf("run file after success: %+v %v", file, err)
+			}
+			if exists(worktree) != tc.lock {
+				t.Fatalf("worktree exists = %v", exists(worktree))
+			}
+		})
+	}
+}
+
 // Two approved runs of one repository merge into the same checkout; their
 // finish steps must not overlap.
 func TestFinishesOfOneRepositoryTakeTurns(t *testing.T) {

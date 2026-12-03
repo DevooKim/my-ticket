@@ -281,3 +281,94 @@ func TestDeployBotInAMergeProject(t *testing.T) {
 		t.Fatalf("issue status %s", got)
 	}
 }
+
+// A merged run is done even when its worktree will not go; the runner is
+// asked for the cleanup again on its next connection (SPEC §8.6).
+func TestMergedRunSucceedsWhenCleanupFails(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	f.setProject(map[string]any{"push_after_merge": false, "test_cmd": nil, "deploy_cmd": nil})
+	stop := f.startRunner([]string{"claude"}, nil)
+	issue, started, token := f.agentRun()
+	worktree := f.state.Worktree(strings.TrimPrefix(started.Branch.String, "mt/"))
+	// A locked worktree refuses `git worktree remove --force`.
+	gitIn(t, repo, "worktree", "lock", worktree)
+	f.done(token, worktree, "made.txt")
+
+	run := f.waitState(issue, "succeeded")
+	if got := f.issueStatus(issue); got != "done" {
+		t.Fatalf("issue status %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "made.txt")); err != nil {
+		t.Fatalf("not merged: %v", err)
+	}
+	if notices := f.notices(issue); slices.ContainsFunc(notices, func(n notice) bool { return n.Type == "failed" }) {
+		t.Fatalf("a failed cleanup reached the inbox: %+v", notices)
+	}
+	if events := f.events(run.ID); !hasEvent(events, "error: 워크트리 정리 실패: ", "다시 시도합니다") {
+		t.Fatalf("history lacks the failed cleanup: %q", events)
+	}
+	// The server confirmed the success, so the runner forgets the run.
+	eventually(t, func() bool { _, err := f.state.Load(run.ID); return err != nil }, func() string { return "run file stays" })
+	leftovers := func() int {
+		var n int
+		if err := f.conn.QueryRow(`SELECT COUNT(*) FROM run_leftovers WHERE run_id = ?`, run.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Asked again on this connection, the cleanup still fails and stays owed.
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(worktree); err != nil || leftovers() != 1 {
+		t.Fatalf("worktree %v, leftovers %d", err, leftovers())
+	}
+
+	gitIn(t, repo, "worktree", "unlock", worktree)
+	stop()
+	f.startRunner([]string{"claude"}, nil)
+	eventually(t, func() bool { return leftovers() == 0 }, func() string { return "cleanup not confirmed" })
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("worktree after the cleanup: %v", err)
+	}
+	if out := gitIn(t, repo, "branch", "--list", started.Branch.String); strings.TrimSpace(out) != "" {
+		t.Fatalf("branch after the cleanup: %q", out)
+	}
+	if events := f.events(run.ID); !hasEvent(events, "action: 워크트리와 브랜치 정리됨") {
+		t.Fatalf("history lacks the cleanup: %q", events)
+	}
+	if run := f.run(issue); run.State != "succeeded" {
+		t.Fatalf("run state %s", run.State)
+	}
+}
+
+// A reopened issue's next run works in the worktree a failed cleanup left;
+// the cleanup owed by the earlier run must not take it away.
+func TestNextAttemptTakesOverALeftoverWorktree(t *testing.T) {
+	f := newRunnerFixture(t, "merge")
+	repo, _ := reviewRepo(t)
+	f.setRepo(repo)
+	f.setProject(map[string]any{"push_after_merge": false, "test_cmd": nil, "deploy_cmd": nil})
+	stop := f.startRunner([]string{"claude"}, nil)
+	issue, started, token := f.agentRun()
+	worktree := f.state.Worktree(strings.TrimPrefix(started.Branch.String, "mt/"))
+	gitIn(t, repo, "worktree", "lock", worktree)
+	f.done(token, worktree, "made.txt")
+	first := f.waitState(issue, "succeeded")
+
+	f.mutate("issue.update", map[string]any{"id": issue, "patch": map[string]any{"status": "todo"}})
+	if next := f.waitState(issue, "running"); next.ID == first.ID {
+		t.Fatal("no new attempt")
+	}
+	var owed int
+	if err := f.conn.QueryRow(`SELECT COUNT(*) FROM run_leftovers`).Scan(&owed); err != nil || owed != 0 {
+		t.Fatalf("leftovers after a new attempt: %d %v", owed, err)
+	}
+	gitIn(t, repo, "worktree", "unlock", worktree)
+	stop()
+	f.startRunner([]string{"claude"}, nil)
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("the new attempt's worktree: %v", err)
+	}
+}

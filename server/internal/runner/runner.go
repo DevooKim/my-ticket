@@ -319,6 +319,12 @@ func (s *session) handle(msg Message) {
 			return
 		}
 		go s.remove(msg.Run, msg.Issue)
+	case TypeCleanup:
+		if !validJob(msg.Job) {
+			s.r.Log.Warn("ignore invalid cleanup")
+			return
+		}
+		go s.tidy(*msg.Job)
 	case TypeWatchPRs:
 		s.watchPullRequests(msg.PRs)
 	case TypeRemote:
@@ -602,6 +608,46 @@ func (s *session) remove(run, issue string) {
 	s.report(Message{T: TypeRemoved, Run: run})
 }
 
+// tidy removes the worktree and branch a succeeded run left behind when its
+// cleanup failed (SPEC §8.6). It holds the repository like a finish does,
+// and leaves both alone while another run of the issue works in them or
+// the worktree holds uncommitted work. Without the answer the server asks
+// again on the next connection.
+func (s *session) tidy(job Job) {
+	r := s.r
+	if job.Repo == "" || job.Branch == "" {
+		r.Log.Warn("cleanup: no repository or branch", "run", job.Run)
+		return
+	}
+	unlock := r.lockRepo(s.ctx, job.Repo)
+	defer unlock()
+	files, err := r.State.List()
+	if err != nil {
+		r.Log.Warn("cleanup: list runs", "run", job.Run, "error", err)
+		return
+	}
+	for _, file := range files {
+		if file.Issue == job.Issue && file.Run != job.Run && !file.Ended {
+			r.Log.Warn("cleanup: another run of the issue works there", "run", job.Run, "other", file.Run)
+			return
+		}
+	}
+	worktree := r.State.Worktree(job.Issue)
+	body := "" // the server words a plain success
+	held, err := dirty(s.ctx, worktree)
+	if err != nil {
+		r.Log.Warn("cleanup", "run", job.Run, "error", err)
+		return
+	}
+	if held {
+		keep(worktree, func(line string) { body = line })
+	} else if err := cleanup(s.ctx, job.Repo, worktree, job.Branch); err != nil {
+		r.Log.Warn("cleanup", "run", job.Run, "error", err)
+		return
+	}
+	s.report(Message{T: TypeCleaned, Run: job.Run, Body: body})
+}
+
 func (s *session) deliver(run, body, event string) {
 	file, err := s.r.State.Load(run)
 	if err == nil && file.Terminal == "" {
@@ -695,7 +741,9 @@ func (s *session) finish(job Job) {
 			}
 		}
 		output := func(body string) { r.report(Message{T: TypeOutput, Run: job.Run, Body: body}) }
-		if err := r.runFinish(ctx, job, output); err != nil {
+		err := r.runFinish(ctx, job, output)
+		left, ok := onlyLeftover(err)
+		if err != nil && !ok {
 			r.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
 			return
 		}
@@ -704,18 +752,29 @@ func (s *session) finish(job Job) {
 		if err := r.Adapter.Remove(ctx, job.Issue, ""); err != nil {
 			r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
 		}
-		r.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})
+		// A failed cleanup rides on the success: the server asks for it again.
+		done := Message{T: TypeState, Run: job.Run, State: "succeeded"}
+		if left != nil {
+			done.Error = left.Error()
+		}
+		r.report(done)
 	}()
 }
 
 // runFinish runs the finish steps of a run, one run per repository at a
-// time. A failure is kept in the run file until the server confirms it
-// with a cancel, so a finish sent again after a lost report repeats the
-// failure: by then the merge may be in and the branch gone, which would
-// look like success.
+// time. The outcome is kept in the run file until the server confirms it
+// with a cancel, so a finish sent again after a lost report repeats it: a
+// failure, where by then the merge may be in and the branch gone, which
+// would look like success; and a success, whose steps must not run twice.
+// A leftover error is a success whose cleanup failed.
 func (r *Runner) runFinish(ctx context.Context, job Job, output func(string)) error {
 	if file, err := r.State.Load(job.Run); err == nil && file.Failed != "" {
 		return errors.New(file.Failed)
+	} else if err == nil && file.Succeeded {
+		if file.Leftover != "" {
+			return &leftover{errors.New(file.Leftover)}
+		}
+		return nil
 	}
 	unlock := r.lockRepo(ctx, job.Repo)
 	defer unlock()
@@ -729,14 +788,16 @@ func (r *Runner) runFinish(ctx context.Context, job Job, output func(string)) er
 	if err == nil {
 		err = finish(ctx, job, worktree, output)
 	}
-	if err == nil {
-		if err := r.State.Remove(job.Run); err != nil {
-			r.Log.Warn("remove run file", "run", job.Run, "error", err)
-		}
-		return nil
-	}
 	file := r.runFile(job)
-	file.Ended, file.Failed, file.Terminal = true, err.Error(), ""
+	file.Ended, file.Terminal = true, ""
+	if left, ok := onlyLeftover(err); err == nil || ok {
+		file.Succeeded = true
+		if left != nil {
+			file.Leftover = left.Error()
+		}
+	} else {
+		file.Failed = err.Error()
+	}
 	if err := r.State.Save(file); err != nil {
 		r.Log.Warn("save run file", "run", job.Run, "error", err)
 	}

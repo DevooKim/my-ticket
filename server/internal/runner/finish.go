@@ -186,21 +186,48 @@ func keep(worktree string, output func(string)) {
 	output("워크트리에 커밋하지 않은 변경이 있어 워크트리와 브랜치를 남김: " + worktree)
 }
 
+// leftover is a cleanup that failed after the branch was merged. The run
+// still succeeded: the server records it and asks for the cleanup again
+// (SPEC §8.6).
+type leftover struct{ err error }
+
+func (l *leftover) Error() string { return l.err.Error() }
+func (l *leftover) Unwrap() error { return l.err }
+
+// onlyLeftover reports whether err is nothing but a failed cleanup, which
+// does not fail the run. Joined with a push or deploy failure it does.
+func onlyLeftover(err error) (*leftover, bool) {
+	l, ok := errors.AsType[*leftover](err)
+	return l, ok && error(l) == err
+}
+
 // cleanup removes a merged run's worktree and branch. Callers check first
 // that the worktree holds no uncommitted work of the agent's; what is left
 // by then came from the finish steps (test output) and may go.
 func cleanup(ctx context.Context, repo, worktree, branch string) error {
 	if _, err := os.Stat(worktree); err == nil {
 		if _, err := git(ctx, repo, "worktree", "remove", "--force", worktree); err != nil {
-			return fmt.Errorf("머지했지만 워크트리 정리 실패: %w", err)
+			return &leftover{fmt.Errorf("워크트리 정리 실패: %w", err)}
 		}
 	}
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
-			return fmt.Errorf("머지했지만 브랜치 정리 실패: %w", err)
+			return &leftover{fmt.Errorf("브랜치 정리 실패: %w", err)}
 		}
 	}
 	return nil
+}
+
+// joinCleanup adds a failed cleanup to the finish result. Alone it stays a
+// leftover, so the run succeeds.
+func joinCleanup(failed, err error) error {
+	if err == nil {
+		return failed
+	}
+	if failed == nil {
+		return err
+	}
+	return errors.Join(failed, err)
 }
 
 func join(head, body string) string {

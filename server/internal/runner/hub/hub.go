@@ -103,7 +103,10 @@ type session struct {
 	// removing holds runs whose terminals were asked to be removed on this
 	// connection; a new connection asks again until the runner confirms.
 	removing map[string]bool
-	seen     time.Time
+	// tidying holds succeeded runs whose leftover worktree and branch were
+	// asked to be cleaned up on this connection, confirmed the same way.
+	tidying map[string]bool
+	seen    time.Time
 	// retries counts the refused deliveries handed over again, by event.
 	retries map[string]int
 }
@@ -381,6 +384,28 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 			h.Log.WarnContext(ctx, "remove terminals on runner", "run", c.Run, "error", err)
 		}
 	}
+	leftovers, err := mutate.PendingLeftovers(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, run := range leftovers {
+		s.mu.Lock()
+		due := !s.live[run] && !s.tidying[run]
+		if due {
+			s.tidying[run] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		job, err := mutate.LoadJob(ctx, h.conn, run)
+		if err != nil {
+			return err
+		}
+		if err := s.send(runner.Message{T: runner.TypeCleanup, Run: run, Job: wireJob(job)}); err != nil {
+			h.Log.WarnContext(ctx, "clean up worktree on runner", "run", run, "error", err)
+		}
+	}
 	return nil
 }
 
@@ -524,7 +549,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}, removing: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}, removing: map[string]bool{}, tidying: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -597,13 +622,11 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			return err
 		}
 		if state == "failed" || state == "succeeded" {
-			// The runner already cleaned up its side.
+			// The runner already cleaned up its side, but keeps the outcome
+			// of a finish until it hears that the report arrived.
 			s.holds(msg.Run, false)
-			if state == "failed" {
-				// A runner keeps a failed finish until it hears it arrived.
-				if err := s.send(runner.Message{T: runner.TypeCancel, Run: msg.Run}); err != nil {
-					h.Log.WarnContext(ctx, "confirm failed run to runner", "run", msg.Run, "error", err)
-				}
+			if err := s.send(runner.Message{T: runner.TypeCancel, Run: msg.Run}); err != nil {
+				h.Log.WarnContext(ctx, "confirm ended run to runner", "run", msg.Run, "error", err)
 			}
 		} else {
 			// follow sends cancel if the run ended meanwhile, e.g. canceled before it started.
@@ -651,6 +674,12 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return err
 	case runner.TypeRemoved:
 		err := h.service.TerminalRemoved(ctx, s.runner, msg.Run)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
+	case runner.TypeCleaned:
+		err := h.service.LeftoverCleaned(ctx, s.runner, msg.Run, msg.Body)
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}

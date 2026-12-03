@@ -231,6 +231,12 @@ type RunEvent struct {
 	Body  string
 }
 
+type RunLeftover struct {
+	RunID     string
+	Reason    string
+	CreatedAt string
+}
+
 type RunNews struct {
 	ID          string
 	RunID       string

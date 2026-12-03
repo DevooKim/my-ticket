@@ -376,6 +376,12 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 			if err := m.changeRunState(run.ID, "succeeded"); err != nil {
 				return err
 			}
+			// An error with a success is a cleanup that failed after the merge.
+			if reason := strings.TrimSpace(report.Error); reason != "" {
+				if err := m.leftover(run.ID, reason); err != nil {
+					return err
+				}
+			}
 		case "failed":
 			if strings.TrimSpace(report.Error) == "" {
 				return rejected("failed report needs a reason")

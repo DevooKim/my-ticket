@@ -179,10 +179,7 @@ func mergeThen(ctx context.Context, repo, worktree, branch, base string, after f
 	if after != nil {
 		failed = after(target)
 	}
-	if err := cleanup(ctx, repo, worktree, branch); err != nil {
-		return errors.Join(failed, err)
-	}
-	return failed
+	return joinCleanup(failed, cleanup(ctx, repo, worktree, branch))
 }
 
 // baseCheckout finds the checkout that has base checked out, other than the

@@ -159,10 +159,7 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 		keep(worktree, output)
 		return failed
 	}
-	if err := cleanup(ctx, job.Repo, worktree, job.Branch); err != nil {
-		return errors.Join(failed, err)
-	}
-	return failed
+	return joinCleanup(failed, cleanup(ctx, job.Repo, worktree, job.Branch))
 }
 
 // deployMerged brings the base branch up to what GitHub merged and runs the

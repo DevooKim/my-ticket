@@ -29,6 +29,12 @@ type RunFile struct {
 	// Failed is the reason a finish failed. A finish sent again after the
 	// report was lost repeats it instead of running steps that already ran.
 	Failed string `json:"failed,omitempty"`
+	// Succeeded marks a finish that went through, and Leftover the cleanup
+	// that failed after its merge. Kept until the server confirms the report,
+	// a finish sent again replays the success instead of merging, pushing
+	// and deploying again.
+	Succeeded bool   `json:"succeeded,omitempty"`
+	Leftover  string `json:"leftover,omitempty"`
 	// Deploy says this runner is merging the pull request and owes the
 	// deploy, which a retry after a crash must still run.
 	Deploy bool `json:"deploy,omitempty"`

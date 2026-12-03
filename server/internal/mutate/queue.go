@@ -101,6 +101,10 @@ func (m *mutation) queueRun(issue string, feedback any) error {
 	if err := m.record("runs", id.String(), "put"); err != nil {
 		return err
 	}
+	// The new attempt works in the worktree and branch an earlier one left.
+	if _, err := m.tx.ExecContext(m.ctx, `DELETE FROM run_leftovers WHERE run_id IN (SELECT id FROM runs WHERE issue_id = ?)`, issue); err != nil {
+		return fmt.Errorf("drop earlier leftovers: %w", err)
+	}
 	// A new attempt answers any earlier failure of the issue.
 	return m.resolveNotices(`issue_id = ? AND type = 'failed'`, issue)
 }

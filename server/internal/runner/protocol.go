@@ -38,6 +38,9 @@ const (
 	TypeModels = "models"
 	// TypeRemoved confirms that the terminals of an ended run are gone.
 	TypeRemoved = "removed"
+	// TypeCleaned answers TypeCleanup: the worktree and branch are gone, or
+	// stay for the reason in Body, which goes into the run history.
+	TypeCleaned = "cleaned"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
@@ -57,6 +60,10 @@ const (
 	// or failed run (Run, of issue Issue) once nobody needs to read them; the
 	// runner answers with TypeRemoved.
 	TypeRemove = "remove"
+	// TypeCleanup asks again for the worktree and branch cleanup that failed
+	// after a succeeded run's merge (Job: repository and branch). A runner
+	// from before it ignores it, so TypeRemove stays about terminals.
+	TypeCleanup = "cleanup"
 	// TypeWatchPRs tells the runner which open pull requests to check, a
 	// whole list each time. Empty means none, so the runner makes no gh calls.
 	TypeWatchPRs = "watch_prs"

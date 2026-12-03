@@ -124,6 +124,7 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 			`ALTER TABLE api_tokens DROP COLUMN scope`,       // 00016
 			`ALTER TABLE bots DROP COLUMN runner_id`,         // 00017
 			`ALTER TABLE api_tokens DROP COLUMN client_name`, // 00018
+			`DROP TABLE run_leftovers`,                       // 00019
 			`DELETE FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `' AND seq > (SELECT min(seq) FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `')`,
 		} {
 			if _, err := conn.ExecContext(ctx, query); err != nil {
