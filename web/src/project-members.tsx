@@ -2,11 +2,12 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { UserPlus } from 'lucide-react'
 import { currentAccount } from './account'
+import { api, ApiError } from './api'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
 import { Group, RowMenu } from './settings-ui'
 import { store, useRows } from './store/hooks'
-import { uuid7, type Project, type Row } from './store/model'
+import { object, rejectionText, uuid7, type Project, type Row } from './store/model'
 
 type Ask = { kind: 'remove' | 'transfer'; member: Row; name: string }
 
@@ -27,6 +28,19 @@ function MemberRow({ member, actor, me, owner, onAsk }: { member: Row; actor?: R
   </div>
 }
 
+// Adding needs the server to find the login, so it is sent now rather than queued, and the typed
+// login stays when it is refused. The member row then arrives with the resync (SPEC §7.7).
+async function addMember(project: string, login: string): Promise<string | undefined> {
+  try {
+    const data = await api('POST', '/api/mutations', { mutations: [{ id: uuid7(), name: 'project.member.add', args: { id: uuid7(), project_id: project, login } }] })
+    const result = object(data) && Array.isArray(data.results) ? data.results[0] : undefined
+    if (object(result) && result.ok === true) return undefined
+    return rejectionText(object(result) && typeof result.error === 'string' ? result.error : '')
+  } catch (error) {
+    return error instanceof ApiError && error.reason ? rejectionText(error.reason) : '서버가 거절했습니다'
+  }
+}
+
 // The add row: the exact login only, so nobody can browse the server's accounts (SPEC §13.4).
 function AddMember({ project }: { project: Project }) {
   const [open, setOpen] = useState(false)
@@ -37,9 +51,10 @@ function AddMember({ project }: { project: Project }) {
     event.preventDefault()
     if (!login.trim() || busy || local) return
     setBusy(true)
-    const ok = await store.request('project.member.add', { id: uuid7(), project_id: project.id, login: login.trim() })
+    const error = await addMember(project.id, login.trim())
     setBusy(false)
-    if (ok) { setLogin(''); setOpen(false) }
+    if (error === undefined) { setLogin(''); setOpen(false) }
+    else store.notify(error)
   }
   if (!open) return <div className="set-row">
     <Button type="button" variant="outline" className="mobile-control" onClick={() => setOpen(true)}><UserPlus />멤버 추가</Button>

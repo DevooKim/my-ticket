@@ -9,6 +9,7 @@ import {
   attachCommand, cancelEffects, clock, eventLabel, isOpenRun, runDuration, runnerAway, runSpec, runStateLabel,
 } from './runs'
 import { ciLabel, pullRequest } from './notices'
+import { currentAccount } from './account'
 import { store, useIssues, useRows, useRunLog } from './store/hooks'
 import type { RunEvent } from './store/run-events'
 import type { Row } from './store/model'
@@ -78,6 +79,14 @@ export function CopyCommand({ command }: { command: string }) {
   </>
 }
 
+// The owner of the project a run's issue is in.
+function useProjectOwnerOf(run: Row): unknown {
+  const issues = useIssues()
+  const projects = useRows('projects')
+  const project = issues.find(issue => issue.id === run.issue_id)?.project_id
+  return projects.find(item => item.id === project)?.owner_id
+}
+
 function useCancelEffects(run: Row) {
   const issues = useIssues()
   const runs = useRows('runs')
@@ -139,7 +148,11 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
   const now = useNow()
   const [open, setOpen] = useState(defaultOpen)
   const live = isOpenRun(run)
-  const log = useRunLog(String(run.id), open, live)
+  // Another member's bot shows its state, summary and PR only: its log is its owner's (SPEC §7.6). MY-91 draws the rest.
+  const me = currentAccount() ?? ''
+  const mine = bot === undefined || bot.owner_id === me
+  const owns = useProjectOwnerOf(run) === me
+  const log = useRunLog(String(run.id), open && mine, live)
   const state = String(run.state)
   const duration = runDuration(run, now)
   const command = live ? attachCommand(run) : undefined
@@ -166,9 +179,10 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
     {open && <>
       {typeof run.feedback === 'string' && run.feedback && <p className="run-feedback"><span>수정 요청</span>{run.feedback}</p>}
       {terminalPrompt && <div className="run-notice">{terminalPrompt}</div>}
-      {!log.loaded && !log.failed && !lines.length && <p className="run-note">불러오는 중</p>}
-      {log.failed && <p className="run-note" role="alert">기록을 불러오지 못했습니다</p>}
-      {log.loaded && !lines.length && <p className="run-note">기록 없음</p>}
+      {!mine && summary && <p className="run-summary" data-failed={state === 'failed' || undefined}>{summary}</p>}
+      {mine && !log.loaded && !log.failed && !lines.length && <p className="run-note">불러오는 중</p>}
+      {mine && log.failed && <p className="run-note" role="alert">기록을 불러오지 못했습니다</p>}
+      {mine && log.loaded && !lines.length && <p className="run-note">기록 없음</p>}
       {lines.length > 0 && <EventList lines={lines} follow={live} />}
       {actions && <div className="run-notice">{actions}</div>}
       <div className="run-foot">
@@ -176,8 +190,8 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
         {run.pr_number != null && (pullRequest(run) ? <PullStatus run={run} /> : <span>PR #{String(run.pr_number)}</span>)}
         {typeof run.started_at === 'string' && <time dateTime={run.started_at} className="text-faint">{stamp(run.started_at)}</time>}
         <span className="run-actions">
-          {command && <CopyCommand command={command} />}
-          {live && <CancelRun run={run} label={label} />}
+          {command && mine && <CopyCommand command={command} />}
+          {live && (mine || owns) && <CancelRun run={run} label={label} />}
         </span>
       </div>
     </>}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
 import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
-import { useMe } from './account'
+import { currentAccount, useMe } from './account'
 import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
 import { labelChoices, reviewerChoices, useAssigneeChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
@@ -124,7 +124,8 @@ function CommentCard({ comment, author, own }: { comment: Comment; author?: Row;
           <Button variant="ghost" size="sm" className="mobile-control" onClick={() => setConfirming(false)}>취소</Button>
         </> : <>
           {own && draft === undefined && <button type="button" className="row-control" aria-label="댓글 수정" onClick={() => setDraft(comment.body)}><Pencil /></button>}
-          <button type="button" className="row-control" aria-label="댓글 삭제" onClick={() => setConfirming(true)}><Trash2 /></button>
+          {/* Only what I or my bots wrote can go (SPEC §13.3). */}
+          {author !== undefined && (author.id === currentAccount() || author.owner_id === currentAccount()) && <button type="button" className="row-control" aria-label="댓글 삭제" onClick={() => setConfirming(true)}><Trash2 /></button>}
         </>}
       </span>
     </header>
