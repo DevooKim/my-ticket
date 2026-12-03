@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,9 @@ func (f *ownershipFixture) writeSecrets(p *party) []string {
 // table a bootstrap carries must be here, so a new table cannot slip past.
 func (f *ownershipFixture) rowsOf(p *party) map[string][]string {
 	f.t.Helper()
-	const projects = `SELECT id FROM projects WHERE owner_id = ?1`
+	// A shared project, and the people and bots of the two accounts, are
+	// for both to see; everything else stays the account's own.
+	const projects = `SELECT id FROM projects WHERE owner_id = ?1 AND id IS NOT ?2`
 	const issues = `SELECT id FROM issues WHERE project_id IN (` + projects + `)`
 	const actors = `SELECT id FROM actors WHERE id = ?1 OR owner_id = ?1`
 	queries := map[string]string{
@@ -68,9 +71,17 @@ func (f *ownershipFixture) rowsOf(p *party) map[string][]string {
 		"runners":         `SELECT id FROM runners WHERE owner_id = ?1`,
 		"settings":        `SELECT id FROM settings WHERE account_id = ?1`,
 	}
+	shared := ""
+	if f.shared != nil {
+		shared = f.shared.id
+		queries["actors"] = `SELECT id FROM actors WHERE 0`
+		// A bot's row has its actor's ID; leaks looks for its settings instead.
+		queries["bots"] = `SELECT actor_id FROM bots WHERE 0`
+	}
 	out := map[string][]string{}
 	for table, q := range queries {
-		rows, err := f.conn.QueryContext(f.t.Context(), q, p.id)
+		out[table] = []string{}
+		rows, err := f.conn.QueryContext(f.t.Context(), q, p.id, shared)
 		if err != nil {
 			f.t.Fatalf("%s: %v", table, err)
 		}
@@ -82,7 +93,7 @@ func (f *ownershipFixture) rowsOf(p *party) map[string][]string {
 			out[table] = append(out[table], id)
 		}
 		rows.Close()
-		if len(out[table]) == 0 {
+		if len(out[table]) == 0 && !((table == "actors" || table == "bots") && shared != "") {
 			f.t.Fatalf("%s has no %s rows to look for", p.name, table)
 		}
 	}
@@ -90,7 +101,12 @@ func (f *ownershipFixture) rowsOf(p *party) map[string][]string {
 }
 
 func (f *ownershipFixture) secretsOf(p *party) secrets {
-	return secrets{ids: f.rowsOf(p), texts: f.writeSecrets(p)}
+	texts := f.writeSecrets(p)
+	if f.shared != nil {
+		// The account's name is for the other member to see.
+		texts = texts[1:]
+	}
+	return secrets{ids: f.rowsOf(p), texts: texts}
 }
 
 // clean fails if text carries any of them's row IDs or texts.
@@ -117,6 +133,22 @@ func holds(t *testing.T, where, text string, me *party) {
 	for _, id := range []string{me.id, me.bot, me.project, me.issue, me.comment, me.run, me.notice, me.machine.id, me.repo} {
 		if !strings.Contains(text, id) {
 			t.Errorf("%s lacks the account's own row %s", where, id)
+		}
+	}
+}
+
+// holdsSince is holds for a log read from the start, and for a log read
+// from where joining a shared project started the account over, the
+// account's own writes since.
+func (f *ownershipFixture) holdsSince(t *testing.T, where, text string, me *party, mine secrets) {
+	t.Helper()
+	if f.shared == nil {
+		holds(t, where, text, me)
+		return
+	}
+	for _, s := range mine.texts {
+		if !strings.Contains(text, s) {
+			t.Errorf("%s lacks its own text %q", where, s)
 		}
 	}
 }
@@ -226,20 +258,40 @@ func (f *ownershipFixture) leaks(me, them *party, mine, theirs secrets) {
 		}
 		clean(t, "bootstrap of "+where, boot, theirs)
 		holds(t, "bootstrap of "+where, boot, me)
+		if s := f.shared; s != nil {
+			for _, id := range []string{s.id, s.member, s.issueA, s.issueB, s.commentA, s.runA, s.runB, them.id, them.bot} {
+				if !strings.Contains(boot, id) {
+					t.Errorf("bootstrap of %s lacks %s of the shared project", where, id)
+				}
+			}
+		}
 		for _, s := range mine.texts {
 			if !strings.Contains(boot, s) {
 				t.Errorf("bootstrap of %s lacks its own text %q", where, s)
 			}
 		}
 
-		log, seq, last := f.changesFrom(me, cred, 0)
+		for _, row := range snapshot.Rows["bots"] {
+			if strings.Contains(string(row), them.bot) {
+				t.Errorf("bootstrap of %s carries the other account's bot settings: %s", where, row)
+			}
+		}
+		// Joining a shared project started this account over; its log reads from there.
+		var since int64
+		if f.shared != nil {
+			since = snapshot.Seq
+			if err := f.conn.QueryRowContext(t.Context(), `SELECT resync_seq FROM accounts WHERE actor_id = ?`, me.id).Scan(&since); err != nil {
+				t.Fatal(err)
+			}
+		}
+		log, seq, last := f.changesFrom(me, cred, since)
 		clean(t, "changes of "+where, log, theirs)
-		holds(t, "changes of "+where, log, me)
+		f.holdsSince(t, "changes of "+where, log, me, mine)
 
-		ws := f.dialSync(me, cred, 0)
+		ws := f.dialSync(me, cred, since)
 		caughtUp := ws.until(func(m syncMessage) bool { return m.T == "change" && m.Seq == last })
 		clean(t, "WebSocket catch-up of "+where, caughtUp, theirs)
-		holds(t, "WebSocket catch-up of "+where, caughtUp, me)
+		f.holdsSince(t, "WebSocket catch-up of "+where, caughtUp, me, mine)
 
 		// The other account writes: nothing of it reaches this account, yet
 		// its cursor moves past it.
@@ -307,6 +359,37 @@ func TestSyncKeepsAccountsApart(t *testing.T) {
 	t.Run("A from B", func(t *testing.T) { f.t = t; f.leaks(a, b, ofA, ofB) })
 	t.Run("mt lists", func(t *testing.T) { f.t = t; f.mtLists(a, b) })
 	t.Run("membership", func(t *testing.T) { f.t = t; f.membership(a, b) })
+}
+
+// Two accounts sharing a project get that project from each other, and
+// nothing else: not the other projects, bot settings, runners, repository
+// paths, inbox or run logs (SPEC §7.6, 0.3.0).
+func TestSyncKeepsMembersToTheSharedProject(t *testing.T) {
+	f, a, b := newOwnershipFixture(t)
+	f.store.SetPingInterval(100 * time.Millisecond)
+	f.shared = f.share(a, b)
+	ofA, ofB := f.secretsOf(a), f.secretsOf(b)
+	for _, id := range []string{f.shared.repoA, f.shared.repoB} {
+		if !slices.Contains(ofA.ids["project_repos"], id) && !slices.Contains(ofB.ids["project_repos"], id) {
+			t.Fatalf("the shared project's path %s is not looked for", id)
+		}
+	}
+	t.Run("B from A", func(t *testing.T) { f.t = t; f.leaks(b, a, ofB, ofA) })
+	t.Run("A from B", func(t *testing.T) { f.t = t; f.leaks(a, b, ofA, ofB) })
+	t.Run("run logs", func(t *testing.T) {
+		f.t = t
+		for _, c := range []struct {
+			p        *party
+			own, not string
+		}{{a, f.shared.runA, f.shared.runB}, {b, f.shared.runB, f.shared.runA}} {
+			if status, out := f.send(c.p, viaPerson, http.MethodGet, "/api/runs/"+c.not+"/events", nil); status != http.StatusNotFound {
+				t.Errorf("%s reading the other's run log: %d %s", c.p.name, status, out)
+			}
+			if status, out := f.send(c.p, viaPerson, http.MethodGet, "/api/runs/"+c.own+"/events", nil); status != http.StatusOK {
+				t.Errorf("%s reading its own run log: %d %s", c.p.name, status, out)
+			}
+		}
+	})
 }
 
 // mtLists runs the built mt against the server: each account's project list,

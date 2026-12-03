@@ -67,6 +67,9 @@ const (
 
 type ownershipFixture struct {
 	*runnerFixture
+	// shared is a project the two accounts both work in, when set: their
+	// people and bots are in each other's view then (SPEC §7.6).
+	shared *sharedProject
 }
 
 func (f *ownershipFixture) send(p *party, cred credential, method, path string, body any) (int, string) {
@@ -177,7 +180,7 @@ func newOwnershipFixture(t *testing.T) (*ownershipFixture, *party, *party) {
 		}
 		api.RegisterPush(schema, push.New(conn, push.Config{Public: public, Private: private}, nil))
 	})
-	f := &ownershipFixture{rf}
+	f := &ownershipFixture{runnerFixture: rf}
 
 	a := &party{name: "A", id: mutate.SeedActorID, key: "AAA", person: f.human, bot: seedBot,
 		machine: machine{id: f.runnerID, token: f.token, state: f.state, tool: f.tool}}
@@ -355,6 +358,9 @@ type crossMutation struct {
 	// sent pointing at the other account's where it can, and must leave
 	// the other account's rows alone, whatever it answers.
 	own bool
+	// seen marks a request naming the other account's person or bot, whom
+	// a shared project shows: it is refused, but not as a missing row.
+	seen bool
 }
 
 // crossMutations are requests aimed at the other account's rows, by name.
@@ -368,10 +374,10 @@ func crossMutations(t *testing.T) []crossMutation {
 		{name: "issue.create", args: func(them, me *party) map[string]any {
 			return map[string]any{"id": id(), "project_id": me.project, "title": "끼어들기", "parent_id": them.issue}
 		}},
-		{name: "issue.create", args: func(them, me *party) map[string]any {
+		{name: "issue.create", seen: true, args: func(them, me *party) map[string]any {
 			return map[string]any{"id": id(), "project_id": me.project, "title": "끼어들기", "status": "todo", "assignee_id": them.bot}
 		}},
-		{name: "issue.create", args: func(them, me *party) map[string]any {
+		{name: "issue.create", seen: true, args: func(them, me *party) map[string]any {
 			return map[string]any{"id": id(), "project_id": me.project, "title": "끼어들기", "reviewer_id": them.id}
 		}},
 		{name: "issue.create", args: func(them, me *party) map[string]any {
@@ -380,7 +386,7 @@ func crossMutations(t *testing.T) []crossMutation {
 		{name: "issue.update", args: func(them, me *party) map[string]any {
 			return map[string]any{"id": them.issue, "patch": map[string]any{"title": "바꿈"}}
 		}},
-		{name: "issue.update", args: func(them, me *party) map[string]any {
+		{name: "issue.update", seen: true, args: func(them, me *party) map[string]any {
 			return map[string]any{"id": me.other, "patch": map[string]any{"assignee_id": them.bot, "status": "todo"}}
 		}},
 		{name: "issue.update", args: func(them, me *party) map[string]any {
@@ -476,6 +482,8 @@ type crossRequest struct {
 	method string
 	path   func(them, me *party) string
 	body   func(them, me *party) any
+	// seen is as in crossMutation.
+	seen bool
 }
 
 // crossRequests are the REST, attachment, runner, run log, token and push
@@ -488,36 +496,36 @@ func crossRequests(t *testing.T) []crossRequest {
 	none := func(*party, *party) any { return nil }
 	text := func(*party, *party) any { return map[string]string{"body": "끼어들기"} }
 	return []crossRequest{
-		{http.MethodGet, path("/api/v1/issues?project=%s", func(p *party) string { return p.key }), none},
-		{http.MethodGet, path("/api/v1/issues?assignee=%s", func(p *party) string { return p.bot }), none},
-		{http.MethodGet, path("/api/v1/issues?parent=%s", key), none},
-		{http.MethodGet, path("/api/v1/issues/%s", key), none},
-		{http.MethodPatch, path("/api/v1/issues/%s", key), func(*party, *party) any { return map[string]string{"title": "바꿈"} }},
-		{http.MethodPost, path("/api/v1/issues/%s/approve", key), none},
-		{http.MethodPost, path("/api/v1/issues/%s/rework", key), text},
-		{http.MethodPost, path("/api/v1/issues/%s/answer", key), text},
-		{http.MethodPost, path("/api/v1/issues/%s/comments", key), text},
+		{http.MethodGet, path("/api/v1/issues?project=%s", func(p *party) string { return p.key }), none, false},
+		{http.MethodGet, path("/api/v1/issues?assignee=%s", func(p *party) string { return p.bot }), none, true},
+		{http.MethodGet, path("/api/v1/issues?parent=%s", key), none, false},
+		{http.MethodGet, path("/api/v1/issues/%s", key), none, false},
+		{http.MethodPatch, path("/api/v1/issues/%s", key), func(*party, *party) any { return map[string]string{"title": "바꿈"} }, false},
+		{http.MethodPost, path("/api/v1/issues/%s/approve", key), none, false},
+		{http.MethodPost, path("/api/v1/issues/%s/rework", key), text, false},
+		{http.MethodPost, path("/api/v1/issues/%s/answer", key), text, false},
+		{http.MethodPost, path("/api/v1/issues/%s/comments", key), text, false},
 		{http.MethodPost, func(*party, *party) string { return "/api/v1/issues" }, func(them, _ *party) any {
 			return map[string]string{"project_id": them.key, "title": "끼어들기"}
-		}},
+		}, false},
 		{http.MethodPost, func(*party, *party) string { return "/api/v1/issues" }, func(them, me *party) any {
 			return map[string]string{"project_id": me.key, "title": "끼어들기", "assignee_id": them.bot}
-		}},
-		{http.MethodGet, path("/api/runs/%s/events", func(p *party) string { return p.run }), none},
-		{http.MethodGet, path("/api/attachments/%s/file", func(p *party) string { return p.attachment }), none},
-		{http.MethodPost, func(*party, *party) string { return "/api/attachments" }, func(them, _ *party) any { return pngFile(t, them.issue) }},
-		{http.MethodDelete, path("/api/runners/%s", func(p *party) string { return p.machine.id }), none},
-		{http.MethodPost, path("/api/runners/%s/detect-models", func(p *party) string { return p.machine.id }), none},
-		{http.MethodGet, path("/api/runners/%s/directories", func(p *party) string { return p.machine.id }), none},
-		{http.MethodGet, path("/api/projects/%s/github-origin", func(p *party) string { return p.project }), none},
+		}, true},
+		{http.MethodGet, path("/api/runs/%s/events", func(p *party) string { return p.run }), none, false},
+		{http.MethodGet, path("/api/attachments/%s/file", func(p *party) string { return p.attachment }), none, false},
+		{http.MethodPost, func(*party, *party) string { return "/api/attachments" }, func(them, _ *party) any { return pngFile(t, them.issue) }, false},
+		{http.MethodDelete, path("/api/runners/%s", func(p *party) string { return p.machine.id }), none, false},
+		{http.MethodPost, path("/api/runners/%s/detect-models", func(p *party) string { return p.machine.id }), none, false},
+		{http.MethodGet, path("/api/runners/%s/directories", func(p *party) string { return p.machine.id }), none, false},
+		{http.MethodGet, path("/api/projects/%s/github-origin", func(p *party) string { return p.project }), none, false},
 		{http.MethodPost, path("/api/notices/%s/terminal-input", func(p *party) string { return p.notice }), func(*party, *party) any {
 			return map[string]string{"key": "enter"}
-		}},
-		{http.MethodDelete, path("/api/tokens/%s", func(p *party) string { return p.tokenID }), none},
-		{http.MethodPost, func(*party, *party) string { return "/api/tokens" }, func(them, _ *party) any { return map[string]string{"actor_id": them.bot} }},
-		{http.MethodPost, func(*party, *party) string { return "/api/tokens" }, func(them, _ *party) any { return map[string]string{"actor_id": them.id} }},
-		{http.MethodPost, func(*party, *party) string { return "/api/push/status" }, func(them, _ *party) any { return map[string]string{"endpoint": them.endpoint} }},
-		{http.MethodPost, func(*party, *party) string { return "/api/push/unsubscribe" }, func(them, _ *party) any { return map[string]string{"endpoint": them.endpoint} }},
+		}, false},
+		{http.MethodDelete, path("/api/tokens/%s", func(p *party) string { return p.tokenID }), none, false},
+		{http.MethodPost, func(*party, *party) string { return "/api/tokens" }, func(them, _ *party) any { return map[string]string{"actor_id": them.bot} }, false},
+		{http.MethodPost, func(*party, *party) string { return "/api/tokens" }, func(them, _ *party) any { return map[string]string{"actor_id": them.id} }, false},
+		{http.MethodPost, func(*party, *party) string { return "/api/push/status" }, func(them, _ *party) any { return map[string]string{"endpoint": them.endpoint} }, false},
+		{http.MethodPost, func(*party, *party) string { return "/api/push/unsubscribe" }, func(them, _ *party) any { return map[string]string{"endpoint": them.endpoint} }, false},
 	}
 }
 
@@ -541,6 +549,12 @@ func (f *ownershipFixture) attack(me, them *party) {
 			if c.own {
 				continue
 			}
+			if c.seen && f.shared != nil {
+				if real.OK {
+					t.Errorf("%s by %s's %s at %s was taken", c.name, me.name, cred, them.name)
+				}
+				continue
+			}
 			ghostStatus, fake := f.apply(me, cred, c.name, c.args(nobody, me))
 			if real.OK || status != ghostStatus || real.Error != fake.Error {
 				t.Errorf("%s by %s's %s at %s: %d %+v; at a missing row: %d %+v", c.name, me.name, cred, them.name, status, real, ghostStatus, fake)
@@ -556,6 +570,14 @@ func (f *ownershipFixture) attack(me, them *party) {
 	for _, r := range crossRequests(t) {
 		for _, cred := range credentials {
 			status, out := f.send(me, cred, r.method, r.path(them, me), r.body(them, me))
+			if r.seen && f.shared != nil {
+				for _, id := range []string{them.project, them.issue, them.other, them.key + "-"} {
+					if status/100 == 2 && strings.Contains(out, id) {
+						t.Errorf("%s %s by %s's %s: %d %s", r.method, r.path(them, me), me.name, cred, status, out)
+					}
+				}
+				continue
+			}
 			ghostStatus, ghostOut := f.send(me, cred, r.method, r.path(nobody, me), r.body(nobody, me))
 			if status != ghostStatus || out != ghostOut || status/100 == 2 && !nothing(out) {
 				t.Errorf("%s %s by %s's %s: %d %s; at a missing row: %d %s", r.method, r.path(them, me), me.name, cred, status, out, ghostStatus, ghostOut)
@@ -679,20 +701,27 @@ func (f *ownershipFixture) mcpNothing(me, them, nobody *party) {
 	for _, c := range []struct {
 		tool string
 		args func(*party) map[string]any
+		seen bool
 	}{
-		{"get_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1"} }},
-		{"list_issues", func(p *party) map[string]any { return map[string]any{"project": p.key} }},
-		{"save_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "title": "바꿈"} }},
-		{"save_issue", func(p *party) map[string]any { return map[string]any{"project": p.key, "title": "끼어들기"} }},
+		{"get_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1"} }, false},
+		{"list_issues", func(p *party) map[string]any { return map[string]any{"project": p.key} }, false},
+		{"save_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "title": "바꿈"} }, false},
+		{"save_issue", func(p *party) map[string]any { return map[string]any{"project": p.key, "title": "끼어들기"} }, false},
 		{"save_issue", func(p *party) map[string]any {
 			return map[string]any{"project": me.key, "title": "끼어들기", "assignee": p.bot, "status": "todo"}
-		}},
-		{"create_comment", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "body": "끼어들기"} }},
-		{"approve_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1"} }},
-		{"request_rework", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "feedback": "다시"} }},
-		{"answer_question", func(p *party) map[string]any { return map[string]any{"key": p.key + "-3", "answer": "왼쪽"} }},
+		}, true},
+		{"create_comment", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "body": "끼어들기"} }, false},
+		{"approve_issue", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1"} }, false},
+		{"request_rework", func(p *party) map[string]any { return map[string]any{"key": p.key + "-1", "feedback": "다시"} }, false},
+		{"answer_question", func(p *party) map[string]any { return map[string]any{"key": p.key + "-3", "answer": "왼쪽"} }, false},
 	} {
 		got, gotErr := callTool(t, session, c.tool, c.args(them))
+		if c.seen && f.shared != nil {
+			if !gotErr {
+				t.Errorf("MCP %s by %s at %s was taken: %s", c.tool, me.name, them.name, got)
+			}
+			continue
+		}
 		want, wantErr := callTool(t, session, c.tool, c.args(nobody))
 		if got != want || gotErr != wantErr || (!gotErr && !nothing(got)) {
 			t.Errorf("MCP %s by %s at %s: %v %s; at a missing row: %v %s", c.tool, me.name, them.name, gotErr, got, wantErr, want)
@@ -716,6 +745,15 @@ func (f *ownershipFixture) mcpNothing(me, them, nobody *party) {
 // exist (SPEC §13, §13.4). The admin is no exception.
 func TestAccountsCannotReachEachOther(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
+	t.Run("B at A", func(t *testing.T) { f.t = t; f.attack(b, a) })
+	t.Run("A at B", func(t *testing.T) { f.t = t; f.attack(a, b) })
+}
+
+// Sharing one project opens that project only: the rest of each account's
+// rows are as far out of reach as before (SPEC §13.3, 0.3.0).
+func TestMembersReachOnlyTheSharedProject(t *testing.T) {
+	f, a, b := newOwnershipFixture(t)
+	f.shared = f.share(a, b)
 	t.Run("B at A", func(t *testing.T) { f.t = t; f.attack(b, a) })
 	t.Run("A at B", func(t *testing.T) { f.t = t; f.attack(a, b) })
 }
@@ -744,7 +782,7 @@ func (f *ownershipFixture) assignTo(p *party, title string) string {
 // A second account's runs go to its own runner only, never to the first
 // account's runner that is there all along (SPEC §8.4, §13.5).
 func TestRunsGoOnlyToTheirOwnersRunner(t *testing.T) {
-	f := &ownershipFixture{newRunnerFixture(t, "review")}
+	f := &ownershipFixture{runnerFixture: newRunnerFixture(t, "review")}
 	f.setRepo(gitRepo(t))
 	f.startRunner([]string{"claude"}, nil)
 	b := f.invited("B", "BBB")
@@ -798,7 +836,7 @@ func TestRunsGoOnlyToTheirOwnersRunner(t *testing.T) {
 // Each account has its own max_running and queue (SPEC §8.2): the first
 // account filling its slots does not hold back the second's bots.
 func TestRunSlotsAreCountedPerAccount(t *testing.T) {
-	f := &ownershipFixture{newRunnerFixture(t, "review")}
+	f := &ownershipFixture{runnerFixture: newRunnerFixture(t, "review")}
 	f.setRepo(gitRepo(t))
 	f.startRunner([]string{"claude"}, nil)
 	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 1})
