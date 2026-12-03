@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'reac
 import { Link } from '@tanstack/react-router'
 import { Check, Copy, Minus, Plus } from 'lucide-react'
 import { api } from './api'
+import { useMe } from './account'
 import { isBotOn } from './bot-runners'
 import { copyText } from './clipboard'
 import { Button } from './components/ui/button'
@@ -18,7 +19,7 @@ import { object, type Row } from './store/model'
 import { uuid7Time } from './store/run-events'
 import { useServerVersion } from './version'
 
-function CopyField({ label, value }: { label: string; value: string }) {
+export function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
   return <div className="secret-row">
     <code className="secret-value" aria-label={label}>{value}</code>
@@ -178,7 +179,9 @@ export function useTokenList(): TokenList {
 function CreateToken() {
   const actors = useRows('actors')
   const { reloadTokens } = useSettingsData()
-  const human = actors.find(actor => actor.kind === 'human')
+  // Other people's rows may be synced too; tokens are for this account and its bots.
+  const meId = useMe()?.id
+  const human = actors.find(actor => actor.id === meId) ?? actors.find(actor => actor.kind === 'human')
   const [open, setOpen] = useState(false)
   const [actor, setActor] = useState('')
   const [busy, setBusy] = useState(false)

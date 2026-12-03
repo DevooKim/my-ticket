@@ -14,6 +14,7 @@ import { ProjectList, ProjectSettings } from './project-settings'
 import { AccountSettings, ChangelogSettings, hashAreas, SettingsIndex, SettingsLayout } from './settings'
 import { phoneQuery } from './issue-ui'
 import { RunnerSettings, TokenSettings } from './settings-access'
+import { AccountsSettings } from './settings-accounts'
 import { BotSettings } from './settings-bots'
 import { LabelSettings } from './settings-labels'
 import { NotificationSettings } from './settings-push'
@@ -37,6 +38,9 @@ const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/pro
 const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectId', component: ProjectPage })
 const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', component: Bots })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
+// The app frame draws these two itself, logged in or not.
+const joinRoute = createRoute({ getParentRoute: () => rootRoute, path: '/join', component: () => null })
+const resetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/reset', component: () => null })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsLayout })
 const settingsIndexRoute = createRoute({
   getParentRoute: () => settingsRoute, path: '/', component: SettingsIndex,
@@ -65,6 +69,7 @@ const settingsRunnersRoute = createRoute({ getParentRoute: () => settingsRoute, 
 const settingsTokensRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'tokens', component: TokenSettings })
 const settingsNotificationsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'notifications', component: NotificationSettings })
 const settingsAccountRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account', component: AccountSettings })
+const settingsAccountsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'accounts', component: AccountsSettings })
 const settingsChangelogRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account/changelog', component: ChangelogSettings })
 // The old project settings address, /settings/<project id>.
 const legacyProjectSettingsRoute = createRoute({
@@ -72,8 +77,8 @@ const legacyProjectSettingsRoute = createRoute({
   beforeLoad: ({ params }) => { throw redirect({ to: '/settings/projects/$projectId', params, replace: true }) },
 })
 const settingsTree = settingsRoute.addChildren([settingsIndexRoute, settingsProjectsRoute, settingsProjectRoute, settingsBotsRoute, newBotRoute, botSettingsRoute, settingsLabelsRoute,
-  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
-const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsTree]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
+  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsAccountsRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, joinRoute, resetRoute, settingsTree]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -2,6 +2,7 @@ import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
 import { micromark } from 'micromark'
+import { withAccount } from './account'
 import { attachmentPath } from './attachments'
 import { Button } from './components/ui/button'
 import { ZoomImage } from './zoom-image'
@@ -14,7 +15,7 @@ const imageTag = /<img src="([^"]*)" alt="([^"]*)"((?: title="[^"]*")?) \/>/g
 // pixel for whoever wrote the ticket), so it shows as a link instead.
 function limitImages(html: string): string {
   return html.replace(imageTag, (_tag, src: string, alt: string, title: string) => {
-    if (attachmentPath.test(src)) return `<img src="${src}" alt="${alt}"${title} loading="lazy" decoding="async" tabindex="0">`
+    if (attachmentPath.test(src)) return `<img src="${withAccount(src)}" alt="${alt}"${title} loading="lazy" decoding="async" tabindex="0">`
     return src ? `<a href="${src}">${alt || src}</a>` : alt
   })
 }

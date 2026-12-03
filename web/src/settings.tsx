@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
-import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, Tag, User } from 'lucide-react'
+import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, Tag, User, Users } from 'lucide-react'
+import { api, ApiError } from './api'
+import { useMe } from './account'
+import { Sheet } from './issue-ui'
 import { Button } from './components/ui/button'
 import { Markdown } from './markdown'
 import { Confirm } from './confirm'
@@ -12,9 +15,10 @@ import { useTokenList } from './settings-access'
 import { AreaHead, Group, SettingsContext, useSettingsData } from './settings-ui'
 import { setupSteps, setupVisible, type SetupStep } from './settings-steps'
 import { store, useRows, useStore } from './store/hooks'
+import { rejectionText } from './store/model'
 import { appVersion, releases } from './version'
 
-type AreaPath = '/settings/projects' | '/settings/bots' | '/settings/labels' | '/settings/runners' | '/settings/tokens' | '/settings/notifications' | '/settings/account'
+type AreaPath = '/settings/projects' | '/settings/bots' | '/settings/labels' | '/settings/runners' | '/settings/tokens' | '/settings/notifications' | '/settings/account' | '/settings/accounts'
 type Area = { to: AreaPath; label: string; icon: typeof Folder }
 
 // The settings areas in three groups: what the workspace holds, what runs the bots, and this device (MY-66).
@@ -23,6 +27,14 @@ export const areaGroups: readonly { label: string; areas: readonly Area[] }[] = 
   { label: '실행', areas: [{ to: '/settings/runners', label: '러너', icon: Monitor }, { to: '/settings/tokens', label: 'API 토큰', icon: KeyRound }] },
   { label: '이 기기', areas: [{ to: '/settings/notifications', label: '알림', icon: Bell }, { to: '/settings/account', label: '계정', icon: User }] },
 ]
+
+// Only the admin manages the server's accounts (SPEC §10.2).
+const adminGroup = { label: '관리', areas: [{ to: '/settings/accounts', label: '계정 관리', icon: Users }] } as const
+
+function useAreaGroups() {
+  const admin = useMe()?.admin === true
+  return admin ? [...areaGroups, adminGroup] : areaGroups
+}
 
 // Old links (`#bots`, `#runners` …) on /settings name an area by its anchor.
 export const hashAreas: Readonly<Record<string, AreaPath>> = {
@@ -37,7 +49,7 @@ export function settingsTitle(pathname: string, projects: readonly { id: string;
   if (pathname.replace(/\/+$/, '') === changelogPath) return '변경 내용'
   const project = /^\/settings\/projects\/([^/]+)/.exec(pathname)
   if (project) return projects.find(item => item.id === project[1])?.name ?? '프로젝트'
-  return areaGroups.flatMap(group => group.areas).find(area => pathname === area.to || pathname.startsWith(`${area.to}/`))?.label ?? '설정'
+  return [...areaGroups, adminGroup].flatMap(group => group.areas).find(area => pathname === area.to || pathname.startsWith(`${area.to}/`))?.label ?? '설정'
 }
 
 // Counts in the desktop list and the current value on the phone list.
@@ -50,6 +62,7 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
   const now = useNow()
   const phone = usePhone()
   const group = runnerGroup(runners, now)
+  const me = useMe()
   return {
     '/settings/projects': projects.length,
     '/settings/bots': bots.length,
@@ -59,7 +72,8 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
       : runners.length,
     '/settings/tokens': tokens?.length,
     '/settings/notifications': phone && push.state.kind !== 'loading' ? push.state.kind === 'ready' && push.state.on ? '켜짐' : '꺼짐' : undefined,
-    '/settings/account': undefined,
+    '/settings/account': phone ? me?.login ?? undefined : undefined,
+    '/settings/accounts': undefined,
   }
 }
 
@@ -91,7 +105,7 @@ function BackLink({ pathname }: { pathname: string }) {
 function SettingsNav() {
   const values = useAreaValues()
   return <nav className="settings-nav" aria-label="설정">
-    {areaGroups.map(group => <div key={group.label} className="grid gap-0.5">
+    {useAreaGroups().map(group => <div key={group.label} className="grid gap-0.5">
       <h2>{group.label}</h2>
       {group.areas.map(({ to, label, icon: Icon }) => <Link key={to} to={to}><Icon />{label}{values[to] !== undefined && <span className="side-count">{values[to]}</span>}</Link>)}
     </div>)}
@@ -103,7 +117,7 @@ export function SettingsIndex() {
   const values = useAreaValues()
   return <div className="settings-stack">
     <SetupList />
-    {areaGroups.map(group => <Group key={group.label} title={group.label}>
+    {useAreaGroups().map(group => <Group key={group.label} title={group.label}>
       {group.areas.map(({ to, label, icon: Icon }) => <Link key={to} to={to} className="set-row set-link"><Icon /><span className="set-grow">{label}</span>
         {values[to] !== undefined && <span className="set-value">{values[to]}</span>}<ChevronRight className="text-faint" /></Link>)}
     </Group>)}
@@ -132,11 +146,68 @@ export function SetupList({ className = '' }: { className?: string }) {
   </Group>
 }
 
+function ChangePassword() {
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const change = (next: boolean) => {
+    setOpen(next)
+    if (!next) setError(undefined)
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api('POST', '/api/me/password', { current: String(form.get('current') ?? ''), password: String(form.get('password') ?? '') })
+      change(false)
+      store.notify('비밀번호를 변경했습니다.', true)
+    } catch (err) {
+      setError(err instanceof ApiError && err.reason ? rejectionText(err.reason) : '서버가 거절했습니다')
+    }
+    setBusy(false)
+  }
+  return <Sheet title="비밀번호 변경" open={open} onOpenChange={change}
+    trigger={<Button type="button" variant="outline" className="mobile-control">비밀번호 변경</Button>}>
+    <form className="grid gap-3" onSubmit={submit}>
+      <label className="set-field">지금 비밀번호<input className="field" name="current" type="password" autoComplete="current-password" required /></label>
+      <label className="set-field">새 비밀번호 · 8자 이상<input className="field" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" className="mobile-control" onClick={() => change(false)}>취소</Button>
+        <Button type="submit" className="mobile-control" disabled={busy}>변경</Button>
+      </div>
+    </form>
+  </Sheet>
+}
+
+// The login is fixed once chosen; the name is a synced actor row, changed with account.update.
+function AccountGroup() {
+  const me = useMe()
+  const actor = useRows('actors').find(item => item.id === me?.id)
+  const saved = typeof actor?.name === 'string' ? actor.name : me?.name ?? ''
+  const [name, setName] = useState<string>()
+  const value = name ?? saved
+  const dirty = name !== undefined && name.trim() !== saved && name.trim() !== ''
+  if (!me) return null
+  return <Group title="계정" dirty={dirty} onSave={async () => {
+    if (await store.request('account.update', { name: value.trim() })) setName(undefined)
+  }}>
+    <div className="set-row"><span className="set-grow">아이디</span><span className="set-value font-mono">{me.login}</span></div>
+    <div className="set-fields">
+      <label className="set-field">이름<input className="field" value={value} maxLength={40} autoComplete="name" onChange={event => setName(event.target.value)} /></label>
+    </div>
+    <div className="set-row set-divide"><span className="set-grow">비밀번호 변경</span><ChangePassword /></div>
+  </Group>
+}
+
 export function AccountSettings() {
   const { pending, online } = useStore()
   const [busy, setBusy] = useState(false)
   return <div className="settings-stack">
     <AreaHead title="계정" />
+    <AccountGroup />
     <Group>
       <div className="set-row">
         <div className="set-grow"><span>로그아웃</span><span className="set-sub">이 기기에 받아 둔 데이터를 지웁니다.</span>

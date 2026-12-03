@@ -1,3 +1,4 @@
+import { accountHeaders, currentAccount, meStore, readMe, setCurrentAccount, withAccount, type Me } from '../account'
 import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
 import {
   applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
@@ -28,7 +29,8 @@ async function json(path: string, signal: AbortSignal, body?: { mutations: Mutat
   const response = await fetch(path, {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    headers: { ...accountHeaders(), ...(body && { 'Content-Type': 'application/json' }) },
+    ...(body && { method: 'POST', body: JSON.stringify(body) }),
   })
   if (response.status === 401) throw new LoginRequired()
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -165,7 +167,7 @@ export class LocalStore {
         this.base = base
         this.publish({ ready: true }, true)
       }
-      const url = new URL(`/api/sync/ws?since=${this.lastSeq}`, location.href)
+      const url = new URL(withAccount(`/api/sync/ws?since=${this.lastSeq}`), location.href)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new WebSocket(url)
       this.ws = ws
@@ -342,7 +344,7 @@ export class LocalStore {
       return
     }
     try {
-      const response = await fetch('/api/logout', { method: 'POST' })
+      const response = await fetch('/api/logout', { method: 'POST', headers: accountHeaders() })
       if (!response.ok) throw new Error('Logout failed')
     } catch {
       this.publish({ toast: '로그아웃 실패' })
@@ -359,11 +361,32 @@ export class LocalStore {
   }
 }
 
-export async function login(password: string) {
+export type SignIn = { me: Me } | { status: number; reason: string }
+
+// POST /api/login {login, password}. The first account logs in with an empty login until it chooses one.
+export async function login(name: string, password: string): Promise<SignIn> {
   const response = await fetch('/api/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: name, password }),
   })
-  if (!response.ok) return false
+  if (!response.ok) return { status: response.status, reason: (await response.text().catch(() => '')).trim() }
+  const me = readMe(await response.json())
+  if (!me) return { status: 500, reason: '' }
+  await enterAccount(me)
+  return { me }
+}
+
+// After a login or a new account this browser acts for that account. The data it holds belongs to the
+// account it used before, so a different account starts from an empty device store.
+export async function enterAccount(me: Me) {
+  const previous = currentAccount()
+  setCurrentAccount(me.id)
+  meStore.set(me)
   localStorage.removeItem(lockKey)
-  return true
+  if (previous === undefined || previous === me.id) return
+  clearRecent()
+  try {
+    await deleteCache()
+  } catch {
+    // A blocked delete leaves the old rows until the next sync replaces them.
+  }
 }

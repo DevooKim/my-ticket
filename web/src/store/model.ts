@@ -235,6 +235,20 @@ const rejections = new Map([
   ['assignment overrides require a bot', '모델과 Effort는 봇에만 지정할 수 있습니다'],
   ['cannot override a fixed bot model or effort', '봇에 정해진 모델과 Effort는 바꿀 수 없습니다'],
   ['github_repo is required to merge on GitHub', 'GitHub 저장소를 입력하세요'],
+  // Accounts (0.2.0) and project members (0.3.0), SPEC §10.6.
+  ['login is already in use', '이미 있는 아이디'],
+  ['invalid login', '아이디는 영문 소문자, 숫자, - 2~31자입니다'],
+  ['password too short', '비밀번호는 8자 이상입니다'],
+  ['password too long', '값이 올바르지 않습니다'],
+  ['wrong password', '비밀번호가 맞지 않습니다'],
+  ['too many attempts', '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.'],
+  ['link is invalid or expired', '링크가 만료되었거나 이미 사용되었습니다.'],
+  ['account not found', '계정을 찾을 수 없습니다'],
+  ['assignee must be a member or your bot', '멤버나 내 봇에게만 할당할 수 있습니다'],
+  ['already a member', '이미 멤버입니다'],
+  ['the owner cannot leave', '소유자는 나갈 수 없습니다. 먼저 소유자를 넘기세요'],
+  ['projects with members merge through GitHub', '멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요'],
+  ['label belongs to another project', '다른 프로젝트의 라벨입니다'],
 ])
 
 // A toast is a failure unless its patch says it only informs, so a failure after an info toast is not drawn as one.
@@ -243,13 +257,17 @@ export function toastPatch<T extends { toast?: string; toastInfo?: boolean }>(ne
 }
 
 export function rejectionText(error: string): string {
+  const known = rejections.get(error)
+  if (known) return known
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
+  if (error.startsWith('only the project owner can')) return '소유자만 할 수 있습니다'
+  if (error.startsWith("only the bot's owner can")) return '봇 주인만 할 수 있습니다'
   if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
   if (error.startsWith('invalid ')) return '값이 올바르지 않습니다'
   if (error.startsWith('sub-issue bot runs on another runner')) return '하위 이슈는 상위 이슈 담당 봇과 같은 러너의 봇에게만 맡길 수 있습니다'
   if (error.startsWith('runner has no ADE: ')) return `러너에 ADE 없음: ${error.slice('runner has no ADE: '.length).split(' ')[0] ?? ''}`
   // Unknown reasons are server text that was never meant for the screen.
-  return rejections.get(error) ?? (error.endsWith(' not found') ? '대상을 찾을 수 없습니다' : '서버가 거절했습니다')
+  return error.endsWith(' not found') ? '대상을 찾을 수 없습니다' : '서버가 거절했습니다'
 }
 
 export function issueNumber(issue: Issue, project?: Project) {

@@ -1,3 +1,5 @@
+import { accountHeaders } from './account'
+
 export const attachmentTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 export const attachmentAccept = attachmentTypes.join(',')
 export const maxAttachmentBytes = 10 * 1024 * 1024
@@ -39,7 +41,7 @@ export async function uploadImage(issueId: string, file: File, online = navigato
   if (id) body.set('id', id)
   let response: Response
   try {
-    response = await fetch('/api/attachments', { method: 'POST', body })
+    response = await fetch('/api/attachments', { method: 'POST', body, headers: accountHeaders() })
   } catch {
     return { error: navigator.onLine ? uploadErrors.failed : uploadErrors.offline }
   }

@@ -3,7 +3,9 @@ import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { Bot, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
-import { ConnectionStatus, Login, MutationToast, UpdatePrompt } from './session-ui'
+import { ChooseLogin, JoinPage, Login, ResetPage } from './account-pages'
+import { loadMe, useMe } from './account'
+import { ConnectionStatus, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName } from './issue-ui'
 import { QuickCreate } from './quick-create'
 import { useAppBadge } from './push'
@@ -62,8 +64,17 @@ export function App() {
   }, [ready])
   // Before the first sync the list is empty, which would wipe the badge a push just set.
   useAppBadge(ready ? count : undefined)
+  const me = useMe()
+  // Read again on every reconnect: the login and the admin flag change outside this tab.
+  useEffect(() => {
+    if (!loginRequired && online) void loadMe().catch(() => {})
+  }, [loginRequired, online])
 
+  // Invite and reset links open whether or not this browser is logged in.
+  if (pathname === '/join') return <><JoinPage /><MutationToast /></>
+  if (pathname === '/reset') return <><ResetPage /><MutationToast /></>
   if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
+  if (me?.login === null) return <><ChooseLogin me={me} /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
       <Link className="wordmark" to="/"><Mark />my-ticket</Link>

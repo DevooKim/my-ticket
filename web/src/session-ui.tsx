@@ -1,40 +1,9 @@
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { X } from 'lucide-react'
 import { Button } from './components/ui/button'
-import { Mark } from './glyphs'
-import { login } from './store/client'
 import { store, useStore } from './store/hooks'
 import { checkForUpdate, reopenWithUpdate, useUpdateReady } from './pwa'
 import { appVersion, refreshServerVersion, useServerVersion, versionNotice } from './version'
-
-export function Login() {
-  const [error, setError] = useState(false)
-  const [busy, setBusy] = useState(false)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true)
-    setError(false)
-    try {
-      if (await login(String(new FormData(event.currentTarget).get('password')))) {
-        location.reload()
-        return
-      }
-    } catch {
-      // Keep the form available if the network is down.
-    }
-    setBusy(false)
-    setError(true)
-  }
-  return <main className="login-layout"><div className="glass-panel login-panel">
-    <div className="wordmark"><Mark />my-ticket</div>
-    <h1 className="text-xl font-medium">로그인</h1>
-    <form className="grid gap-4" onSubmit={submit}>
-      <label className="grid gap-2">비밀번호<input className="field" name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <p role="alert" className="text-destructive">로그인 실패</p>}
-      <Button type="submit" size="lg" className="justify-self-end" disabled={busy}>로그인</Button>
-    </form>
-  </div></main>
-}
 
 function subscribeNetwork(listener: () => void) {
   window.addEventListener('online', listener)

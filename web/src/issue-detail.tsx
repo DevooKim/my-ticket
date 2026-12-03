@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
 import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
+import { useMe } from './account'
 import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
 import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useBotPlaces, useLabelLinks } from './issue-list'
@@ -176,7 +177,8 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
   const comments = useComments(issue.id)
   const activities = useActivities(issue.id)
   // Offline comments carry no author until the server fills it in; only the human writes from the web.
-  const human = actors.find(actor => actor.kind === 'human')
+  const meId = useMe()?.id
+  const human = actors.find(actor => actor.id === meId) ?? actors.find(actor => actor.kind === 'human')
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   const name = (id: string) => String(actorMap.get(id)?.name ?? id)
   const runs = useIssueRuns(issue.id)
