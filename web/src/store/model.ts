@@ -35,9 +35,10 @@ export function makeRows(data: Partial<Record<Table, Row[]>> = {}): Rows {
   return rows
 }
 
-// mySetting is the account's row of a setting. Until sync keeps to one
-// account (MY-84) other accounts' settings arrive too; a row without an
-// account is one kept from before settings had owners.
+// mySetting is the account's row of a setting. Sync sends only the
+// account's own settings (SPEC §7.6); the check stays for rows a device kept
+// from before, and a row without an account is one from before settings had
+// owners.
 export function mySetting(settings: readonly Row[], key: string, account: string | null | undefined): Row | undefined {
   return settings.find(row => row.key === key && live(row) && row.account_id != null && (account == null || row.account_id === account))
 }
@@ -201,6 +202,21 @@ export function settle(pending: Map<string, Pending>, accepted: Map<string, numb
       pending.delete(id)
     }
   }
+}
+
+// rebase starts the device over from a bootstrap (SPEC §7.4, §7.7): its rows become the bootstrap's, so a row
+// the account no longer sees is gone. Requests the server applied at or before the bootstrap's seq leave the outbox
+// (their own change may never arrive, as for a project the account deleted); the rest stay to be sent. It answers
+// the new rows and the requests that left.
+export function rebase(rows: Partial<Record<Table, Row[]>>, seq: number, pending: Map<string, Pending>, accepted: Map<string, number>) {
+  const settled = [...accepted].filter(([, through]) => through <= seq).map(([id]) => id)
+  settle(pending, accepted, seq)
+  return { base: makeRows(rows), settled }
+}
+
+// A sync socket message that is not a change: resync says the account's view changed and the device must start over.
+export function isResync(data: unknown) {
+  return object(data) && data.t === 'resync'
 }
 
 export type Relation = Row & { readonly id: string; readonly issue_id: string; readonly other_id: string; readonly type: 'blocks' | 'related' }

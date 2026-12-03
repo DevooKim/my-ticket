@@ -1,7 +1,7 @@
 import { accountHeaders, currentAccount, meStore, readMe, setCurrentAccount, withAccount, type Me } from '../account'
-import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, saveBootstrap, saveChanges } from './cache'
+import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
 import {
-  applyChanges, makeRows, object, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
+  applyChanges, isResync, makeRows, object, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
 import { leavePush } from '../push'
@@ -160,8 +160,10 @@ export class LocalStore {
       if (this.lastSeq === undefined) {
         const { seq, rows } = bootstrap(await json('/api/sync/bootstrap', signal))
         if (signal.aborted) return
-        const base = makeRows(rows)
         await saveBootstrap(this.db, seq, rows)
+        if (signal.aborted) return
+        const { base, settled } = rebase(rows, seq, this.outbox, this.accepted)
+        await removeOutbox(this.db, settled)
         if (signal.aborted) return
         this.lastSeq = seq
         this.base = base
@@ -186,6 +188,8 @@ export class LocalStore {
       silence.touch()
       const inbox: Change[] = []
       let batch: ReturnType<typeof setTimeout> | undefined
+      // Set once the server said resync: this socket's later frames and its close are no longer acted on.
+      let resyncing = false
       ws.onopen = () => {
         if (signal.aborted) return
         opened = true
@@ -195,10 +199,21 @@ export class LocalStore {
         void this.flush()
       }
       ws.onmessage = (event: MessageEvent<string>) => {
-        if (signal.aborted) return
+        if (signal.aborted || resyncing) return
         silence.touch()
         try {
           const data: unknown = JSON.parse(event.data)
+          if (isResync(data)) {
+            resyncing = true
+            clearTimeout(batch)
+            inbox.length = 0
+            silence.stop()
+            if (this.ws === ws) this.ws = undefined
+            this.runEvents.socketClosed()
+            ws.close()
+            void this.write(() => this.resync()).catch(() => {})
+            return
+          }
           this.runEvents.message(data)
           const change = readChange(data)
           if (!change) return
@@ -216,7 +231,7 @@ export class LocalStore {
       }
       ws.onclose = () => {
         silence.stop()
-        if (signal.aborted) return
+        if (signal.aborted || resyncing) return
         this.runEvents.socketClosed()
         this.reconnect()
         // Browsers do not expose the HTTP status of a failed WebSocket handshake.
@@ -228,6 +243,21 @@ export class LocalStore {
       if (error instanceof LoginRequired) this.stop(true)
       else this.reconnect()
     }
+  }
+
+  // The account's view changed (SPEC §7.7): drop the rows and the cursor, keep the outbox, and connect again, which
+  // starts with a bootstrap. The rows on screen stay until the bootstrap replaces them.
+  private async resync() {
+    if (!this.db) return
+    try {
+      await resetRows(this.db)
+    } catch {
+      // The rows left behind are replaced when the bootstrap is saved.
+    }
+    if (this.session.signal.aborted) return
+    this.lastSeq = undefined
+    this.delay = 1000
+    void this.connect()
   }
 
   private write(operation: () => Promise<void>) {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, issueNumber, issueRef, live, makeRows, openBlockers, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -195,4 +195,32 @@ test('repository paths keep or drop trust results like the server, and a trust r
   expect(replay(base, [set('plain', '/work/b')]).project_repos.get('repo')).toMatchObject({ trust: null, trust_request: null })
   expect(replay(base, [pending('again', 'project.repo.trust', { id: 'repo' })]).project_repos.get('repo')).toMatchObject({ trust: trusted, trust_request: 'again' })
   expect(replay(makeRows(), [set('new', '/work/c', true)]).project_repos.get('other')).toMatchObject({ path: '/work/c', trust: null, trust_request: 'new' })
+})
+
+test('a resync drops the rows of a deleted project and keeps what waits to be sent (SPEC §7.7)', () => {
+  const gone = { id: 'gone', name: '지운 프로젝트', key: 'OLD', deleted_at: null }
+  const kept = { id: 'project', name: '웹 앱', key: 'WEB', deleted_at: null }
+  const old = { ...issue, id: 'old', project_id: 'gone' }
+  const comment = { id: 'comment', issue_id: 'old', body: '지운 프로젝트의 댓글' }
+  const before = makeRows({ projects: [gone, kept], issues: [old, issue], comments: [comment] })
+  expect(before.projects.has('gone')).toBe(true)
+  expect(isResync({ t: 'resync' })).toBe(true)
+  expect(isResync({ t: 'ping' })).toBe(false)
+  expect(isResync({ t: 'change', seq: 1 })).toBe(false)
+
+  // The delete itself was accepted at seq 9; its change never arrives, since the project is out of view.
+  const outbox = new Map([
+    ['delete', pending('delete', 'project.delete', { id: 'gone' })],
+    ['edit', pending('edit', 'issue.update', { id: issue.id, patch: { title: '보낼 것' } })],
+  ])
+  const accepted = new Map([['delete', 9]])
+  const { base, settled } = rebase({ projects: [kept], issues: [issue] }, 12, outbox, accepted)
+  expect(settled).toEqual(['delete'])
+  expect([...outbox.keys()]).toEqual(['edit'])
+  expect(accepted.size).toBe(0)
+  const rows = replay(base, outbox.values())
+  expect(rows.projects.has('gone')).toBe(false)
+  expect(rows.issues.has('old')).toBe(false)
+  expect(rows.comments.size).toBe(0)
+  expect(rows.issues.get(issue.id)?.title).toBe('보낼 것')
 })

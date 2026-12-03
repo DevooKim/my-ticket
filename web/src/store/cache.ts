@@ -80,6 +80,14 @@ export function removeOutbox(db: IDBDatabase, ids: string[]) {
   return committed(tx)
 }
 
+// resetRows drops the rows and the cursor for a resync (SPEC §7.7). Requests waiting to be sent stay.
+export function resetRows(db: IDBDatabase) {
+  const tx = db.transaction([...tables, 'meta'], 'readwrite')
+  for (const table of tables) tx.objectStore(table).clear()
+  tx.objectStore('meta').delete(cursor)
+  return committed(tx)
+}
+
 export function saveBootstrap(db: IDBDatabase, seq: number, rows: Partial<Record<Table, Row[]>>) {
   const tx = db.transaction([...tables, 'meta'], 'readwrite')
   const meta = tx.objectStore('meta')
