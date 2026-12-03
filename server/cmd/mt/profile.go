@@ -435,8 +435,14 @@ func (c *cli) pick(flag string) (picked, error) {
 	return f.pickProfile(flag, os.Getenv("MT_PROFILE"), cwd, c.homeDir())
 }
 
+// load is the default profile alone: no flag, MT_PROFILE or folder rule. mt
+// runner uses it until MY-87 gives that command its own --profile.
 func (c *cli) load() (config, error) {
-	p, err := c.pick("")
+	f, err := c.readProfiles()
+	if err != nil {
+		return config{}, err
+	}
+	p, err := f.pickProfile("", "", "", c.homeDir())
 	return p.Config, err
 }
 

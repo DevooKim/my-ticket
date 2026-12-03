@@ -74,30 +74,111 @@ func listed(t *testing.T, c *cli, out *bytes.Buffer, args ...string) string {
 
 // Every existing command keeps working on a file written before profiles.
 func TestOldConfigShapeStillWorks(t *testing.T) {
-	server, seen := who(t, "old")
-	c, out := profileCLI(t)
+	var mu sync.Mutex
+	auth := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sync/bootstrap":
+			_, _ = w.Write([]byte(`{"rows":{"projects":[{"id":"p1","key":"OLD","name":"Old","deleted_at":null}],"runners":[{"id":"r1","name":"mac","deleted_at":null}],"bots":[],"actors":[],"notices":[],"issues":[]}}`))
+		case "/api/mutations":
+			_, _ = w.Write([]byte(`{"results":[{"ok":true}]}`))
+		case "/api/runners":
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"id":"r1","name":"mac","token":"minted-token"}`))
+		case "/api/runner":
+			_, _ = w.Write([]byte(`{"id":"r1","name":"mac"}`))
+		default:
+			_, _ = w.Write([]byte(`{"key":"OLD-1","title":"t","status":"todo","body":"b"}`))
+		}
+	}))
+	defer server.Close()
+	c, out := runnerCLI(t, server)
+	t.Setenv("MT_PROFILE", "")
 	writeConfig(t, c, "url = \""+server.URL+"\"\ntoken = \"old-token\"\n")
-	for _, args := range [][]string{{"issue", "list"}, {"issue", "show", "OLD-1"}, {"comment", "OLD-1", "hi"}, {"bot", "list"}, {"project", "list"}, {"inbox"}} {
-		out.Reset()
-		if err := c.run(context.Background(), args); err != nil && !strings.Contains(err.Error(), "decode") {
-			t.Fatalf("%v: %v", args, err)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"issue", "list"}, {"issue", "show", "OLD-1"}, {"issue", "create", "--project", "OLD", "--title", "t"},
+		{"issue", "update", "OLD-1", "--status", "todo"}, {"comment", "OLD-1", "hi"},
+		{"bot", "list"}, {"project", "list"}, {"inbox"},
+		{"approve", "OLD-1"}, {"rework", "OLD-1", "again"}, {"answer", "OLD-1", "yes"},
+		{"project", "repo", "set", "OLD", t.TempDir(), "--runner", "mac"},
+		{"runner", "register", "--tool", "fake", "--name", "mac"},
+	} {
+		for _, extra := range [][]string{nil, {"--json"}} {
+			out.Reset()
+			if err := c.run(ctx, append(append([]string{}, args...), extra...)); err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
 		}
 	}
-	for _, token := range seen() {
-		if token != "Bearer old-token" {
-			t.Fatalf("token %q", token)
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auth) < 12 {
+		t.Fatalf("requests: %v", auth)
 	}
-	if len(seen()) == 0 {
-		t.Fatal("no request reached the server")
+	for call, token := range auth {
+		want := "Bearer old-token"
+		if call == "GET /api/runner" {
+			want = "Bearer minted-token" // the runner checks the token it just minted
+		}
+		if token != want {
+			t.Errorf("%s used %q", call, token)
+		}
 	}
 	// The file is not rewritten by reading it.
 	if got := readFile(t, c.configPath); !strings.HasPrefix(got, "url = ") {
 		t.Fatalf("file changed: %q", got)
 	}
 	out.Reset()
-	if err := c.run(context.Background(), []string{"profile", "list"}); err != nil || !strings.Contains(out.String(), "default  127.0.0.1:") || !strings.Contains(out.String(), "[기본]") {
+	if err := c.run(ctx, []string{"profile", "list"}); err != nil || !strings.Contains(out.String(), "default  127.0.0.1:") || !strings.Contains(out.String(), "[기본]") {
 		t.Fatalf("list: %v %q", err, out.String())
+	}
+}
+
+// mt runner keeps using the default login until MY-87 gives it --profile:
+// MT_PROFILE and folder rules are for the board commands.
+func TestRunnerRegisterUsesTheDefaultLogin(t *testing.T) {
+	var mu sync.Mutex
+	var minted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/runners":
+			minted = append(minted, r.Header.Get("Authorization"))
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"id":"r1","name":"mac","token":"minted-token"}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"r1","name":"mac"}`))
+		}
+	}))
+	defer server.Close()
+	c, _ := runnerCLI(t, server)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"login", "--profile", "main", "--url", server.URL, "--token", "main-token"},
+		{"login", "--profile", "other", "--url", "https://other.example.test", "--token", "other-token"},
+		{"profile", "dir", t.TempDir(), "other"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	f, err := c.readProfiles()
+	if err != nil || len(f.Dirs) != 1 {
+		t.Fatalf("%v %+v", err, f)
+	}
+	t.Chdir(f.Dirs[0].Path)
+	t.Setenv("MT_PROFILE", "other")
+	if err := c.run(ctx, []string{"runner", "register", "--tool", "fake", "--name", "mac"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(minted) != 1 || minted[0] != "Bearer main-token" {
+		t.Fatalf("minted with %q", minted)
 	}
 }
 
