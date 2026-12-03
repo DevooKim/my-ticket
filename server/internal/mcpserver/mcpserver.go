@@ -18,6 +18,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"my-ticket/server/internal/auth"
 )
 
 // TokenActor returns the actor of a token, or an error for a token that may not be used.
@@ -121,6 +123,7 @@ func (t tools) call(ctx context.Context, req *mcp.CallToolRequest, method, path 
 	// chi reuses a route context it finds on the request; the one from the
 	// /mcp request would route this call by the wrong path and method.
 	ctx = context.WithValue(ctx, chi.RouteCtxKey, (*chi.Context)(nil))
+	ctx = auth.WithMCPCall(ctx)
 	r, err := http.NewRequestWithContext(ctx, method, path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)

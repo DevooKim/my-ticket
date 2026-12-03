@@ -375,8 +375,8 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 	redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {o.BaseURL(r)}})
 }
 
-// Token exchanges an authorization code for an API token of the person.
-// The token does not expire; it is removed like any other token, in settings.
+// Token exchanges an authorization code for an MCP-scoped API token of the
+// person. The token does not expire; it is removed like any other, in settings.
 func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 	if publicCORS(w, r, "POST") {
 		return
@@ -421,7 +421,22 @@ func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusOK, map[string]string{"access_token": token, "token_type": "Bearer"})
 }
 
-// issuePersonToken makes an API token for the person, the one human actor.
+// ScopeMCP marks a token issued to an MCP client. /api accepts it only for
+// calls the MCP tools make in process, so a connected service gets the tools
+// and nothing else: not projects, settings, tokens or runners.
+const ScopeMCP = "mcp"
+
+type mcpCallKey struct{}
+
+// WithMCPCall marks an in-process API call made by an MCP tool. Only code in
+// this process can set it; a request from outside never carries it.
+func WithMCPCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpCallKey{}, true)
+}
+
+func mcpCall(ctx context.Context) bool { ok, _ := ctx.Value(mcpCallKey{}).(bool); return ok }
+
+// issuePersonToken makes an MCP-scoped API token for the person, the one human actor.
 func (a *Auth) issuePersonToken(ctx context.Context) (string, error) {
 	value, err := secret()
 	if err != nil {
@@ -431,8 +446,8 @@ func (a *Auth) issuePersonToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	result, err := a.db.ExecContext(ctx, `INSERT INTO api_tokens(id, hash, actor_id)
-		SELECT ?, ?, id FROM actors WHERE kind='human' AND deleted_at IS NULL ORDER BY id LIMIT 1`, id.String(), a.hash(value))
+	result, err := a.db.ExecContext(ctx, `INSERT INTO api_tokens(id, hash, actor_id, scope)
+		SELECT ?, ?, id, ? FROM actors WHERE kind='human' AND deleted_at IS NULL ORDER BY id LIMIT 1`, id.String(), a.hash(value), ScopeMCP)
 	if err != nil {
 		return "", err
 	}
