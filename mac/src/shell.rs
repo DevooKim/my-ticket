@@ -1,84 +1,141 @@
-//! Menu bar item, global hotkey and system notifications.
-//! GPUI 0.2.2 has none of these, so they come from crates that talk to AppKit/Carbon.
+//! Menu bar item, global hotkey and system notifications. GPUI 0.2.2 has none
+//! of these, so they come from crates that talk to AppKit and Carbon (MY-31).
+
+use std::sync::Arc;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use mtcore::model::text;
+use mtcore::notify::Note;
+use mtcore::view::{kind_label, InboxItem};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use crate::Event;
+use crate::app::AppEvent;
+
+/// The bundle id `make mac-app` writes into Info.plist. Notifications are only
+/// posted from inside that bundle: a bare binary would borrow another app's
+/// id (MY-31 did, and the Terminal's permission request was left behind).
+pub const BUNDLE_ID: &str = "local.my-ticket.mac";
+
+const MENU_ITEMS: usize = 10;
 
 /// Both handles must stay alive on the main thread or the OS drops them.
 pub struct Shell {
     tray: Option<TrayIcon>,
     _hotkeys: Option<GlobalHotKeyManager>,
+    shown: Vec<String>,
 }
 
 impl Shell {
     /// Call on the main thread after AppKit has started (inside GPUI's run closure).
-    pub fn new(tx: async_channel::Sender<Event>, initial_count: i64) -> Self {
-        let hotkeys = register_hotkey(tx.clone());
-        let tray = build_tray(tx, initial_count);
+    pub fn new(events: async_channel::Sender<AppEvent>) -> Self {
+        let hotkeys = register_hotkey(events.clone());
+        let tray = build_tray(events);
         Self {
             tray,
             _hotkeys: hotkeys,
+            shown: vec!["-".into()],
         }
     }
 
-    pub fn set_count(&self, count: i64) {
-        if let Some(tray) = &self.tray {
-            tray.set_title(Some(count.to_string()));
+    /// The count beside the icon and the inbox list under it (SPEC §12).
+    pub fn update(&mut self, items: &[InboxItem]) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let lines: Vec<String> = items
+            .iter()
+            .take(MENU_ITEMS)
+            .map(|i| {
+                format!(
+                    "{} · {}  {}",
+                    kind_label(i.kind()),
+                    i.key,
+                    text(&i.issue, "title")
+                )
+            })
+            .chain(std::iter::once(items.len().to_string()))
+            .collect();
+        if lines == self.shown {
+            return;
         }
-    }
-
-    /// Reads the status item's on-screen frame back from AppKit (proof it exists).
-    pub fn log_rect(&self, label: &str) {
-        match self.tray.as_ref().map(|t| t.rect()) {
-            Some(Some(rect)) => eprintln!(
-                "[mt] tray rect {label}: x={} y={} w={} h={}",
-                rect.position.x, rect.position.y, rect.size.width, rect.size.height
-            ),
-            _ => eprintln!("[mt] tray rect {label}: unavailable"),
-        }
+        self.shown = lines;
+        eprintln!("[mt] menu bar count={}", items.len());
+        tray.set_title(if items.is_empty() {
+            None
+        } else {
+            Some(items.len().to_string())
+        });
+        tray.set_menu(Some(Box::new(inbox_menu(items))));
     }
 }
 
-fn register_hotkey(tx: async_channel::Sender<Event>) -> Option<GlobalHotKeyManager> {
-    let manager = match GlobalHotKeyManager::new() {
-        Ok(manager) => manager,
-        Err(err) => {
-            eprintln!("[mt] hotkey manager failed: {err}");
-            return None;
-        }
-    };
-    // Rare chord so the spike does not steal a key the user already uses.
+fn inbox_menu(items: &[InboxItem]) -> Menu {
+    let menu = Menu::new();
+    if items.is_empty() {
+        let _ = menu.append(&MenuItem::new("확인할 것이 없습니다", false, None));
+    }
+    for item in items.iter().take(MENU_ITEMS) {
+        let label = format!(
+            "{} · {}  {}",
+            kind_label(item.kind()),
+            item.key,
+            text(&item.issue, "title")
+        );
+        let _ = menu.append(&MenuItem::with_id(
+            format!("notice:{}", item.id()),
+            truncate(&label, 60),
+            true,
+            None,
+        ));
+    }
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::with_id("open", "확인함", true, None));
+    let _ = menu.append(&MenuItem::with_id("quit", "my-ticket 종료", true, None));
+    menu
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        text.to_string()
+    } else {
+        chars[..max - 1].iter().collect::<String>() + "…"
+    }
+}
+
+fn register_hotkey(events: async_channel::Sender<AppEvent>) -> Option<GlobalHotKeyManager> {
+    let manager = GlobalHotKeyManager::new()
+        .map_err(|err| eprintln!("[mt] hotkey manager failed: {err}"))
+        .ok()?;
+    // ⌃⌥⌘J: a chord no common app uses, so it does not take a key away.
     let hotkey = HotKey::new(
         Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META),
         Code::KeyJ,
     );
-    match manager.register(hotkey) {
-        Ok(()) => eprintln!("[mt] hotkey registered ctrl+opt+cmd+J id={}", hotkey.id()),
-        Err(err) => {
-            eprintln!("[mt] hotkey register failed: {err}");
-            return None;
-        }
+    if let Err(err) = manager.register(hotkey) {
+        eprintln!("[mt] hotkey register failed: {err}");
+        return None;
     }
+    eprintln!("[mt] hotkey registered ctrl+opt+cmd+J");
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.state == HotKeyState::Pressed {
-            eprintln!("[mt] hotkey pressed at={}", crate::now_ms());
-            let _ = tx.try_send(Event::Hotkey);
+            let _ = events.try_send(AppEvent::Hotkey);
         }
     }));
     Some(manager)
 }
 
-fn build_tray(tx: async_channel::Sender<Event>, count: i64) -> Option<TrayIcon> {
-    // 18x18 filled dot; template mode lets macOS tint it for light/dark bars.
+fn build_tray(events: async_channel::Sender<AppEvent>) -> Option<TrayIcon> {
+    // An 18px ring; template mode lets macOS tint it for light and dark bars.
     let size = 18u32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
             let (dx, dy) = (x as f32 - 8.5, y as f32 - 8.5);
-            let alpha = if dx * dx + dy * dy <= 7.0 * 7.0 {
+            let d = (dx * dx + dy * dy).sqrt();
+            let alpha = if (4.5..=7.5).contains(&d) || d <= 2.0 {
                 255
             } else {
                 0
@@ -87,21 +144,27 @@ fn build_tray(tx: async_channel::Sender<Event>, count: i64) -> Option<TrayIcon> 
         }
     }
     let icon = Icon::from_rgba(rgba, size, size).ok()?;
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        if matches!(event, TrayIconEvent::Click { .. }) {
-            let _ = tx.try_send(Event::TrayClick);
-        }
-    }));
+    let handler: tray_icon::menu::MenuEventHandler = Arc::new(move |event: MenuEvent| {
+        let id = event.id.0.as_str();
+        let message = match id {
+            "open" => AppEvent::OpenInbox(None),
+            "quit" => AppEvent::Quit,
+            _ => match id.strip_prefix("notice:") {
+                Some(notice) => AppEvent::OpenInbox(Some(notice.to_string())),
+                None => return,
+            },
+        };
+        let _ = events.try_send(message);
+    });
+    MenuEvent::set_event_handler(Some(handler));
     match TrayIconBuilder::new()
         .with_icon_templated(icon)
-        .with_title(count.to_string())
         .with_tooltip("my-ticket")
+        .with_menu(Box::new(inbox_menu(&[])))
+        .with_menu_on_left_click(true)
         .build()
     {
-        Ok(tray) => {
-            eprintln!("[mt] tray icon created title={count}");
-            Some(tray)
-        }
+        Ok(tray) => Some(tray),
         Err(err) => {
             eprintln!("[mt] tray icon failed: {err}");
             None
@@ -109,23 +172,45 @@ fn build_tray(tx: async_channel::Sender<Event>, count: i64) -> Option<TrayIcon> 
     }
 }
 
-/// Posts a system notification off the main thread; the crate can block on AppKit.
-/// Needs the bundle id of the app that owns the notification. A bare binary has none,
-/// and borrowing another app's id changes that app's notification settings, so without
-/// `MT_NOTIFY_BUNDLE` (set by the packaged .app) nothing is sent.
-pub fn notify(title: &str, body: &str) {
-    let Ok(bundle) = std::env::var("MT_NOTIFY_BUNDLE") else {
-        eprintln!("[mt] notification skipped: MT_NOTIFY_BUNDLE is not set");
+/// The running app's bundle id, from Info.plist. None for a bare binary.
+pub fn bundle_id() -> Option<String> {
+    use objc2_foundation::NSBundle;
+    let bundle = NSBundle::mainBundle();
+    bundle.bundleIdentifier().map(|id| id.to_string())
+}
+
+/// Whether this process may post notifications: only the packaged app with
+/// its own bundle id, and never when `MT_NO_NOTIFY` is set (tests).
+pub fn can_notify() -> bool {
+    std::env::var_os("MT_NO_NOTIFY").is_none() && bundle_id().as_deref() == Some(BUNDLE_ID)
+}
+
+/// Posts one notification; a click opens its issue (SPEC §11).
+pub fn post(note: Note, events: async_channel::Sender<AppEvent>) {
+    if !can_notify() {
+        eprintln!(
+            "[mt] notification not posted outside the app bundle: {}",
+            note.title
+        );
         return;
-    };
-    let (title, body) = (title.to_string(), body.to_string());
+    }
+    // The crate blocks until the notification is clicked or dismissed.
     std::thread::spawn(move || {
         // Without this the crate looks the app up through AppleScript, which can block on a dialog.
-        if let Err(err) = mac_notification_sys::set_application(&bundle) {
+        if let Err(err) = mac_notification_sys::set_application(BUNDLE_ID) {
             eprintln!("[mt] notification set_application failed: {err}");
+            return;
         }
-        match mac_notification_sys::send_notification(&title, None, &body, None) {
-            Ok(response) => eprintln!("[mt] notification sent: {response:?}"),
+        let response = mac_notification_sys::Notification::new()
+            .title(&note.title)
+            .message(&note.body)
+            .wait_for_click(true)
+            .send();
+        match response {
+            Ok(mac_notification_sys::NotificationResponse::Click) => {
+                let _ = events.send_blocking(AppEvent::OpenIssue(note.issue_id));
+            }
+            Ok(_) => {}
             Err(err) => eprintln!("[mt] notification failed: {err}"),
         }
     });
