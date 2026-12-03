@@ -583,7 +583,11 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(!alive(pid), "never two runners");
-        wait_for(&statuses, |s| *s == Status::Launchd);
+        let until = Instant::now() + Duration::from_secs(5);
+        while statuses.lock().unwrap().last() != Some(&Status::Launchd) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(statuses.lock().unwrap().last(), Some(&Status::Launchd));
         assert!(!statuses
             .lock()
             .unwrap()
