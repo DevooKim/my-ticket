@@ -108,6 +108,19 @@ pub fn actors(rows: &Rows) -> Vec<Value> {
     list
 }
 
+/// An actor as the assignee picker lists it. Picking a bot picks the machine
+/// it runs on, so with two runners or more a bot carries its runner's name.
+pub fn assignee_label(rows: &Rows, actor: &Value) -> String {
+    let name = text(actor, "name").to_string();
+    if rows.live("runners").nth(1).is_none() {
+        return name;
+    }
+    rows.live_get("bots", text(actor, "id"))
+        .and_then(|bot| rows.live_get("runners", text(bot, "runner_id")))
+        .map(|runner| format!("{name} · {}", text(runner, "name")))
+        .unwrap_or(name)
+}
+
 /// Projects that are not archived, by name.
 pub fn projects(rows: &Rows) -> Vec<Value> {
     let mut list: Vec<Value> = rows
@@ -744,5 +757,37 @@ mod tests {
         );
         assert!(req::create_issue(" ", "p1", "todo", None).is_none());
         assert!(req::create_issue("x", "", "todo", None).is_none());
+    }
+
+    #[test]
+    fn assignee_names_the_runner_only_when_there_are_two() {
+        let mut snapshot = json!({
+            "actors": [
+                {"id": "me", "kind": "human", "name": "나"},
+                {"id": "b1", "kind": "bot", "name": "claude-opus"},
+                {"id": "b2", "kind": "bot", "name": "server-opus"}
+            ],
+            "bots": [
+                {"actor_id": "b1", "runner_id": "mac"},
+                {"actor_id": "b2", "runner_id": "home"}
+            ],
+            "runners": [{"id": "mac", "name": "mac"}]
+        });
+        let labels = |snapshot: &Value| {
+            let rows = Rows::from_snapshot(snapshot);
+            actors(&rows)
+                .iter()
+                .map(|a| assignee_label(&rows, a))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&snapshot), ["나", "claude-opus", "server-opus"]);
+        snapshot["runners"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "home", "name": "home"}));
+        assert_eq!(
+            labels(&snapshot),
+            ["나", "claude-opus · mac", "server-opus · home"]
+        );
     }
 }

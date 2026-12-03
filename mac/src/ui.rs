@@ -973,7 +973,7 @@ impl Root {
                     .chain(view::actors(rows).iter().map(|a| {
                         (
                             text(a, "id").to_string(),
-                            text(a, "name").to_string(),
+                            view::assignee_label(rows, a),
                             text(a, "kind") == "bot",
                         )
                     }))

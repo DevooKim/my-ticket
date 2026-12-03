@@ -128,7 +128,7 @@ impl Render for QuickEntry {
                 .chain(
                     view::actors(&rows)
                         .iter()
-                        .map(|a| (text(a, "id").to_string(), text(a, "name").to_string())),
+                        .map(|a| (text(a, "id").to_string(), view::assignee_label(&rows, a))),
                 )
                 .collect(),
             Some(Picker::Status) => view::STATUSES
