@@ -31,16 +31,26 @@ export function useBotPlaces() {
   return useMemo(() => botPlaces(bots, runners), [bots, runners])
 }
 export const labelChoices = (labels: readonly Row[]): Choice[] => labels.map(label => ({ id: String(label.id), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
+// Each project has its own labels, often with the same names, so the filter
+// picks a name and matches it in every project (SPEC §10.2).
+export const labelNameChoices = (labels: readonly Row[]): Choice[] => {
+  const seen = new Map<string, Row>()
+  for (const label of labels) if (!seen.has(String(label.name))) seen.set(String(label.name), label)
+  return [...seen.values()].map(label => ({ id: String(label.name), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
+}
 export const updateIssue = (issue: Issue, fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
+
+const noLabels: Choice[] = []
 
 type Filters = { project: string; actor: string; label: string; priority: string }
 const noFilters: Filters = { project: '*', actor: '*', label: '*', priority: '*' }
 
-export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined) {
+// labels are the issue's label links by label id; names gives each label's name.
+export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined, names: ReadonlyMap<string, string>) {
   return (filters.project === '*' || issue.project_id === filters.project)
     && (filters.actor === '*' || String(issue.assignee_id ?? '') === filters.actor)
     && (filters.priority === '*' || String(issue.priority ?? 0) === filters.priority)
-    && (filters.label === '*' || (filters.label === '' ? !labels?.size : labels?.has(filters.label) === true))
+    && (filters.label === '*' || (filters.label === '' ? !labels?.size : [...(labels?.keys() ?? [])].some(id => names.get(id) === filters.label)))
 }
 
 export function useLabelLinks() {
@@ -124,7 +134,15 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
   const places = useBotPlaces()
   const actorOptions = useMemo(() => actorChoices(actors, places), [actors, places])
-  const labelOptions = useMemo(() => labelChoices(labels), [labels])
+  const labelNames = useMemo(() => new Map(labels.map(label => [String(label.id), String(label.name)])), [labels])
+  const labelsByProject = useMemo(() => {
+    const byProject = new Map<string, Choice[]>()
+    for (const label of labels) {
+      const project = String(label.project_id)
+      byProject.set(project, [...(byProject.get(project) ?? []), ...labelChoices([label])])
+    }
+    return byProject
+  }, [labels])
   const subIssues = useMemo(() => {
     const counts = new Map<string, SubIssues>()
     for (const issue of issues) {
@@ -149,7 +167,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const listedProjects = useMemo(() => projects.filter(project => project.archived_at == null || issues.some(issue => issue.project_id === project.id)), [issues, projects])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
   const filtered = useMemo(() => sorted.filter(issue => (!projectId || issue.project_id === projectId)
-    && matchesFilters(issue, filters, labelLinks.get(issue.id))), [filters, labelLinks, projectId, sorted])
+    && matchesFilters(issue, filters, labelLinks.get(issue.id), labelNames)), [filters, labelLinks, labelNames, projectId, sorted])
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1)
   const current = Math.min(page, lastPage)
   const key = (issue: Issue) => grouping === 'status' ? issue.status : issue.project_id
@@ -175,7 +193,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         <div className="flex flex-wrap items-center gap-2 py-2">
           {!projectId && control('project', '프로젝트', projectChoices(listedProjects), <Folder />)}
           {control('actor', '담당자', actorOptions, <CircleUserRound />)}
-          {control('label', '라벨', [unlabelled, ...labelOptions], <Tag />)}
+          {control('label', '라벨', [unlabelled, ...labelNameChoices(labels.filter(label => label.project_id === (projectId ?? (filters.project === '*' ? label.project_id : filters.project))))], <Tag />)}
           {control('priority', '우선순위', priorityChoices, <Signal />)}
         </div>
         <Button variant="ghost" className="mobile-control" onClick={() => { setFilters(noFilters); setPage(0) }}>필터 초기화</Button>
@@ -189,7 +207,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelOptions} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelsByProject.get(issue.project_id) ?? noLabels} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}

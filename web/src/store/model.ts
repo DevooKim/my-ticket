@@ -1,5 +1,6 @@
+import { currentAccount } from '../account'
 export const tables = [
-  'actors', 'bots', 'projects', 'project_repos', 'issues', 'labels', 'issue_labels',
+  'actors', 'bots', 'projects', 'project_members', 'project_repos', 'issues', 'labels', 'issue_labels',
   'relations', 'comments', 'attachments', 'activities', 'runs', 'notices', 'runners', 'settings',
 ] as const
 
@@ -23,7 +24,7 @@ export type Change = { seq: number; entity: Table; id: string; op: 'put' | 'dele
 export type Result = { id: string; ok: true; seq?: number } | { id: string; ok: false; error: string }
 
 export function rowID(table: Table, row: Row): string {
-  const id = row[table === 'bots' ? 'actor_id' : table === 'settings' ? 'key' : 'id']
+  const id = row[table === 'bots' ? 'actor_id' : 'id']
   if (typeof id !== 'string') throw new Error('Missing row key')
   return id
 }
@@ -32,6 +33,17 @@ export function makeRows(data: Partial<Record<Table, Row[]>> = {}): Rows {
   const rows = {} as Rows
   for (const table of tables) rows[table] = new Map(data[table]?.map(row => [rowID(table, row), row]))
   return rows
+}
+
+// mySetting is the account's row of a setting. Until sync keeps to one
+// account (MY-84) other accounts' settings arrive too; a row without an
+// account is one kept from before settings had owners.
+export function mySetting(settings: readonly Row[], key: string, account: string | null | undefined): Row | undefined {
+  return settings.find(row => row.key === key && live(row) && row.account_id != null && (account == null || row.account_id === account))
+}
+
+export function mySettings(settings: readonly Row[], account: string | null | undefined): Row[] {
+  return settings.filter(row => live(row) && row.account_id != null && (account == null || row.account_id === account))
 }
 
 export function live(row: Row | undefined): boolean {
@@ -106,7 +118,11 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
   return replace(base, (put, view) => {
     for (const { request: { id: requestID, name, args }, at } of pending) {
       if (name === 'setting.set' && typeof args.key === 'string') {
-        put('settings', args.key, { key: args.key, value: args.value })
+        // Settings are the account's own and the server names a new one (SPEC §6.1).
+        const account = currentAccount() ?? null
+        const match = mySetting([...view('settings').values()], args.key, account)
+        const key = match ? rowID('settings', match) : requestID
+        put('settings', key, { ...match, id: key, account_id: match?.account_id ?? account, key: args.key, value: args.value, deleted_at: null })
         continue
       }
       if (name.startsWith('notice.') || name === 'issue.approve' || name === 'issue.rework' || name === 'run.answer' || name === 'run.retry') {
@@ -249,6 +265,8 @@ const rejections = new Map([
   ['the owner cannot leave', '소유자는 나갈 수 없습니다. 먼저 소유자를 넘기세요'],
   ['projects with members merge through GitHub', '멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요'],
   ['label belongs to another project', '다른 프로젝트의 라벨입니다'],
+  ['bot name is already in use', '이미 있는 이름'],
+  ["reviewer must be a member or a member's bot", '멤버나 멤버의 봇만 확인자가 될 수 있습니다'],
 ])
 
 // A toast is a failure unless its patch says it only informs, so a failure after an info toast is not drawn as one.
@@ -262,6 +280,7 @@ export function rejectionText(error: string): string {
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
   if (error.startsWith('only the project owner can')) return '소유자만 할 수 있습니다'
   if (error.startsWith("only the bot's owner can")) return '봇 주인만 할 수 있습니다'
+  if (error.startsWith('only the author can')) return '쓴 사람만 할 수 있습니다'
   if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
   if (error.startsWith('invalid ')) return '값이 올바르지 않습니다'
   if (error.startsWith('sub-issue bot runs on another runner')) return '하위 이슈는 상위 이슈 담당 봇과 같은 러너의 봇에게만 맡길 수 있습니다'

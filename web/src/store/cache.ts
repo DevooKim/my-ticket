@@ -17,13 +17,25 @@ function committed(tx: IDBTransaction): Promise<void> {
   })
 }
 
+// Version 2 (0.2.0): settings are kept by id, and project_members is new.
+// The rows of version 1 are dropped and loaded again; requests waiting to be
+// sent stay.
+const version = 2
+
 export async function openCache() {
-  const request = indexedDB.open(database, 1)
+  const request = indexedDB.open(database, version)
   request.onupgradeneeded = () => {
     const db = request.result
-    for (const table of tables) db.createObjectStore(table)
-    db.createObjectStore('meta')
-    db.createObjectStore('outbox', { autoIncrement: true }).createIndex('id', 'request.id', { unique: true })
+    const tx = request.transaction
+    for (const table of tables) {
+      if (!db.objectStoreNames.contains(table)) db.createObjectStore(table)
+      else tx?.objectStore(table).clear()
+    }
+    if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta')
+    else tx?.objectStore('meta').delete(cursor)
+    if (!db.objectStoreNames.contains('outbox')) {
+      db.createObjectStore('outbox', { autoIncrement: true }).createIndex('id', 'request.id', { unique: true })
+    }
   }
   return result(request)
 }

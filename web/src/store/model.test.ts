@@ -9,7 +9,7 @@ const pending = (id: string, name: string, args: Pending['request']['args']): Pe
 })
 
 test('apply server puts and tombstones without mutating the old snapshot', () => {
-  const base = makeRows({ issues: [issue], bots: [{ actor_id: 'bot' }], settings: [{ key: 'max_running', value: 2 }] })
+  const base = makeRows({ issues: [issue], bots: [{ actor_id: 'bot' }], settings: [{ id: 'setting', account_id: 'me', key: 'max_running', value: 2 }] })
   const rows = applyChanges(base, [
     { seq: 3, entity: 'issues', id: issue.id, op: 'put', row: { ...issue, title: '서버 수정' } },
     { seq: 4, entity: 'issues', id: issue.id, op: 'delete', row: { ...issue, title: '서버 수정', deleted_at: '2026-01-02' } },
@@ -18,8 +18,16 @@ test('apply server puts and tombstones without mutating the old snapshot', () =>
   expect(rows.issues.get(issue.id)?.title).toBe('서버 수정')
   expect(live(rows.issues.get(issue.id))).toBe(false)
   expect(rows.bots.get('bot')).toEqual({ actor_id: 'bot' })
-  expect(rows.settings.get('max_running')?.value).toBe(2)
+  expect(rows.settings.get('setting')?.value).toBe(2)
   expect(rows.settings).toBe(base.settings)
+})
+
+test('a setting changed offline lands on the account row, found by key (SPEC §6.1)', () => {
+  const base = makeRows({ settings: [{ id: 'setting', account_id: 'me', key: 'max_running', value: 2 }] })
+  const rows = replay(base, [pending('set', 'setting.set', { key: 'max_running', value: 4 }), pending('push', 'setting.set', { key: 'push_failed', value: false })])
+  expect(rows.settings.get('setting')).toMatchObject({ key: 'max_running', value: 4, account_id: 'me' })
+  expect(rows.settings.get('push')).toMatchObject({ key: 'push_failed', value: false })
+  expect(rows.settings.size).toBe(2)
 })
 
 test('replay offline create and edits in order, then preserve the assigned server number and unrelated fields', () => {

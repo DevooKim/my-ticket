@@ -7,7 +7,7 @@ import { BotSwitch, NewBotButton, RunnerTitle, botRoleName } from './settings-bo
 import { RunStateIcon, useNow } from './run-block'
 import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
 import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
-import { useBlockers, useRunLog, useRows } from './store/hooks'
+import { useBlockers, useMySettings, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
 
 const doing = new Set(['starting', 'running', 'waiting', 'waiting_children', 'finishing'])
@@ -74,7 +74,7 @@ export function Bots() {
   const bots = useRows('bots')
   const runners = useRows('runners')
   const blockers = useBlockers()
-  const settings = useRows('settings')
+  const settings = useMySettings()
   const now = useNow()
   const issueMap = useMemo(() => new Map(issues.map(issue => [issue.id, issue])), [issues])
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])

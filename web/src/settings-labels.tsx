@@ -1,11 +1,11 @@
 import { useState, type KeyboardEvent } from 'react'
 import { Confirm } from './confirm'
-import { Dot, colors } from './issue-ui'
+import { Dot, ProjectName, colors } from './issue-ui'
 import { AreaHead, Group, RowMenu } from './settings-ui'
 import { store, useRows } from './store/hooks'
-import { uuid7, type Row } from './store/model'
+import { uuid7, type Project, type Row } from './store/model'
 
-function NewLabel({ count }: { count: number }) {
+function NewLabel({ project, count }: { project: Project; count: number }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   // New labels take the colors in turn so a fresh list is not all one color.
@@ -14,12 +14,12 @@ function NewLabel({ count }: { count: number }) {
     const value = name.trim()
     if (!value || busy) return
     setBusy(true)
-    if (await store.request('label.create', { id: uuid7(), name: value, color })) setName('')
+    if (await store.request('label.create', { id: uuid7(), project_id: project.id, name: value, color })) setName('')
     setBusy(false)
   }
   return <div className="set-row">
     <Dot color={color} />
-    <input className="field set-grow set-inline" aria-label="새 라벨" placeholder="새 라벨 이름을 쓰고 Enter" autoComplete="off" value={name}
+    <input className="field set-grow set-inline" aria-label={`${project.name} 새 라벨`} placeholder="새 라벨 이름을 쓰고 Enter" autoComplete="off" value={name}
       onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void create() } }} />
   </div>
 }
@@ -57,13 +57,19 @@ function LabelRow({ label }: { label: Row }) {
   </div>
 }
 
+// Labels belong to a project (SPEC §10.2): one card per project, archived ones left out.
 export function LabelSettings() {
   const labels = useRows('labels')
+  const projects = useRows('projects').filter(project => project.archived_at == null) as Project[]
   return <div className="settings-stack">
     <AreaHead title="라벨" />
-    <Group>
-      <NewLabel count={labels.length} />
-      {labels.map(label => <LabelRow key={`${String(label.id)}:${String(label.name)}`} label={label} />)}
-    </Group>
+    {projects.map(project => {
+      const own = labels.filter(label => label.project_id === project.id)
+      return <Group key={project.id} title={<ProjectName project={project} />}>
+        <NewLabel project={project} count={own.length} />
+        {own.map(label => <LabelRow key={`${String(label.id)}:${String(label.name)}`} label={label} />)}
+      </Group>
+    })}
+    {projects.length === 0 && <Group><p className="set-row text-muted-foreground">프로젝트 없음</p></Group>}
   </div>
 }

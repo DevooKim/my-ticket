@@ -265,7 +265,8 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
       onSelect={id => { if (id !== issue.reviewer_id) update({ reviewer_id: id }) }} />,
     priority: <Picker key="priority" label="우선순위" className={className} choices={priorityChoices} selected={String(priority)}
       trigger={<><Signal />{priorities[priority]}</>} onSelect={id => { if (Number(id) !== priority) update({ priority: Number(id) }) }} />,
-    labels: <Picker key="labels" label="라벨" className={className} multiple choices={labelChoices(labels)} selected={[...(attached?.keys() ?? [])]}
+    // Only the issue's own project's labels (SPEC §10.2).
+    labels: <Picker key="labels" label="라벨" className={className} multiple choices={labelChoices(labels.filter(label => label.project_id === issue.project_id))} selected={[...(attached?.keys() ?? [])]}
       trigger={labelTrigger} onSelect={id => {
         const link = attached?.get(id)
         if (link) void store.request('label.detach', { id: link.id })

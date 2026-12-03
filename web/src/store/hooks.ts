@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { LocalStore } from './client'
-import { findIssue, live, openBlockers, type Comment, type Issue, type Project, type Relation, type Row, type Table } from './model'
+import { currentAccount } from '../account'
+import { findIssue, live, mySettings, openBlockers, type Comment, type Issue, type Project, type Relation, type Row, type Table } from './model'
 
 export const store = new LocalStore()
 
@@ -18,6 +19,13 @@ function useTable<T extends Table>(table: T) {
 export function useRows<T extends Table>(table: T) {
   const rows = useTable(table)
   return useMemo(() => Array.from(rows.values()).filter(live), [rows])
+}
+
+// The settings of the account this tab acts for (SPEC §6.1).
+export function useMySettings() {
+  const rows = useRows('settings')
+  const account = currentAccount()
+  return useMemo(() => mySettings(rows, account), [rows, account])
 }
 
 export function useIssue(id: string) {

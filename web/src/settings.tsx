@@ -57,7 +57,7 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
   const { push, tokens } = useSettingsData()
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const bots = useRows('bots')
-  const labels = useRows('labels')
+  const labels = useRows('labels').filter(label => projects.some(project => project.id === label.project_id))
   const runners = useRows('runners')
   const now = useNow()
   const phone = usePhone()

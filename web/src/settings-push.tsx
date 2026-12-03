@@ -1,7 +1,7 @@
 import { Switch } from '@base-ui/react/switch'
 import { pushKindOn, pushKinds } from './push'
 import { AreaHead, Group, useSettingsData } from './settings-ui'
-import { store, useRows } from './store/hooks'
+import { store, useMySettings } from './store/hooks'
 
 function SwitchRow({ label, note, checked, disabled, onChange }: { label: string; note?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return <label className="set-row switch-row">
@@ -18,7 +18,7 @@ const notes: Record<'unsupported' | 'server-off' | 'denied', string> = {
 
 // "This device" is a browser subscription; the kinds are server settings and reach every device (SPEC §11).
 export function NotificationSettings() {
-  const settings = useRows('settings')
+  const settings = useMySettings()
   const { push: { state, enable, disable } } = useSettingsData()
   const note = state.kind === 'unsupported' || state.kind === 'server-off' || state.kind === 'denied' ? notes[state.kind] : undefined
   return <div className="settings-stack">

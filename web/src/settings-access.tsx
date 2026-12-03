@@ -14,7 +14,7 @@ import { adeName, maxRunning, runnerState } from './runs'
 import { useNow } from './run-block'
 import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type Token, type TokenList } from './settings-ui'
 import { runnerLine, updateNeeded } from './settings-steps'
-import { store, useRows } from './store/hooks'
+import { store, useMySettings, useRows } from './store/hooks'
 import { object, type Row } from './store/model'
 import { uuid7Time } from './store/run-events'
 import { useServerVersion } from './version'
@@ -38,7 +38,7 @@ function readCreated(data: unknown): { id: string; token: string } | undefined {
 
 // Saved at once: the −/+ is the only way to change it, so there is nothing to undo before a save.
 function Concurrency() {
-  const current = maxRunning(useRows('settings'))
+  const current = maxRunning(useMySettings())
   const set = (value: number) => { void store.request('setting.set', { key: 'max_running', value }) }
   return <div className="set-row">
     <div className="set-grow"><span>동시 실행</span><span className="set-sub">한 번에 실행하는 봇 수</span></div>
