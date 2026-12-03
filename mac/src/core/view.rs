@@ -611,7 +611,10 @@ mod tests {
                 {"id": "n3", "type": "question", "issue_id": "i2", "run_id": "r2", "in_terminal": true,
                  "body": "터미널에서 확인 필요\n\nTrust this folder?", "created_at": "2026-12-03T10:14:00Z", "resolved_at": null},
                 {"id": "n4", "type": "review", "issue_id": "gone", "created_at": "2026-12-03T10:15:00Z", "resolved_at": null},
-                {"id": "n5", "type": "review", "issue_id": "i1", "created_at": "2026-12-03T10:16:00Z", "resolved_at": "2026-12-03T10:17:00Z"}
+                {"id": "n5", "type": "review", "issue_id": "i1", "created_at": "2026-12-03T10:16:00Z", "resolved_at": "2026-12-03T10:17:00Z"},
+                {"id": "n6", "type": "assigned", "issue_id": "i1", "actor_id": "u1", "created_at": "2026-12-03T10:18:00Z", "resolved_at": null},
+                {"id": "n7", "type": "mention", "issue_id": "i1", "actor_id": "u1", "body": "@minji 확인", "created_at": "2026-12-03T10:19:00Z", "resolved_at": null},
+                {"id": "n8", "type": "added", "issue_id": null, "project_id": "p1", "actor_id": "u1", "created_at": "2026-12-03T10:20:00Z", "resolved_at": null}
             ],
             "comments": [{"id": "m1", "issue_id": "i1", "body": "확인", "created_at": "2026-12-03T10:05:00Z"}],
             "activities": [{"id": "a1", "issue_id": "i1", "type": "status", "from_value": "todo", "to_value": "in_progress", "created_at": "2026-12-03T09:59:00Z"}]
