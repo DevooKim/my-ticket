@@ -324,6 +324,8 @@ const rejections = new Map([
   ["reviewer must be a member or a member's bot", '멤버나 멤버의 봇만 확인자가 될 수 있습니다'],
   ["the bot's owner reviews its issues", '담당이 봇이면 봇 주인이 확인자입니다'],
   ['too many member lookups', '시도가 너무 많습니다. 잠시 후 다시 시도하세요.'],
+  ["only the bot's owner can change the assignee during a run", '실행 중에는 봇 주인만 담당자를 바꿀 수 있습니다'],
+  ['cannot change the assignee while finishing', '머지 중에는 담당자를 바꿀 수 없습니다'],
 ])
 
 // A toast is a failure unless its patch says it only informs, so a failure after an info toast is not drawn as one.

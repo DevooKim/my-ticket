@@ -44,6 +44,7 @@ export function describeActivity(activity: Row, actorName: (id: string) => strin
     case 'status': return change('상태를', value => (value && statuses[value as keyof typeof statuses]) || value || '')
     case 'priority': return change('우선순위를', value => priorities[Number(value)] ?? value ?? '')
     case 'assignee_id': return change('담당자를', value => value ? actorName(value) : '담당자 없음')
+    case 'reviewer_id': return change('확인자를', value => value ? actorName(value) : '없음')
     case 'title': return change('제목을', value => value ?? '', '"')
     // Who changed what the bot reads stays; the text itself is in the description (SPEC §8.7).
     case 'description': return '설명을 고침'

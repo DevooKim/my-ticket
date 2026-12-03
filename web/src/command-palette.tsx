@@ -2,7 +2,8 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { useNavigate } from '@tanstack/react-router'
 import { Command } from 'cmdk'
-import { Bot, Check, CircleDot, Folder, Inbox, Plus, Search, Settings, Signal, User } from 'lucide-react'
+import { Bot, Check, CircleDot, Folder, Inbox, Lock, Plus, Search, Settings, Signal, User } from 'lucide-react'
+import { Confirm } from './confirm'
 import { assigneeChoices, priorityChoices, statusChoices, updateIssue, useBotPlaces } from './issue-list'
 import { ProjectName, StatusIcon, type Choice } from './issue-ui'
 import { shortcutList } from './keys'
@@ -10,6 +11,7 @@ import { readRecent } from './recent'
 import { currentAccount } from './account'
 import { profileName, selectProfile, useProfiles } from './profiles'
 import { ProfileDot } from './profile-switcher'
+import { assigneeLockReason, cancelEffects, isOpenRun, reassignConfirm, type ReassignPrompt } from './runs'
 import { buildIndex, search } from './search'
 import { select } from './selection'
 import type { PaletteMode } from './shortcuts'
@@ -17,6 +19,7 @@ import { useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue } from './store/model'
 
 type Props = { mode: PaletteMode; target?: string; onMode: (mode: PaletteMode) => void; onClose: () => void; onCreate: () => void; onHelp: () => void }
+type PendingConfirm = { issue: Issue; id: string; prompt: ReassignPrompt }
 
 const fold = (text: string) => text.normalize('NFC').toLowerCase()
 const maxIssues = 20
@@ -28,12 +31,13 @@ function Item({ value, onSelect, children, keys }: { value: string; onSelect: ()
 
 const propertyTitle = { status: '상태', assignee: '담당자', priority: '우선순위' } as const
 
-function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
+function Palette({ mode, target, onMode, onClose, onCreate, onHelp, onConfirmReassign }: Props & { onConfirmReassign: (next: PendingConfirm) => void }) {
   const navigate = useNavigate()
   const issues = useIssues()
   const projects = useRows('projects')
   const comments = useRows('comments')
   const actors = useRows('actors')
+  const runs = useRows('runs')
   const places = useBotPlaces()
   const members = useRows('project_members')
   const profiles = useProfiles()
@@ -62,6 +66,14 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
 
   if (mode !== 'root') {
     if (!issue) return null
+    const openRun = runs.find(run => run.issue_id === issue.id && isOpenRun(run))
+    const lockReason = mode === 'assignee' ? assigneeLockReason(openRun, actors, currentAccount()) : undefined
+    if (lockReason) {
+      return <div className="palette-locked">
+        <p className="palette-target"><span className="issue-key">{issueNumber(issue, projectMap.get(issue.project_id))}</span><span className="truncate">{issue.title}</span></p>
+        <p className="palette-locked-body"><Lock className="prop-lock-icon" aria-hidden /><span>{lockReason}</span></p>
+      </div>
+    }
     const choices: Record<typeof mode, { choices: readonly Choice[]; current: string; apply: (id: string) => Record<string, unknown> }> = {
       status: { choices: statusChoices, current: issue.status, apply: id => ({ status: id }) },
       assignee: { choices: assigneeChoices(actors, members, currentAccount() ?? '', issue.project_id, places), current: String(issue.assignee_id ?? ''), apply: id => ({ assignee_id: id || null }) },
@@ -75,7 +87,18 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
       <Command.List>
         <Command.Empty>검색 결과 없음</Command.Empty>
         {list.map(choice => <Item key={choice.id} value={`choice:${choice.id}`} onSelect={() => {
-          if (choice.id !== picked.current) updateIssue(issue, picked.apply(choice.id))
+          if (choice.id !== picked.current) {
+            if (mode === 'assignee' && openRun) {
+              const nextActor = choice.id ? actors.find(actor => actor.id === choice.id) : undefined
+              const childRuns = cancelEffects(issues, runs, issue.id).runs
+              const prompt = reassignConfirm(openRun, nextActor, actors, childRuns)
+              if (prompt) {
+                onConfirmReassign({ issue, id: choice.id, prompt })
+                return
+              }
+            }
+            updateIssue(issue, picked.apply(choice.id))
+          }
           onClose()
         }}>{choice.content ?? choice.label}{choice.id === picked.current && <Check className="ml-auto" />}</Item>)}
       </Command.List>
@@ -133,13 +156,22 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
 }
 
 export function CommandPalette(props: Props) {
+  const [confirming, setConfirming] = useState<PendingConfirm>()
+  if (confirming) {
+    return <Confirm open title={confirming.prompt.title} confirmLabel="바꾸기" confirmVariant="default"
+      onOpenChange={shown => { if (!shown) { setConfirming(undefined); props.onClose() } }}
+      onConfirm={() => { updateIssue(confirming.issue, { assignee_id: confirming.id || null }); setConfirming(undefined); props.onClose() }}>
+      <p className="text-muted-foreground">{confirming.prompt.body}</p>
+      {confirming.prompt.children && <p className="text-muted-foreground">{confirming.prompt.children}</p>}
+    </Confirm>
+  }
   return <Dialog.Root open onOpenChange={open => { if (!open) props.onClose() }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="sheet-scrim" />
       <Dialog.Viewport className="sheet-viewport palette-viewport">
         <Dialog.Popup className="solid-popup bg-popover palette-popup">
           <Dialog.Title className="sr-only">{props.mode === 'root' ? '명령 팔레트' : '속성 바꾸기'}</Dialog.Title>
-          <Palette key={props.mode} {...props} />
+          <Palette key={props.mode} {...props} onConfirmReassign={setConfirming} />
         </Dialog.Popup>
       </Dialog.Viewport>
     </Dialog.Portal>

@@ -585,6 +585,14 @@ pub fn describe_activity(rows: &Rows, activity: &Value) -> String {
             },
             "",
         ),
+        "reviewer_id" => change(
+            "확인자를",
+            &|v| match v {
+                Some(id) if !id.is_empty() => actor_name(rows, id),
+                _ => "없음".into(),
+            },
+            "",
+        ),
         "title" => change("제목을", &|v| v.unwrap_or("").to_string(), "\""),
         // Who changed what the bot reads, not the text (SPEC §8.7).
         "description" => "설명을 고침".into(),
@@ -757,7 +765,8 @@ mod tests {
                 {"id": "n5", "type": "review", "issue_id": "i1", "created_at": "2026-12-03T10:16:00Z", "resolved_at": "2026-12-03T10:17:00Z"},
                 {"id": "n6", "type": "assigned", "issue_id": "i1", "actor_id": "u1", "created_at": "2026-12-03T10:18:00Z", "resolved_at": null},
                 {"id": "n7", "type": "mention", "issue_id": "i1", "actor_id": "u1", "body": "@minji 확인", "created_at": "2026-12-03T10:19:00Z", "resolved_at": null},
-                {"id": "n8", "type": "added", "issue_id": null, "project_id": "p1", "actor_id": "u1", "created_at": "2026-12-03T10:20:00Z", "resolved_at": null}
+                {"id": "n8", "type": "added", "issue_id": null, "project_id": "p1", "actor_id": "u1", "created_at": "2026-12-03T10:20:00Z", "resolved_at": null},
+                {"id": "n9", "type": "canceled", "issue_id": "i1", "run_id": "r1", "actor_id": "u1", "body": "claude-opus", "created_at": "2026-12-03T10:21:00Z", "resolved_at": null}
             ],
             "comments": [{"id": "m1", "issue_id": "i1", "body": "확인", "created_at": "2026-12-03T10:05:00Z"}],
             "activities": [{"id": "a1", "issue_id": "i1", "type": "status", "from_value": "todo", "to_value": "in_progress", "created_at": "2026-12-03T09:59:00Z"}]

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowDown, ArrowUp, AtSign, Check, CornerDownLeft, FolderPlus, GitBranch, RotateCcw, UserRoundCheck } from 'lucide-react'
+import { ArrowDown, ArrowUp, AtSign, Check, CircleSlash, CornerDownLeft, FolderPlus, GitBranch, RotateCcw, UserRoundCheck } from 'lucide-react'
 import { api } from './api'
 import type { components } from './generated/api'
 import { Button } from './components/ui/button'
@@ -25,6 +25,7 @@ const kindLabels: Record<NoticeKind, string> = {
   assigned: '할당됨',
   mention: '멘션',
   added: '프로젝트에 추가됨',
+  canceled: '실행 취소됨',
 }
 
 export function Inbox() {
@@ -46,6 +47,7 @@ function NoticeGlyph({ type }: { type: NoticeKind }) {
   if (type === 'failed') return <FailGlyph />
   if (type === 'assigned') return <UserRoundCheck />
   if (type === 'mention') return <AtSign />
+  if (type === 'canceled') return <CircleSlash />
   return <FolderPlus />
 }
 

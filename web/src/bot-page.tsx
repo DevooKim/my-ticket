@@ -164,7 +164,7 @@ function EditBot({ bot, actor, actors, list }: { bot: Row; actor: Row; actors: r
           void store.request('bot.delete', { id: botId })
         }}
         trigger={<Button type="button" variant="destructive" size="lg" className="mobile-control justify-self-start">봇 삭제</Button>}>
-        <p className="text-muted-foreground"><span className="font-mono">{String(actor.name)}</span> · 이 봇의 실행은 취소됩니다</p>
+        <p className="text-muted-foreground"><span className="font-mono">{String(actor.name)}</span> · 이 봇의 실행은 취소되고, 끝나지 않은 이슈의 담당자는 나로 바뀝니다</p>
       </Confirm>
     </section>
   </div>

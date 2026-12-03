@@ -78,7 +78,7 @@ function RunnerRow({ runner, now }: { runner: Row; now: number }) {
     <RowMenu label={`${String(runner.name)} 메뉴`} items={[{ label: '삭제', destructive: true, onSelect: () => setConfirm(true) }]} />
     <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => void remove()}>
       <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · {bots.length > 0
-        ? `이 러너의 봇 ${bots.length}개도 삭제되고 그 봇의 실행은 취소됩니다`
+        ? `이 러너의 봇 ${bots.length}개도 삭제되고 그 봇의 실행은 취소되며, 끝나지 않은 이슈의 담당자는 나로 바뀝니다`
         : '이 러너에서 진행 중인 실행은 실패로 끝납니다'}</p>
     </Confirm>
   </div>

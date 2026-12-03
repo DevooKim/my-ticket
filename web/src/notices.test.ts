@@ -86,3 +86,14 @@ test('people notices (assigned, mention, added) format per SPEC §10.6 and added
     '민지 님이 나에게 할당',
   ])
 })
+
+test('canceled notice formats actor and bot name per SPEC §10.6', () => {
+  const items = inboxItems([
+    { id: 'n1', type: 'canceled', issue_id: 'i1', run_id: 'r1', actor_id: 'u3', body: 'sonnet', created_at: '2026-12-03T10:05:00Z', resolved_at: null },
+  ], [issue], [{ id: 'p1', name: '웹 앱', key: 'WEB' }], [
+    { id: 'u3', kind: 'human', name: '준호' },
+    { id: 'b2', kind: 'bot', name: 'sonnet' },
+  ], [{ ...run, bot_id: 'b2' }])
+  expect(items).toHaveLength(1)
+  expect(noticeSummary(items[0]!)).toBe('준호 님이 sonnet의 실행을 취소')
+})

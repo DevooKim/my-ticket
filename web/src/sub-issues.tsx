@@ -1,12 +1,15 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
+import { Lock, Plus } from 'lucide-react'
+import { currentAccount } from './account'
 import { Button } from './components/ui/button'
+import { Confirm } from './confirm'
 import { clearIfSent, useSaving } from './draft'
 import { ReviewActions, RetryButton } from './inbox'
 import { actorChoice, useBotPlaces } from './issue-list'
 import { ActorName, Picker, StatusIcon, statuses, type Choice } from './issue-ui'
 import { RunLine, RunMark, useLatestRuns } from './run-marks'
+import { assigneeLockReason, reassignConfirm, type ReassignPrompt } from './runs'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -71,11 +74,13 @@ function reassign(issue: Issue, assignee: string) {
   void store.request('issue.update', { id: issue.id, patch })
 }
 
-function ChildRow({ issue, project, run, assignee, blockers, botChoices }: {
-  issue: Issue; project?: Project; run?: Row; assignee?: Row; blockers: readonly string[]; botChoices: readonly Choice[]
+function ChildRow({ issue, project, run, assignee, actors, blockers, botChoices, onReassign }: {
+  issue: Issue; project?: Project; run?: Row; assignee?: Row; actors: readonly Row[]; blockers: readonly string[]; botChoices: readonly Choice[]
+  onReassign: (issue: Issue, run: Row | undefined, id: string) => void
 }) {
   const key = issueNumber(issue, project)
   const waiting = blockers.length > 0 && run === undefined
+  const lockReason = assigneeLockReason(run, actors, currentAccount())
   return <li className="child" data-run={run ? String(run.state) : undefined}>
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="child-link">
       <StatusIcon status={issue.status} /><span className="issue-key">{key}</span><span className="truncate" title={issue.title}>{issue.title}</span>
@@ -83,8 +88,12 @@ function ChildRow({ issue, project, run, assignee, blockers, botChoices }: {
       {run && <RunLine run={run} />}
     </Link>
     <div className="child-meta">
-      <Picker label="담당자" className="property-badge" choices={botChoices} selected={String(issue.assignee_id ?? '')}
-        trigger={<ActorName actor={assignee} />} onSelect={id => reassign(issue, id)} />
+      {lockReason
+        ? <button type="button" className="property-badge prop-locked-badge" title={lockReason} onClick={() => store.notify(lockReason, true)}>
+            <ActorName actor={assignee} /><Lock className="prop-lock-icon" aria-hidden />
+          </button>
+        : <Picker label="담당자" className="property-badge" choices={botChoices} selected={String(issue.assignee_id ?? '')}
+            trigger={<ActorName actor={assignee} />} onSelect={id => onReassign(issue, run, id)} />}
       {issue.status !== 'in_progress' && <span className="text-faint">{statuses[issue.status]}</span>}
       {waiting && <span className="text-faint">선행 이슈 {blockers.join(', ')}</span>}
       <ChildActions issue={issue} project={project} run={run} />
@@ -100,6 +109,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
   const places = useBotPlaces()
   const latest = useLatestRuns()
   const blockers = useBlockers()
+  const [confirming, setConfirming] = useState<{ issue: Issue; id: string; prompt: ReassignPrompt }>()
   const botChoices = useMemo<Choice[]>(() => {
     // Sub-issues go to workers: an orchestrator could not split them further (depth is one).
     const enabled = new Set(bots.filter(bot => bot.enabled !== false && bot.role !== 'orchestrator').map(bot => String(bot.actor_id)))
@@ -109,13 +119,26 @@ export function SubIssues({ issue }: { issue: Issue }) {
   const projectMap = new Map(projects.map(project => [project.id, project]))
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   const done = children.filter(item => item.status === 'done').length
+  const pickAssignee = (child: Issue, run: Row | undefined, id: string) => {
+    if (id === child.assignee_id) return
+    const nextActor = id ? actorMap.get(id) : undefined
+    const startsOnSwap = child.status === 'in_progress' || child.status === 'in_review'
+    const prompt = reassignConfirm(run, nextActor, actors, 0, startsOnSwap)
+    if (prompt) setConfirming({ issue: child, id, prompt })
+    else reassign(child, id)
+  }
   return <section className="sub-issues">
     {children.length > 0 && <>
       <h2 className="text-[13px] text-faint">하위 이슈 <span className="font-mono">{done}/{children.length}</span></h2>
       <ul className="child-tree">{children.map(item => <ChildRow key={item.id} issue={item} project={projectMap.get(item.project_id)} run={latest.get(item.id)}
-        assignee={actorMap.get(String(item.assignee_id))} botChoices={botChoices}
+        assignee={actorMap.get(String(item.assignee_id))} actors={actors} botChoices={botChoices} onReassign={pickAssignee}
         blockers={(blockers.get(item.id) ?? []).map(blocker => issueNumber(blocker, projectMap.get(blocker.project_id)))} />)}</ul>
     </>}
     <AddSubIssue parent={issue} />
+    {confirming && <Confirm open title={confirming.prompt.title} confirmLabel="바꾸기" confirmVariant="default"
+      onOpenChange={shown => { if (!shown) setConfirming(undefined) }}
+      onConfirm={() => reassign(confirming.issue, confirming.id)}>
+      <p className="text-muted-foreground">{confirming.prompt.body}</p>
+    </Confirm>}
   </section>
 }

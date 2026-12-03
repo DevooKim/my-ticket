@@ -1,11 +1,11 @@
 import { formatDuration, runSpec } from './runs'
 import type { Issue, Project, Row } from './store/model'
 
-export type NoticeKind = 'review' | 'question' | 'failed' | 'assigned' | 'mention' | 'added'
-export type PersonNoticeKind = 'assigned' | 'mention' | 'added'
+export type NoticeKind = 'review' | 'question' | 'failed' | 'assigned' | 'mention' | 'added' | 'canceled'
+export type PersonNoticeKind = 'assigned' | 'mention' | 'added' | 'canceled'
 
 export function isPersonNotice(type: NoticeKind): type is PersonNoticeKind {
-  return type === 'assigned' || type === 'mention' || type === 'added'
+  return type === 'assigned' || type === 'mention' || type === 'added' || type === 'canceled'
 }
 
 export type InboxItem = {
@@ -17,7 +17,7 @@ export type InboxItem = {
   actor?: Row
 }
 
-const kinds = new Set<string>(['review', 'question', 'failed', 'assigned', 'mention', 'added'])
+const kinds = new Set<string>(['review', 'question', 'failed', 'assigned', 'mention', 'added', 'canceled'])
 const time = (value: unknown) => typeof value === 'string' ? Date.parse(value) : Number.NaN
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
@@ -54,6 +54,13 @@ export function noticeSummary(item: InboxItem): string {
   if (item.notice.type === 'mention') {
     const body = text(item.notice.body)
     return actor && body ? `${actor}: ${body}` : body
+  }
+  if (item.notice.type === 'canceled') {
+    const bot = text(item.bot?.name) || text(item.notice.body)
+    if (actor && bot) return `${actor} 님이 ${bot}의 실행을 취소`
+    if (actor) return `${actor} 님이 실행을 취소`
+    if (bot) return `${bot}의 실행이 취소됨`
+    return '실행이 취소됨'
   }
   return text(item.notice.body) || text(item.run?.summary) || text(item.run?.error)
 }

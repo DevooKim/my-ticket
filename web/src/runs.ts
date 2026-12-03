@@ -144,3 +144,60 @@ export function ownerMustStart(issue: Row, assignee: Row | undefined, run: Row |
     && !(run && isOpenRun(run))
 }
 export const ownerMustStartText = '봇 주인이 시작해야 함'
+
+// Reason the assignee field is locked during an open run (SPEC §8.2, §10.6).
+export function assigneeLockReason(run: Row | undefined, actors: readonly Row[], me: string | undefined): string | undefined {
+  if (!run || !isOpenRun(run)) return undefined
+  if (run.state === 'finishing') return '머지 중에는 담당자를 바꿀 수 없습니다'
+  const bot = actors.find(actor => actor.id === run.bot_id)
+  if (typeof bot?.owner_id === 'string' && bot.owner_id !== '' && bot.owner_id !== me) {
+    return '실행 중에는 봇 주인만 담당자를 바꿀 수 있습니다'
+  }
+  return undefined
+}
+
+function hasFinalConsonant(word: string): boolean {
+  if (!word) return false
+  const last = word.charCodeAt(word.length - 1)
+  if (last >= 0xac00 && last <= 0xd7a3) return (last - 0xac00) % 28 !== 0
+  const ch = word[word.length - 1]?.toLowerCase() ?? ''
+  return 'lmnr013678ptkbdg'.includes(ch)
+}
+
+function particleToward(word: string): string {
+  if (!word) return '로'
+  const last = word.charCodeAt(word.length - 1)
+  if (last >= 0xac00 && last <= 0xd7a3) {
+    const batchim = (last - 0xac00) % 28
+    return batchim !== 0 && batchim !== 8 ? '으로' : '로'
+  }
+  const ch = word[word.length - 1]?.toLowerCase() ?? ''
+  return 'mnptkbdg'.includes(ch) ? '으로' : '로'
+}
+
+export type ReassignPrompt = { title: string; body: string; children?: string }
+
+// Confirmation copy when the bot's owner changes the assignee of an issue with
+// an open run (SPEC §8.2, §10.6).
+export function reassignConfirm(run: Row | undefined, nextActor: Row | undefined, actors: readonly Row[], childRuns = 0, startsOnSwap = false): ReassignPrompt | undefined {
+  if (!run || !isOpenRun(run)) return undefined
+  const prevBot = String(actors.find(actor => actor.id === run.bot_id)?.name ?? '봇')
+  const children = childRuns > 0 ? `하위 이슈 실행 ${childRuns}개도 함께 취소됩니다.` : undefined
+  if (!nextActor) {
+    return { title: '담당자를 비울까요?', body: `${prevBot}의 실행을 취소합니다.`, children }
+  }
+  const nextName = String(nextActor.name ?? '')
+  const title = `담당자를 ${nextName}${particleToward(nextName)} 바꿀까요?`
+  if (nextActor.kind === 'bot') {
+    const subj = hasFinalConsonant(nextName) ? '이' : '가'
+    const topic = hasFinalConsonant(nextName) ? '은' : '는'
+    if (run.state === 'reviewing') {
+      return { title, body: `${prevBot}의 리뷰 요청을 닫습니다. ${nextName}${subj} 같은 브랜치에서 다시 시작합니다.`, children }
+    }
+    if (startsOnSwap) {
+      return { title, body: `${prevBot}의 실행을 취소합니다. ${nextName}${subj} 같은 브랜치에서 다시 시작합니다.`, children }
+    }
+    return { title, body: `${prevBot}의 실행을 취소합니다. ${nextName}${topic} '할 일'로 옮기면 시작합니다.`, children }
+  }
+  return { title, body: `${prevBot}의 실행을 취소합니다.`, children }
+}

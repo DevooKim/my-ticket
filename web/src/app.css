@@ -381,6 +381,16 @@ select.field option { background: var(--background); }
 .prop-value { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% + 8px); height: 28px; margin-left: -8px; padding: 0 8px; border-radius: 8px; font-size: 13px; line-height: 16px; white-space: nowrap; }
 .prop-value > :where(span:not(.actor-tag)) { overflow: hidden; text-overflow: ellipsis; }
 .prop-value svg { width: 14px; height: 14px; }
+.prop-locked { display: grid; gap: 2px; min-width: 0; padding: 6px 0; }
+.prop-locked-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; line-height: 16px; color: var(--faint); }
+.prop-lock-note { font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
+.prop-lock-icon { width: 14px; height: 14px; flex: none; color: var(--faint); }
+.prop-locked-badge { color: var(--faint); cursor: default; }
+.prop-locked-badge:hover { background: transparent; color: var(--faint); }
+.detail-lock-note { font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
+.actor-locked { color: var(--faint); }
+.palette-locked { display: grid; gap: 4px; padding-bottom: 12px; }
+.palette-locked-body { display: flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
 .sub-issues { display: grid; gap: 4px; }
 .sub-issues ul { margin-left: 7px; padding-left: 16px; border-left: 1px solid var(--hair); }
 .sub-issues a { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; color: var(--muted-foreground); font-size: 13px; }

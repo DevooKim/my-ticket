@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerAway, runnerConnected, runRunner, runSpec, runSummary } from './runs'
+import { assigneeLockReason, attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, reassignConfirm, runDuration, runnerADEs, runnerAway, runnerConnected, runRunner, runSpec, runSummary } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -106,4 +106,46 @@ test('canceling a run ends its sub-issues\' open runs and holds the ones not yet
   ]
   expect(cancelEffects(issues, runs, 'p')).toEqual({ runs: 1, held: 2 })
   expect(cancelEffects(issues, runs, 'a')).toEqual({ runs: 0, held: 0 })
+})
+
+test('locks assignee while finishing or while another member\'s bot runs', () => {
+  const actors = [
+    { id: 'b1', kind: 'bot', name: 'claude-opus', owner_id: 'u1' },
+    { id: 'b2', kind: 'bot', name: 'sonnet', owner_id: 'u2' },
+  ]
+  expect(assigneeLockReason({ state: 'running', bot_id: 'b2' }, actors, 'u1')).toBe('실행 중에는 봇 주인만 담당자를 바꿀 수 있습니다')
+  expect(assigneeLockReason({ state: 'running', bot_id: 'b1' }, actors, 'u1')).toBeUndefined()
+  expect(assigneeLockReason({ state: 'finishing', bot_id: 'b1' }, actors, 'u1')).toBe('머지 중에는 담당자를 바꿀 수 없습니다')
+  expect(assigneeLockReason({ state: 'finishing', bot_id: 'b2' }, actors, 'u1')).toBe('머지 중에는 담당자를 바꿀 수 없습니다')
+  expect(assigneeLockReason({ state: 'failed', bot_id: 'b2' }, actors, 'u1')).toBeUndefined()
+  expect(assigneeLockReason(undefined, actors, 'u1')).toBeUndefined()
+})
+
+test('builds confirmation copy for reassigning an issue with an open run', () => {
+  const actors = [
+    { id: 'b1', kind: 'bot', name: 'claude-opus', owner_id: 'u1' },
+    { id: 'b2', kind: 'bot', name: 'sonnet', owner_id: 'u1' },
+    { id: 'u1', kind: 'human', name: '민지' },
+  ]
+  expect(reassignConfirm({ state: 'running', bot_id: 'b1' }, actors[1], actors, 0)).toEqual({
+    title: '담당자를 sonnet으로 바꿀까요?',
+    body: "claude-opus의 실행을 취소합니다. sonnet은 '할 일'로 옮기면 시작합니다.",
+    children: undefined,
+  })
+  expect(reassignConfirm({ state: 'reviewing', bot_id: 'b1' }, actors[1], actors, 0)).toEqual({
+    title: '담당자를 sonnet으로 바꿀까요?',
+    body: 'claude-opus의 리뷰 요청을 닫습니다. sonnet이 같은 브랜치에서 다시 시작합니다.',
+    children: undefined,
+  })
+  expect(reassignConfirm({ state: 'running', bot_id: 'b1' }, actors[2], actors, 2)).toEqual({
+    title: '담당자를 민지로 바꿀까요?',
+    body: 'claude-opus의 실행을 취소합니다.',
+    children: '하위 이슈 실행 2개도 함께 취소됩니다.',
+  })
+  expect(reassignConfirm({ state: 'running', bot_id: 'b1' }, undefined, actors, 0)).toEqual({
+    title: '담당자를 비울까요?',
+    body: 'claude-opus의 실행을 취소합니다.',
+    children: undefined,
+  })
+  expect(reassignConfirm({ state: 'failed', bot_id: 'b1' }, actors[1], actors, 0)).toBeUndefined()
 })

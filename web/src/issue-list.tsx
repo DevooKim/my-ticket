@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { CircleUserRound, Folder, ListFilter, Settings, Signal, Tag } from 'lucide-react'
+import { CircleUserRound, Folder, ListFilter, Lock, Settings, Signal, Tag } from 'lucide-react'
 import { currentAccount } from './account'
 import { botPlaces } from './bot-runners'
+import { Confirm } from './confirm'
 import { useSwipe, type SwipeAction } from './swipe-row'
 import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
@@ -10,7 +11,7 @@ import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, sta
 import { useIsSelected, select } from './selection'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { RunMark, StartRunButton, runMarkKind, useLatestRuns } from './run-marks'
-import { ownerMustStart, ownerMustStartText } from './runs'
+import { assigneeLockReason, cancelEffects, ownerMustStart, ownerMustStartText, reassignConfirm, type ReassignPrompt } from './runs'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { blockedText, issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -121,8 +122,9 @@ export function useLabelLinks() {
 
 type SubIssues = { done: number; total: number }
 
-function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssues, blocked, run }: {
-  issue: Issue; project?: Project; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string; run?: Row
+function IssueRow({ issue, project, actor, labels, actors, allActors, labelOptions, subIssues, blocked, run, onReassign }: {
+  issue: Issue; project?: Project; actor?: Row; labels?: ReadonlyMap<string, Row>; actors: readonly Choice[]; allActors: readonly Row[]; labelOptions: readonly Choice[]; subIssues?: SubIssues; blocked?: string; run?: Row
+  onReassign: (issue: Issue, run: Row | undefined, id: string) => void
 }) {
   const priority = Number(issue.priority ?? 0)
   const assigned = String(issue.assignee_id ?? '')
@@ -132,6 +134,7 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
   const mark = runMarkKind(run, issue.status)
   const waits = ownerMustStart(issue, actor, run)
   const working = mark === 'working'
+  const lockReason = assigneeLockReason(run, allActors, currentAccount())
   // Right finishes the issue (or reopens a closed one); left opens the status list. Same rule for every row.
   const closed = issue.status === 'done' || issue.status === 'canceled'
   const finish: SwipeAction = closed
@@ -164,7 +167,12 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
         if (link) void store.request('label.detach', { id: link.id })
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />
-      <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) updateIssue(issue, { assignee_id: id || null }) }} />
+      {lockReason
+        ? <button type="button" className="row-control actor-control actor-locked" aria-label={`${issue.title} 담당자 (${lockReason})`} title={lockReason}
+            onClick={() => store.notify(lockReason, true)}>
+            <CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span><Lock className="prop-lock-icon" aria-hidden />
+          </button>
+        : <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) onReassign(issue, run, id) }} />}
       {waits && actor?.owner_id === currentAccount() ? <StartRunButton row issueId={issue.id} label={issue.title} />
         : <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>}
     </div>
@@ -178,10 +186,12 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const labels = useRows('labels')
   const labelLinks = useLabelLinks()
   const latestRuns = useLatestRuns()
+  const allRuns = useRows('runs')
   const issues = useIssues()
   const [grouping, setGrouping] = useState<'status' | 'project'>('status')
   const [filters, setFilters] = useState(noFilters)
   const [page, setPage] = useState(0)
+  const [confirming, setConfirming] = useState<{ issue: Issue; id: string; prompt: ReassignPrompt }>()
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
   const places = useBotPlaces()
@@ -238,6 +248,13 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const control = (field: keyof Filters, label: string, options: readonly Choice[], icon: React.ReactNode) => (
     <Picker label={label} choices={[all, ...options]} selected={filters[field]} trigger={<>{icon}{options.find(option => option.id === filters[field])?.label ?? label}</>} onSelect={id => { setFilters({ ...filters, [field]: id }); setPage(0) }} />
   )
+  const handleReassign = (issue: Issue, run: Row | undefined, id: string) => {
+    const nextActor = id ? actorMap.get(id) : undefined
+    const childRuns = cancelEffects(issues, allRuns, issue.id).runs
+    const prompt = reassignConfirm(run, nextActor, actors, childRuns)
+    if (prompt) setConfirming({ issue, id, prompt })
+    else updateIssue(issue, { assignee_id: id || null })
+  }
   return <div className="issue-list" data-scoped={projectId != null || undefined}>
     <div className="issue-toolbar">
       {!projectId && <div className="segmented" aria-label="묶기">
@@ -262,7 +279,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={assigneesByProject.get(issue.project_id) ?? actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelsByProject.get(issue.project_id) ?? noLabels} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={assigneesByProject.get(issue.project_id) ?? actorOptions} allActors={actors} labels={labelLinks.get(issue.id)} labelOptions={labelsByProject.get(issue.project_id) ?? noLabels} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} onReassign={handleReassign} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}
@@ -271,5 +288,11 @@ export function IssueList({ projectId }: { projectId?: string }) {
       <span className="font-mono text-[13px]">{current + 1} / {lastPage + 1} · {filtered.length}</span>
       <div className="flex gap-2"><Button variant="outline" className="mobile-control" disabled={current === 0} onClick={() => setPage(current - 1)}>이전</Button><Button variant="outline" className="mobile-control" disabled={current === lastPage} onClick={() => setPage(current + 1)}>다음</Button></div>
     </nav>}
+    {confirming && <Confirm open title={confirming.prompt.title} confirmLabel="바꾸기" confirmVariant="default"
+      onOpenChange={shown => { if (!shown) setConfirming(undefined) }}
+      onConfirm={() => updateIssue(confirming.issue, { assignee_id: confirming.id || null })}>
+      <p className="text-muted-foreground">{confirming.prompt.body}</p>
+      {confirming.prompt.children && <p className="text-muted-foreground">{confirming.prompt.children}</p>}
+    </Confirm>}
   </div>
 }

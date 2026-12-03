@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
-import { ChevronLeft, Hand, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
+import { ChevronLeft, Hand, Lock, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
 import { currentAccount, useMe } from './account'
 import { AssignFields, AssignOverrides } from './assign-fields'
+import { Confirm } from './confirm'
 import { Button } from './components/ui/button'
 import { labelChoices, reviewerChoices, useAssigneeChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
@@ -18,7 +19,7 @@ import { ApproveLine, ReviewActions, RetryButton, RunNoticeActions, useInbox } f
 import { inTerminal } from './notices'
 import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
-import { botBlank, formatDuration, latestRun, ownerMustStart, ownerMustStartText, runRunner } from './runs'
+import { assigneeLockReason, botBlank, cancelEffects, formatDuration, isOpenRun, latestRun, ownerMustStart, ownerMustStartText, reassignConfirm, runRunner, type ReassignPrompt } from './runs'
 import { StartRunButton } from './run-marks'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
@@ -313,7 +314,11 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const labels = useRows('labels')
   const bots = useRows('bots')
   const members = useRows('project_members')
+  const issues = useIssues()
+  const allRuns = useRows('runs')
+  const runs = useIssueRuns(issue.id)
   const [pending, setPending] = useState<{ id: string; model: string; effort: string }>()
+  const [confirming, setConfirming] = useState<{ id: string; prompt: ReassignPrompt }>()
   const attached = useLabelLinks().get(issue.id)
   const save = (fields: Row) => store.request('issue.update', { id: issue.id, patch: fields })
   const update = (fields: Row) => { void save(fields) }
@@ -321,6 +326,8 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const bot = bots.find(item => item.actor_id === issue.assignee_id)
   const open = (item: Row | undefined) => item !== undefined && (botBlank(item, 'model') || botBlank(item, 'effort'))
   const pendingBot = bots.find(item => item.actor_id === pending?.id)
+  const openRun = runs.find(isOpenRun)
+  const lockReason = assigneeLockReason(openRun, actors, currentAccount())
   const reviewer = actors.find(actor => actor.id === issue.reviewer_id)
   const priority = Number(issue.priority ?? 0)
   const labelNames = labels.filter(label => attached?.has(String(label.id))).map(label => String(label.name))
@@ -328,6 +335,20 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const assignees = useAssigneeChoices(issue.project_id)
   const reviewers: Choice[] = reviewerChoices(actors, members, issue.project_id)
   const labelTrigger = <><Tag />{labelNames.length ? <span className="truncate">{labelNames.join(', ')}</span> : <span className="text-faint">라벨 없음</span>}</>
+  const applyAssignee = (id: string) => {
+    // A todo issue starts its run the moment a bot is assigned, so ask for the model and effort first.
+    if (issue.status === 'todo' && open(bots.find(item => item.actor_id === id))) setPending({ id, model: '', effort: '' })
+    else update({ assignee_id: id || null })
+  }
+  const lockedAssignee = lockReason && (phone
+    ? <span key="assignee" className="property-badge prop-locked-badge" aria-disabled="true">
+        {assignee ? <ActorName actor={assignee} /> : <><User />담당자 없음</>}
+        <Lock className="prop-lock-icon" aria-hidden />
+      </span>
+    : <div key="assignee" className="prop-locked">
+        <span className="prop-locked-main"><ActorName actor={assignee} badge /><Lock className="prop-lock-icon" aria-hidden /></span>
+        <span className="prop-lock-note">{lockReason}</span>
+      </div>)
   const pick = {
     status: <Picker key="status" label="상태" className={className} choices={statusChoices} selected={issue.status}
       trigger={<><StatusIcon status={issue.status} />{statuses[issue.status]}</>}
@@ -335,13 +356,15 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
     project: <Picker key="project" label="프로젝트" className={className} choices={projectChoices(projects.filter(item => item.archived_at == null || item.id === issue.project_id))}
       selected={issue.project_id} trigger={project ? <ProjectName project={project} /> : '프로젝트'}
       onSelect={id => { if (id !== issue.project_id) update({ project_id: id }) }} />,
-    assignee: <Picker key="assignee" label="담당자" className={className} choices={assignees} selected={String(issue.assignee_id ?? '')}
+    assignee: lockedAssignee || <Picker key="assignee" label="담당자" className={className} choices={assignees} selected={String(issue.assignee_id ?? '')}
       trigger={phone ? (assignee ? <ActorName actor={assignee} /> : <><User />담당자 없음</>) : <ActorName actor={assignee} badge />}
       onSelect={id => {
         if (id === String(issue.assignee_id ?? '')) return
-        // A todo issue starts its run the moment a bot is assigned, so ask for the model and effort first.
-        if (issue.status === 'todo' && open(bots.find(item => item.actor_id === id))) setPending({ id, model: '', effort: '' })
-        else update({ assignee_id: id || null })
+        const nextActor = id ? actors.find(actor => actor.id === id) : undefined
+        const childRuns = cancelEffects(issues, allRuns, issue.id).runs
+        const prompt = reassignConfirm(openRun, nextActor, actors, childRuns)
+        if (prompt) setConfirming({ id, prompt })
+        else applyAssignee(id)
       }} />,
     reviewer: <Picker key="reviewer" label="확인자" className={className} choices={reviewers} selected={String(issue.reviewer_id ?? '')}
       trigger={phone ? <><UserCheck /><span className={`truncate ${reviewer?.kind === 'bot' ? 'font-mono' : ''}`}>{String(reviewer?.name ?? '확인자')}</span></> : <ActorName actor={reviewer} badge />}
@@ -356,6 +379,12 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />,
   }
+  const confirmDialog = confirming && <Confirm open title={confirming.prompt.title} confirmLabel="바꾸기" confirmVariant="default"
+    onOpenChange={shown => { if (!shown) setConfirming(undefined) }}
+    onConfirm={() => applyAssignee(confirming.id)}>
+    <p className="text-muted-foreground">{confirming.prompt.body}</p>
+    {confirming.prompt.children && <p className="text-muted-foreground">{confirming.prompt.children}</p>}
+  </Confirm>
   const panel = pending && pendingBot && <div className="glass-panel assign-panel" role="group" aria-label="담당자">
     <ActorName actor={actors.find(actor => actor.id === pending.id)} badge />
     <AssignFields bot={pendingBot} model={pending.model} effort={pending.effort} onModel={model => setPending({ ...pending, model })} onEffort={effort => setPending({ ...pending, effort })} />
@@ -369,7 +398,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   </div>
   const overrides = bot && open(bot) && <AssignOverrides issue={issue} bot={bot} update={update} pickerClass={className}
     wrap={phone ? (label, node) => <span key={label} className="assign-field">{node}</span> : (label, node) => <div key={label}><dt>{label}</dt><dd>{node}</dd></div>} />
-  if (phone) return <><div className="detail-badges">{[pick.status, pick.assignee, pick.priority, pick.project, pick.reviewer, pick.labels]}</div>{overrides && <div className="assign-fields">{overrides}</div>}{panel}</>
+  if (phone) return <><div className="detail-badges">{[pick.status, pick.assignee, pick.priority, pick.project, pick.reviewer, pick.labels]}</div>{lockReason && <p className="detail-lock-note">{lockReason}</p>}{overrides && <div className="assign-fields">{overrides}</div>}{panel}{confirmDialog}</>
   return <>
     <dl className="glass-panel detail-props">
       {([['상태', pick.status], ['프로젝트', pick.project], ['담당자', pick.assignee], ['확인자', pick.reviewer], ['우선순위', pick.priority], ['라벨', pick.labels]] as const)
@@ -377,6 +406,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
       {overrides}
     </dl>
     {panel}
+    {confirmDialog}
   </>
 }
 
