@@ -45,16 +45,18 @@ const enterToBlur = (event: KeyboardEvent<HTMLInputElement>) => {
 
 // Model or effort for a bot: picked from what the runners detected, with a way to type a value the list lacks.
 // `onChange(value, picked)` tells a pick (save at once) from typing (save on blur).
-export function ChoiceField({ kind, ade, model = '', value, onChange, onBlur, boxed, className }: {
+export function ChoiceField({ kind, ade, model = '', value, onChange, onBlur, boxed, className, empty }: {
   kind: 'model' | 'effort'; ade: string; model?: string; value: string
   onChange: (value: string, picked: boolean) => void; onBlur?: () => void
+  // What the empty choice is called; the bot's own settings say it is left for whoever assigns the issue.
+  empty?: string
   // A boxed field sits in a form like the other inputs; otherwise it is a property badge (or `className`).
   boxed?: boolean; className?: string
 }) {
   const choices = useADEChoices(ade)
   const now = useNow()
   const label = kind === 'model' ? '모델' : 'Effort'
-  const placeholder = kind === 'model' ? modelPlaceholder : effortPlaceholder
+  const placeholder = empty ?? (kind === 'model' ? modelPlaceholder : effortPlaceholder)
   const options: Choice[] = kind === 'model'
     ? choices.models.map(item => ({
       id: item.id, label: item.label ? `${item.id} ${item.label}` : item.id,

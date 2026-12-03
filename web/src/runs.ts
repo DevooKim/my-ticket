@@ -67,8 +67,11 @@ export function runSpec(run: Row): string {
   return [adeName(run.ade), run.model, run.effort].filter(part => typeof part === 'string' && part !== '').join(' · ')
 }
 
+// What a bot leaves open (model or effort) is named the same wherever the bot is shown.
+export const leftToAssigner = '맡길 때 선택'
+
 export function botSpec(bot: Row): string {
-  const model = typeof bot.model === 'string' && bot.model ? bot.model : '모델은 실행할 때 선택'
+  const model = typeof bot.model === 'string' && bot.model ? bot.model : leftToAssigner
   return [adeName(bot.ade), model, typeof bot.effort === 'string' && bot.effort ? bot.effort : undefined].filter(Boolean).join(' · ')
 }
 

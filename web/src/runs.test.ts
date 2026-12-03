@@ -39,7 +39,7 @@ test('shows what actually started and what a bot leaves open', () => {
   expect(runSpec({ ade: 'claude', model: 'opus', effort: 'high' })).toBe('Claude Code · opus · high')
   expect(runSpec({ ade: 'pi', model: null, effort: '' })).toBe('pi')
   expect(botSpec({ ade: 'claude', model: 'opus', effort: null })).toBe('Claude Code · opus')
-  expect(botSpec({ ade: 'pi', model: null, effort: null })).toBe('pi · 모델은 실행할 때 선택')
+  expect(botSpec({ ade: 'pi', model: null, effort: null })).toBe('pi · 맡길 때 선택')
   expect(botSpec({ ade: 'agy', model: 'neon', effort: 'low' })).toBe('Antigravity · neon · low')
 })
 
