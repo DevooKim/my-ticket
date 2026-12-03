@@ -2,7 +2,7 @@ package hub
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -11,7 +11,7 @@ import (
 	"my-ticket/server/internal/runner"
 )
 
-// remoteWait is how long a runner has to read a repository's origin.
+// remoteWait is how long a runner has to answer a settings query.
 const remoteWait = 5 * time.Second
 
 // Origin asks a connected runner which GitHub repository the origin of the
@@ -19,41 +19,50 @@ const remoteWait = 5 * time.Second
 // an error when the runner is not connected or does not answer. Nothing is
 // stored: the settings screen only suggests the value (SPEC §8.8).
 func (h *Hub) Origin(ctx context.Context, runnerID, path string) (string, error) {
+	msg, err := h.askRunner(ctx, runnerID, runner.Message{T: runner.TypeRemote, Body: path})
+	return msg.Body, err
+}
+
+func (h *Hub) askRunner(ctx context.Context, runnerID string, msg runner.Message) (runner.Message, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return "", err
+		return runner.Message{}, h.fault(ctx, fmt.Errorf("generate runner query ID: %w", err))
 	}
-	reply := make(chan string, 1)
+	msg.ID = id.String()
+	reply := make(chan runner.Message, 1)
 	h.mu.Lock()
 	s := h.sessions[runnerID]
 	if s != nil {
-		h.remotes[id.String()] = remoteQuery{runner: runnerID, reply: reply}
+		h.remotes[msg.ID] = remoteQuery{session: s, kind: msg.T, reply: reply}
 	}
 	h.mu.Unlock()
 	if s == nil {
-		return "", errors.New("runner is not connected")
+		return runner.Message{}, huma.Error503ServiceUnavailable("runner is not connected")
 	}
 	defer func() {
 		h.mu.Lock()
-		delete(h.remotes, id.String())
+		delete(h.remotes, msg.ID)
 		h.mu.Unlock()
 	}()
-	if err := s.send(runner.Message{T: runner.TypeRemote, ID: id.String(), Body: path}); err != nil {
-		return "", err
+	if err := s.send(msg); err != nil {
+		return runner.Message{}, huma.Error503ServiceUnavailable("runner is not connected")
 	}
 	select {
-	case repo := <-reply:
-		return repo, nil
+	case answer := <-reply:
+		return answer, nil
+	case <-s.ctx.Done():
+		return runner.Message{}, huma.Error503ServiceUnavailable("runner is not connected")
 	case <-time.After(remoteWait):
-		return "", errors.New("runner did not answer")
+		return runner.Message{}, huma.Error504GatewayTimeout("runner did not answer")
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return runner.Message{}, ctx.Err()
 	}
 }
 
 type remoteQuery struct {
-	runner string
-	reply  chan string
+	session *session
+	kind    string
+	reply   chan runner.Message
 }
 
 // answerRemote hands a runner's answer to the request waiting for it.
@@ -61,11 +70,11 @@ func (h *Hub) answerRemote(s *session, msg runner.Message) {
 	h.mu.Lock()
 	query, ok := h.remotes[msg.ID]
 	h.mu.Unlock()
-	if !ok || query.runner != s.runner {
+	if !ok || query.session != s || query.kind != msg.T {
 		return
 	}
 	select {
-	case query.reply <- msg.Body:
+	case query.reply <- msg:
 	default:
 	}
 }

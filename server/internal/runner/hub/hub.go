@@ -635,7 +635,7 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			h.wake()
 		}
 		return nil
-	case runner.TypeRemote:
+	case runner.TypeRemote, runner.TypeDirectories:
 		h.answerRemote(s, msg)
 		return nil
 	case runner.TypeError:

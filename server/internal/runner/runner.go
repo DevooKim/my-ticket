@@ -42,6 +42,8 @@ type Runner struct {
 	// of it (30s), so a pause between steps is not taken for a stop.
 	IdleAfter  time.Duration
 	HTTPClient *http.Client
+	// HomeDir overrides the home folder for directory browsing.
+	HomeDir string
 
 	mu sync.Mutex
 	// live is the connected session, which finish steps report through
@@ -291,6 +293,8 @@ func (s *session) handle(msg Message) {
 		s.watchPullRequests(msg.PRs)
 	case TypeRemote:
 		go s.remote(msg)
+	case TypeDirectories:
+		go s.directories(msg)
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:

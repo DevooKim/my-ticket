@@ -54,6 +54,7 @@ type runnerFixture struct {
 	token    string
 	project  string
 	state    runner.State
+	home     string
 	tool     *fake.Adapter
 	issues   int
 	// gh stands in for the runner machine's gh; nil runs the real one.
@@ -236,7 +237,7 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 	f.t.Helper()
 	r := &runner.Runner{
 		URL: f.server.URL, Token: f.token, Name: "test-runner", Tool: "fake", ADEs: ades,
-		State: f.state, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		State: f.state, HomeDir: f.home, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
 	}

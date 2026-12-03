@@ -54,6 +54,8 @@ const (
 	// TypeRemote asks which GitHub repository a path's origin points at
 	// (Body is the path), and answers with it (Body is `owner/name`, or empty).
 	TypeRemote = "remote"
+	// TypeDirectories asks for folders at Body (empty means home).
+	TypeDirectories = "directories"
 )
 
 // EventApproval marks an error about an approval the terminal refused.
@@ -78,8 +80,9 @@ type Message struct {
 	// Event is the run event a deliver carries, echoed back in delivered, or
 	// in an error when the terminal refused it (EventApproval for an approval).
 	Event string `json:"event,omitempty"`
-	// ID pairs a remote answer with its question.
-	ID string `json:"id,omitempty"`
+	// ID pairs a runner query with its answer.
+	ID          string            `json:"id,omitempty"`
+	Directories *DirectoryListing `json:"directories,omitempty"`
 	// PR is set on a pr report.
 	PR *PullRequest `json:"pr,omitempty"`
 	// PRs is the list of a watch_prs message.

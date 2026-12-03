@@ -5,6 +5,7 @@ import { api } from './api'
 import { Button } from './components/ui/button'
 import { Dot, colors, finishText } from './issue-ui'
 import { projectKeyProblem } from './project-key'
+import { RepoPathField } from './repo-path-field'
 import { BotSettings, ConcurrencySetting } from './settings-bots'
 import { finishWarnings } from './runs'
 import { RunnerSettings, TokenSettings } from './settings-access'
@@ -112,17 +113,18 @@ function ProjectForm({ project }: { project?: Project }) {
 
 function RepoForm({ projectId, runner, repo }: { projectId: string; runner: Row; repo?: Row }) {
   const [busy, setBusy] = useState(false)
+  const [path, setPath] = useState(String(repo?.path ?? ''))
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const path = String(new FormData(event.currentTarget).get('path')).trim()
-    if (!path || path === repo?.path) return
+    const value = new FormData(event.currentTarget).get('path')?.toString().trim() ?? path
+    if (!value || value === repo?.path) return
     setBusy(true)
-    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path })
+    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path: value })
     setBusy(false)
   }
   return <form onSubmit={save} className="settings-form">
-    <label>{String(runner.name)}<input className="field path-field" name="path" aria-label={`${String(runner.name)} 저장소 경로`} defaultValue={String(repo?.path ?? '')} required /></label>
-    <Button type="submit" size="lg" variant="outline" disabled={busy}>저장</Button>
+    <RepoPathField runner={runner} path={path} onChange={setPath} />
+    <Button type="submit" size="lg" variant="outline" disabled={busy || !path.trim()}>저장</Button>
     {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}
   </form>
 }
