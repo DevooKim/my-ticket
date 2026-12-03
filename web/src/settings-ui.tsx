@@ -14,17 +14,19 @@ export function Group({ title, extra, children, className = '', dirty = false, b
   title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string
   dirty?: boolean; busy?: boolean; onSave?: () => void | Promise<void>
 }) {
-  const head = (title !== undefined || extra || onSave) && <div className="set-card-head">
+  const head = (title !== undefined || extra) && <div className="set-card-head">
     {title !== undefined && <h3>{title}</h3>}
     {extra}
-    {onSave && <Button type="submit" variant={dirty ? 'default' : 'outline'} className="mobile-control ml-auto" disabled={!dirty || busy}>저장</Button>}
   </div>
   if (!onSave) return <section className={`glass-panel set-card ${className}`}>{head}{children}</section>
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (dirty && !busy) void onSave()
   }
-  return <form className={`glass-panel set-card ${className}`} onSubmit={submit} noValidate>{head}{children}</form>
+  // Below the fields, as on a bot's screen, so every settings form saves from the same place.
+  return <form className={`glass-panel set-card ${className}`} onSubmit={submit} noValidate>{head}{children}
+    <div className="set-card-foot"><Button type="submit" variant={dirty ? 'default' : 'outline'} className="mobile-control" disabled={!dirty || busy}>저장</Button></div>
+  </form>
 }
 
 export type MenuItem = { label: string; onSelect: () => void; destructive?: boolean; icon?: ReactNode; checked?: boolean }

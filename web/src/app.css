@@ -134,7 +134,9 @@ select.field option { background: var(--background); }
 .set-crumb { display: flex; align-items: center; gap: 6px; min-height: 36px; color: var(--muted-foreground); }
 .set-crumb span { color: var(--foreground); font-weight: 500; }
 .set-card { display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--radius); overflow: clip; }
-.set-card-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px 0; }
+.set-card-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 12px 16px 0; }
+.set-card-foot { display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--hair); }
+.set-fields + .set-card-foot { border-top: 0; padding-top: 0; }
 .set-card-head h3 { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--muted-foreground); }
 .set-card-head + .set-row, .set-card-head + div > .set-row:first-child { border-top: 0; }
 .set-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; border-top: 1px solid var(--hair); min-width: 0; }
