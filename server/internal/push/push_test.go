@@ -126,7 +126,7 @@ func TestNotifySendsEncryptedPayload(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("requests: %d", len(got))
 	}
-	want := push.Payload{Title: "리뷰 요청 · TEST-1", Body: "목록 이미지 늦게 뜸\n변경 3건", URL: "/issue/TEST-1", Tag: "notice-n1", Count: 1}
+	want := push.Payload{Title: "리뷰 요청 · TEST-1", Body: "목록 이미지 늦게 뜸\n변경 3건", URL: "/issue/TEST-1", Tag: "notice-n1", Count: 1, Account: mutate.SeedActorID, AccountName: "나"}
 	if got[0].Payload != want {
 		t.Fatalf("payload %+v, want %+v", got[0].Payload, want)
 	}
@@ -136,6 +136,44 @@ func TestNotifySendsEncryptedPayload(t *testing.T) {
 	}
 	if auth := header.Get("Authorization"); !strings.HasPrefix(auth, "vapid t=") || !strings.HasSuffix(auth, ", k="+f.cfg.Public) {
 		t.Fatalf("VAPID header: %s", auth)
+	}
+}
+
+func TestProfilesShareAnEndpointWithoutSharingPushState(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	issue := f.issue("Example issue", "")
+	other := newID(t)
+	if _, err := f.conn.ExecContext(ctx, `INSERT INTO actors (id, kind, name, login) VALUES (?, 'human', '민지', 'minji')`, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.conn.ExecContext(ctx, `INSERT INTO accounts (actor_id) VALUES (?)`, other); err != nil {
+		t.Fatal(err)
+	}
+	f.notice(issue, "review", "")
+	device := pushtest.NewDevice(t)
+	shared := pushtest.NewService(t, device, http.StatusCreated)
+	endpoint := shared.Endpoint()
+	for _, account := range []string{mutate.SeedActorID, other} {
+		if err := f.service.Save(ctx, account, device.Subscription(endpoint)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, account := range []string{mutate.SeedActorID, other} {
+		if err := f.service.Notify(ctx, push.Notice{ID: newID(t), Account: account, Kind: "review", IssueID: issue}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := shared.Requests()
+	if len(got) != 2 || got[0].Payload.Account != mutate.SeedActorID || got[0].Payload.Count != 1 ||
+		got[1].Payload.Account != other || got[1].Payload.AccountName != "민지" || got[1].Payload.Count != 0 {
+		t.Fatalf("shared endpoint received %+v", got)
+	}
+	if err := f.service.Remove(ctx, mutate.SeedActorID, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.service.Has(ctx, other, endpoint); err != nil || !ok {
+		t.Fatalf("second subscription: %v, %v", ok, err)
 	}
 }
 

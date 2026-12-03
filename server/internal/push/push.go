@@ -210,7 +210,9 @@ type Payload struct {
 	URL string `json:"url"`
 	Tag string `json:"tag"`
 	// Count is the number of open notices, for the app icon badge.
-	Count int `json:"count"`
+	Count       int    `json:"count"`
+	Account     string `json:"account"`
+	AccountName string `json:"account_name"`
 }
 
 func kindLabel(kind string) (string, bool) {
@@ -279,11 +281,17 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 		body += "\n" + summary
 	}
 	var count int
-	err = s.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE account_id = ? AND resolved_at IS NULL AND deleted_at IS NULL`, account).Scan(&count)
-	if err != nil {
-		return fmt.Errorf("count open notices: %w", err)
+	var accountName string
+	err = s.conn.QueryRowContext(ctx, `SELECT a.name, (SELECT COUNT(*) FROM notices WHERE account_id = a.id AND resolved_at IS NULL AND deleted_at IS NULL)
+		FROM accounts acc JOIN actors a ON a.id = acc.actor_id WHERE a.id = ? AND a.deleted_at IS NULL AND acc.disabled_at IS NULL`, account).Scan(&accountName, &count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	message, err := json.Marshal(Payload{Title: heading, Body: body, URL: "/issue/" + url.PathEscape(ref), Tag: "notice-" + n.ID, Count: count})
+	if err != nil {
+		return fmt.Errorf("read push account and count: %w", err)
+	}
+	message, err := json.Marshal(Payload{Title: heading, Body: body, URL: "/issue/" + url.PathEscape(ref), Tag: "notice-" + n.ID, Count: count,
+		Account: account, AccountName: accountName})
 	if err != nil {
 		return fmt.Errorf("encode push payload: %w", err)
 	}
