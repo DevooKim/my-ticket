@@ -1,0 +1,747 @@
+//! What the screens show, derived from the rows: inbox items, issue lists,
+//! timelines, and the requests each button sends. Ported from the web
+//! (`notices.ts`, `runs.ts`, `timeline.ts`) with SPEC §10.6 words.
+
+use serde_json::{json, Value};
+
+use crate::model::{text, uuid7, Rows};
+use crate::time;
+
+pub const STATUSES: [(&str, &str); 6] = [
+    ("in_progress", "진행 중"),
+    ("in_review", "확인 필요"),
+    ("todo", "할 일"),
+    ("backlog", "백로그"),
+    ("done", "완료"),
+    ("canceled", "취소"),
+];
+
+pub const PRIORITIES: [&str; 5] = ["없음", "긴급", "높음", "보통", "낮음"];
+
+pub fn status_label(status: &str) -> &'static str {
+    STATUSES
+        .iter()
+        .find(|(k, _)| *k == status)
+        .map_or("", |(_, v)| v)
+}
+
+fn status_rank(status: &str) -> usize {
+    STATUSES
+        .iter()
+        .position(|(k, _)| *k == status)
+        .unwrap_or(STATUSES.len())
+}
+
+pub fn priority_label(priority: i64) -> &'static str {
+    usize::try_from(priority)
+        .ok()
+        .and_then(|p| PRIORITIES.get(p))
+        .copied()
+        .unwrap_or("")
+}
+
+pub fn run_state_label(state: &str) -> &'static str {
+    match state {
+        "queued" => "대기 중",
+        "starting" => "시작 중",
+        "running" => "실행 중",
+        "waiting" => "답변 대기",
+        "waiting_children" => "하위 이슈 대기",
+        "reviewing" => "확인 대기",
+        "finishing" => "마무리 중",
+        "succeeded" => "완료",
+        "failed" => "실패",
+        "canceled" => "취소",
+        _ => "",
+    }
+}
+
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "review" => "리뷰 요청",
+        "question" => "질문",
+        "failed" => "실패",
+        _ => "",
+    }
+}
+
+pub fn ade_name(ade: &str) -> &str {
+    match ade {
+        "claude" => "Claude Code",
+        "agy" => "Antigravity",
+        "codex" => "Codex",
+        other => other,
+    }
+}
+
+/// `LIB-22`, or `LIB-…` before the server has numbered it (SPEC §6.2).
+pub fn issue_number(rows: &Rows, issue: &Value) -> String {
+    let key = rows
+        .get("projects", text(issue, "project_id"))
+        .map(|p| text(p, "key"))
+        .filter(|k| !k.is_empty())
+        .unwrap_or("LIB");
+    match issue.get("number").and_then(Value::as_i64) {
+        Some(n) => format!("{key}-{n}"),
+        None => format!("{key}-…"),
+    }
+}
+
+pub fn is_bot(rows: &Rows, actor_id: &str) -> bool {
+    rows.get("actors", actor_id)
+        .is_some_and(|a| text(a, "kind") == "bot")
+}
+
+pub fn actor_name(rows: &Rows, actor_id: &str) -> String {
+    rows.get("actors", actor_id)
+        .map(|a| text(a, "name").to_string())
+        .unwrap_or_default()
+}
+
+/// Live actors for the assignee picker: people first, then bots, by name.
+pub fn actors(rows: &Rows) -> Vec<Value> {
+    let mut list: Vec<Value> = rows.live("actors").cloned().collect();
+    list.sort_by(|a, b| {
+        (text(a, "kind") != "human", text(a, "name"))
+            .cmp(&(text(b, "kind") != "human", text(b, "name")))
+    });
+    list
+}
+
+/// Projects that are not archived, by name.
+pub fn projects(rows: &Rows) -> Vec<Value> {
+    let mut list: Vec<Value> = rows
+        .live("projects")
+        .filter(|p| p.get("archived_at").is_none_or(Value::is_null))
+        .cloned()
+        .collect();
+    list.sort_by(|a, b| text(a, "name").cmp(text(b, "name")));
+    list
+}
+
+#[derive(Clone, Debug)]
+pub struct InboxItem {
+    pub notice: Value,
+    pub issue: Value,
+    pub key: String,
+    pub project: Option<Value>,
+    pub run: Option<Value>,
+    pub bot: Option<Value>,
+}
+
+impl InboxItem {
+    pub fn id(&self) -> &str {
+        text(&self.notice, "id")
+    }
+
+    pub fn kind(&self) -> &str {
+        text(&self.notice, "type")
+    }
+
+    /// A question the terminal itself asks can only be answered there.
+    pub fn in_terminal(&self) -> bool {
+        self.kind() == "question" && self.notice.get("in_terminal") == Some(&Value::Bool(true))
+    }
+
+    /// The bot's summary, the question, or why it failed.
+    pub fn summary(&self) -> String {
+        let body = text(&self.notice, "body");
+        if !body.is_empty() {
+            return body.to_string();
+        }
+        let run = self.run.as_ref();
+        let summary = run.map(|r| text(r, "summary")).unwrap_or("");
+        if !summary.is_empty() {
+            return summary.to_string();
+        }
+        run.map(|r| text(r, "error").to_string())
+            .unwrap_or_default()
+    }
+
+    /// The terminal screen under 터미널에서 확인 필요, without the heading the runner puts first.
+    pub fn terminal_screen(&self) -> String {
+        const TITLE: &str = "터미널에서 확인 필요";
+        let body = text(&self.notice, "body");
+        if body == TITLE {
+            return String::new();
+        }
+        body.strip_prefix(&format!("{TITLE}\n\n"))
+            .unwrap_or(body)
+            .to_string()
+    }
+
+    /// Branch and run time for a review, wait for a question, attempt for a failure.
+    pub fn meta(&self, now: i64) -> String {
+        let run = self.run.as_ref();
+        match self.kind() {
+            "review" => {
+                let mut parts = vec![];
+                if let Some(branch) = run.map(|r| text(r, "branch")).filter(|b| !b.is_empty()) {
+                    parts.push(branch.to_string());
+                }
+                parts.extend(self.review_time());
+                parts.join(" · ")
+            }
+            "question" => time::parse(text(&self.notice, "created_at"))
+                .map(|asked| format!("{} 대기 중", time::duration(now - asked)))
+                .unwrap_or_default(),
+            _ => {
+                let mut parts = vec![];
+                if let Some(attempt) = run.and_then(|r| r.get("attempt")).and_then(Value::as_i64) {
+                    parts.push(format!("시도 {attempt}"));
+                }
+                if let Some(run) = run {
+                    if let (Some(s), Some(e)) = (
+                        time::parse(text(run, "started_at")),
+                        time::parse(text(run, "ended_at")),
+                    ) {
+                        parts.push(time::duration(e - s));
+                    }
+                }
+                parts.join(" · ")
+            }
+        }
+    }
+
+    fn review_time(&self) -> Option<String> {
+        let start = time::parse(text(self.run.as_ref()?, "started_at"))?;
+        let asked = time::parse(text(&self.notice, "created_at"))?;
+        Some(time::duration(asked - start))
+    }
+
+    /// `PR #12 · CI 통과` when the run opened a pull request (SPEC §10.6).
+    pub fn pull_request(&self) -> Option<String> {
+        pull_request(self.run.as_ref()?)
+    }
+}
+
+pub fn pull_request(run: &Value) -> Option<String> {
+    let number = run.get("pr_number").and_then(Value::as_i64)?;
+    if !text(run, "pr_url").starts_with("https://") {
+        return None;
+    }
+    let ci = match text(run, "checks") {
+        "pending" => Some("CI 실행 중"),
+        "passing" => Some("CI 통과"),
+        "failing" => Some("CI 실패"),
+        _ => None,
+    };
+    Some(match ci {
+        Some(ci) => format!("PR #{number} · {ci}"),
+        None => format!("PR #{number}"),
+    })
+}
+
+/// Open inbox items whose issue still exists, newest first (same as the web).
+pub fn inbox_items(rows: &Rows) -> Vec<InboxItem> {
+    let mut items: Vec<InboxItem> = rows
+        .live("notices")
+        .filter(|n| n.get("resolved_at").is_none_or(Value::is_null))
+        .filter(|n| matches!(text(n, "type"), "review" | "question" | "failed"))
+        .filter_map(|notice| {
+            let issue = rows.live_get("issues", text(notice, "issue_id"))?.clone();
+            let run = rows.get("runs", text(notice, "run_id")).cloned();
+            let bot = run
+                .as_ref()
+                .and_then(|r| rows.get("actors", text(r, "bot_id")))
+                .cloned();
+            Some(InboxItem {
+                key: issue_number(rows, &issue),
+                project: rows.get("projects", text(&issue, "project_id")).cloned(),
+                notice: notice.clone(),
+                issue,
+                run,
+                bot,
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        let at = |i: &InboxItem| time::parse(text(&i.notice, "created_at")).unwrap_or(0);
+        at(b).cmp(&at(a)).then_with(|| b.id().cmp(a.id()))
+    });
+    items
+}
+
+/// What a run says about itself: why it failed, else its summary; a queued
+/// rework says what it was asked to fix.
+pub fn run_summary(run: &Value) -> String {
+    let t = |f: &str| text(run, f).trim().to_string();
+    if text(run, "state") == "queued" {
+        let feedback = t("feedback");
+        return if feedback.is_empty() {
+            String::new()
+        } else {
+            format!("수정 요청 · {feedback}")
+        };
+    }
+    let error = t("error");
+    if error.is_empty() {
+        t("summary")
+    } else {
+        error
+    }
+}
+
+/// What actually started: `Claude Code · opus · high`.
+pub fn run_spec(run: &Value) -> String {
+    [
+        ade_name(text(run, "ade")),
+        text(run, "model"),
+        text(run, "effort"),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+pub fn attach_command(run: &Value) -> Option<String> {
+    let terminal = text(run, "terminal");
+    (!terminal.is_empty()).then(|| format!("hc attach {terminal}"))
+}
+
+/// Issues for the list: by status (진행 중 first, as the web groups), newest first within.
+pub fn issue_list(rows: &Rows) -> Vec<Value> {
+    let mut list: Vec<Value> = rows.live("issues").cloned().collect();
+    list.sort_by(|a, b| {
+        status_rank(text(a, "status"))
+            .cmp(&status_rank(text(b, "status")))
+            .then_with(|| text(b, "created_at").cmp(text(a, "created_at")))
+            .then_with(|| text(b, "id").cmp(text(a, "id")))
+    });
+    list
+}
+
+/// The runs of an issue, oldest first.
+pub fn issue_runs(rows: &Rows, issue_id: &str) -> Vec<Value> {
+    let mut runs: Vec<Value> = rows
+        .live("runs")
+        .filter(|r| text(r, "issue_id") == issue_id)
+        .cloned()
+        .collect();
+    runs.sort_by(|a, b| {
+        let attempt = |r: &Value| r.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+        attempt(a)
+            .cmp(&attempt(b))
+            .then_with(|| text(a, "created_at").cmp(text(b, "created_at")))
+    });
+    runs
+}
+
+pub fn latest_run(rows: &Rows, issue_id: &str) -> Option<Value> {
+    issue_runs(rows, issue_id).pop()
+}
+
+#[derive(Clone, Debug)]
+pub enum Entry {
+    Comment(Value),
+    Activity(Value),
+    Run(Value),
+}
+
+impl Entry {
+    fn at(&self) -> &str {
+        match self {
+            Entry::Comment(v) | Entry::Activity(v) | Entry::Run(v) => text(v, "created_at"),
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Entry::Comment(v) | Entry::Activity(v) | Entry::Run(v) => text(v, "id"),
+        }
+    }
+}
+
+/// Comments, activities and runs of an issue in time order (SPEC §10.2).
+pub fn timeline(rows: &Rows, issue_id: &str) -> Vec<Entry> {
+    let of = |table: &str| -> Vec<Value> {
+        rows.live(table)
+            .filter(|r| text(r, "issue_id") == issue_id)
+            .cloned()
+            .collect()
+    };
+    let mut items: Vec<Entry> = of("comments")
+        .into_iter()
+        .map(Entry::Comment)
+        .chain(of("activities").into_iter().map(Entry::Activity))
+        .chain(of("runs").into_iter().map(Entry::Run))
+        .collect();
+    items.sort_by(|a, b| a.at().cmp(b.at()).then_with(|| a.id().cmp(b.id())));
+    items
+}
+
+// 로/으로 follows the last syllable; non-Hangul endings (bot names) take 로.
+fn toward(word: &str) -> &'static str {
+    let Some(last) = word.chars().last() else {
+        return "로";
+    };
+    let code = last as i64 - 0xac00;
+    let batchim = code % 28;
+    if (0..=11171).contains(&code) && batchim != 0 && batchim != 8 {
+        "으로"
+    } else {
+        "로"
+    }
+}
+
+/// "상태를 할 일에서 진행 중으로 변경", the same sentences as the web.
+pub fn describe_activity(rows: &Rows, activity: &Value) -> String {
+    let from = activity.get("from_value").and_then(Value::as_str);
+    let to = activity.get("to_value").and_then(Value::as_str);
+    let change = |label: &str, show: &dyn Fn(Option<&str>) -> String, quote: &str| {
+        let after = show(to);
+        format!(
+            "{label} {quote}{}{quote}에서 {quote}{after}{quote}{} 변경",
+            show(from),
+            toward(&after)
+        )
+    };
+    match text(activity, "type") {
+        "status" => change(
+            "상태를",
+            &|v| {
+                let v = v.unwrap_or("");
+                let label = status_label(v);
+                if label.is_empty() {
+                    v.to_string()
+                } else {
+                    label.to_string()
+                }
+            },
+            "",
+        ),
+        "priority" => change(
+            "우선순위를",
+            &|v| {
+                let v = v.unwrap_or("");
+                v.parse::<i64>()
+                    .map(priority_label)
+                    .map(str::to_string)
+                    .unwrap_or(v.to_string())
+            },
+            "",
+        ),
+        "assignee_id" => change(
+            "담당자를",
+            &|v| match v {
+                Some(id) if !id.is_empty() => actor_name(rows, id),
+                _ => "담당자 없음".into(),
+            },
+            "",
+        ),
+        "title" => change("제목을", &|v| v.unwrap_or("").to_string(), "\""),
+        "child_approve" => format!("하위 이슈 {} 승인", child_key(rows, to)),
+        "child_rework" => match from.filter(|f| !f.is_empty()) {
+            Some(note) => format!("하위 이슈 {} 수정 요청: {note}", child_key(rows, to)),
+            None => format!("하위 이슈 {} 수정 요청", child_key(rows, to)),
+        },
+        other => format!("{other} 변경"),
+    }
+}
+
+fn child_key(rows: &Rows, id: Option<&str>) -> String {
+    let id = id.unwrap_or("");
+    rows.get("issues", id)
+        .map(|i| issue_number(rows, i))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Sub-issues of a parent under review: done/total and a line each (SPEC §10.2).
+pub struct ChildSummary {
+    pub done: usize,
+    pub lines: Vec<(String, String, String, String)>,
+}
+
+pub fn child_summary(rows: &Rows, issue_id: &str) -> Option<ChildSummary> {
+    let mut children: Vec<&Value> = rows
+        .live("issues")
+        .filter(|i| text(i, "parent_id") == issue_id)
+        .collect();
+    if children.is_empty() {
+        return None;
+    }
+    children.sort_by(|a, b| {
+        text(a, "created_at")
+            .cmp(text(b, "created_at"))
+            .then_with(|| text(a, "id").cmp(text(b, "id")))
+    });
+    let done = children
+        .iter()
+        .filter(|c| text(c, "status") == "done")
+        .count();
+    let lines = children
+        .iter()
+        .map(|c| {
+            let line = latest_run(rows, text(c, "id"))
+                .filter(|r| matches!(text(r, "state"), "succeeded" | "reviewing"))
+                .map(|r| text(&r, "summary").to_string())
+                .unwrap_or_default();
+            (
+                text(c, "status").to_string(),
+                issue_number(rows, c),
+                text(c, "title").to_string(),
+                line,
+            )
+        })
+        .collect();
+    Some(ChildSummary { done, lines })
+}
+
+/// The named requests the screens send (SPEC §7.3), as (name, args).
+pub mod req {
+    use super::*;
+
+    pub fn approve(issue_id: &str) -> (&'static str, Value) {
+        ("issue.approve", json!({"id": issue_id}))
+    }
+
+    pub fn rework(issue_id: &str, body: &str) -> Option<(&'static str, Value)> {
+        let body = body.trim();
+        (!body.is_empty()).then(|| ("issue.rework", json!({"id": issue_id, "body": body})))
+    }
+
+    pub fn answer(run_id: &str, body: &str) -> Option<(&'static str, Value)> {
+        let body = body.trim();
+        (!body.is_empty()).then(|| ("run.answer", json!({"id": run_id, "body": body})))
+    }
+
+    pub fn retry(run_id: &str) -> (&'static str, Value) {
+        ("run.retry", json!({"id": run_id}))
+    }
+
+    pub fn resolve(notice_id: &str) -> (&'static str, Value) {
+        ("notice.resolve", json!({"id": notice_id}))
+    }
+
+    pub fn set_status(issue_id: &str, status: &str) -> (&'static str, Value) {
+        (
+            "issue.update",
+            json!({"id": issue_id, "patch": {"status": status}}),
+        )
+    }
+
+    /// An empty id clears the assignee.
+    pub fn set_assignee(issue_id: &str, actor_id: &str) -> (&'static str, Value) {
+        let value = if actor_id.is_empty() {
+            Value::Null
+        } else {
+            json!(actor_id)
+        };
+        (
+            "issue.update",
+            json!({"id": issue_id, "patch": {"assignee_id": value}}),
+        )
+    }
+
+    pub fn comment(issue_id: &str, body: &str) -> Option<(&'static str, Value)> {
+        let body = body.trim();
+        (!body.is_empty()).then(|| {
+            (
+                "comment.create",
+                json!({"id": uuid7(), "issue_id": issue_id, "body": body}),
+            )
+        })
+    }
+
+    /// Quick entry (SPEC §10.2): title, project, assignee, status. The new id is in the args.
+    pub fn create_issue(
+        title: &str,
+        project_id: &str,
+        status: &str,
+        assignee_id: Option<&str>,
+    ) -> Option<(&'static str, Value)> {
+        let title = title.trim();
+        if title.is_empty() || project_id.is_empty() {
+            return None;
+        }
+        Some((
+            "issue.create",
+            json!({
+                "id": uuid7(), "title": title, "project_id": project_id, "status": status,
+                "assignee_id": assignee_id.filter(|a| !a.is_empty()),
+            }),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows() -> Rows {
+        Rows::from_snapshot(&json!({
+            "projects": [{"id": "p1", "key": "WEB", "name": "web", "deleted_at": null}],
+            "actors": [
+                {"id": "me", "kind": "human", "name": "나"},
+                {"id": "b1", "kind": "bot", "name": "claude-opus"}
+            ],
+            "issues": [
+                {"id": "i1", "project_id": "p1", "number": 22, "title": "목록 이미지 늦게 뜸", "status": "in_review", "created_at": "2026-12-01T00:00:00Z"},
+                {"id": "i2", "project_id": "p1", "number": null, "title": "알림 시간 설정", "status": "todo", "created_at": "2026-12-02T00:00:00Z"},
+                {"id": "c1", "project_id": "p1", "number": 23, "title": "썸네일", "status": "done", "parent_id": "i1", "created_at": "2026-12-01T01:00:00Z"},
+                {"id": "c2", "project_id": "p1", "number": 24, "title": "캐시", "status": "todo", "parent_id": "i1", "created_at": "2026-12-01T02:00:00Z"},
+                {"id": "gone", "project_id": "p1", "number": 9, "title": "x", "status": "todo", "deleted_at": "2026-12-01T00:00:00Z"}
+            ],
+            "runs": [
+                {"id": "r1", "issue_id": "i1", "bot_id": "b1", "attempt": 1, "state": "reviewing", "branch": "mt/web-22",
+                 "started_at": "2026-12-03T10:00:00Z", "summary": "썸네일 320px로 변경", "ade": "claude", "model": "opus", "effort": "",
+                 "pr_number": 12, "pr_url": "https://github.com/acme/web/pull/12", "checks": "passing", "created_at": "2026-12-03T10:00:00Z"},
+                {"id": "r2", "issue_id": "i2", "bot_id": "b1", "attempt": 2, "state": "failed", "error": "저장소 경로 없음",
+                 "started_at": "2026-12-03T10:00:00Z", "ended_at": "2026-12-03T10:02:00Z"},
+                {"id": "rc1", "issue_id": "c1", "attempt": 1, "state": "succeeded", "summary": "320px"}
+            ],
+            "notices": [
+                {"id": "n1", "type": "review", "issue_id": "i1", "run_id": "r1", "body": "", "created_at": "2026-12-03T10:12:00Z", "resolved_at": null},
+                {"id": "n2", "type": "failed", "issue_id": "i2", "run_id": "r2", "body": "", "created_at": "2026-12-03T10:13:00Z", "resolved_at": null},
+                {"id": "n3", "type": "question", "issue_id": "i2", "run_id": "r2", "in_terminal": true,
+                 "body": "터미널에서 확인 필요\n\nTrust this folder?", "created_at": "2026-12-03T10:14:00Z", "resolved_at": null},
+                {"id": "n4", "type": "review", "issue_id": "gone", "created_at": "2026-12-03T10:15:00Z", "resolved_at": null},
+                {"id": "n5", "type": "review", "issue_id": "i1", "created_at": "2026-12-03T10:16:00Z", "resolved_at": "2026-12-03T10:17:00Z"}
+            ],
+            "comments": [{"id": "m1", "issue_id": "i1", "body": "확인", "created_at": "2026-12-03T10:05:00Z"}],
+            "activities": [{"id": "a1", "issue_id": "i1", "type": "status", "from_value": "todo", "to_value": "in_progress", "created_at": "2026-12-03T09:59:00Z"}]
+        }))
+    }
+
+    #[test]
+    fn inbox_lists_open_items_newest_first() {
+        let rows = rows();
+        let items = inbox_items(&rows);
+        let ids: Vec<&str> = items.iter().map(InboxItem::id).collect();
+        assert_eq!(
+            ids,
+            ["n3", "n2", "n1"],
+            "resolved and deleted-issue items are left out"
+        );
+        let review = &items[2];
+        assert_eq!(review.key, "WEB-22");
+        assert_eq!(review.summary(), "썸네일 320px로 변경");
+        let now = time::parse("2026-12-03T10:20:00Z").unwrap();
+        assert_eq!(review.meta(now), "mt/web-22 · 12분");
+        assert_eq!(review.pull_request().as_deref(), Some("PR #12 · CI 통과"));
+        assert_eq!(text(review.bot.as_ref().unwrap(), "name"), "claude-opus");
+        assert_eq!(items[1].summary(), "저장소 경로 없음");
+        assert_eq!(items[1].meta(now), "시도 2 · 2분");
+        assert_eq!(items[1].key, "WEB-…");
+        assert!(items[0].in_terminal());
+        assert_eq!(items[0].terminal_screen(), "Trust this folder?");
+        assert_eq!(items[0].meta(now), "6분 대기 중");
+    }
+
+    #[test]
+    fn issue_list_timeline_and_children() {
+        let rows = rows();
+        let list = issue_list(&rows);
+        let ids: Vec<&str> = list.iter().map(|i| text(i, "id")).collect();
+        assert_eq!(ids, ["i1", "i2", "c2", "c1"]);
+        let entries = timeline(&rows, "i1");
+        assert!(matches!(entries[0], Entry::Activity(_)));
+        assert!(matches!(entries[1], Entry::Run(_)));
+        assert!(matches!(entries[2], Entry::Comment(_)));
+        if let Entry::Activity(a) = &entries[0] {
+            assert_eq!(
+                describe_activity(&rows, a),
+                "상태를 할 일에서 진행 중으로 변경"
+            );
+        }
+        let summary = child_summary(&rows, "i1").unwrap();
+        assert_eq!(summary.done, 1);
+        assert_eq!(
+            summary.lines[0],
+            (
+                "done".into(),
+                "WEB-23".into(),
+                "썸네일".into(),
+                "320px".into()
+            )
+        );
+        assert_eq!(summary.lines[1].3, "");
+        assert!(child_summary(&rows, "i2").is_none());
+        assert_eq!(
+            run_spec(rows.get("runs", "r1").unwrap()),
+            "Claude Code · opus"
+        );
+        assert_eq!(
+            attach_command(&json!({"terminal": "t9s"})).as_deref(),
+            Some("hc attach t9s")
+        );
+        assert_eq!(
+            run_summary(&json!({"state": "queued", "feedback": "테스트 추가"})),
+            "수정 요청 · 테스트 추가"
+        );
+    }
+
+    #[test]
+    fn activity_sentences() {
+        let rows = rows();
+        for (activity, want) in [
+            (
+                json!({"type": "assignee_id", "from_value": null, "to_value": "b1"}),
+                "담당자를 담당자 없음에서 claude-opus로 변경",
+            ),
+            (
+                json!({"type": "priority", "from_value": "0", "to_value": "1"}),
+                "우선순위를 없음에서 긴급으로 변경",
+            ),
+            (
+                json!({"type": "title", "from_value": "a", "to_value": "목록"}),
+                "제목을 \"a\"에서 \"목록\"으로 변경",
+            ),
+            (
+                json!({"type": "child_approve", "to_value": "c1"}),
+                "하위 이슈 WEB-23 승인",
+            ),
+            (
+                json!({"type": "child_rework", "from_value": "캐시 추가", "to_value": "c1"}),
+                "하위 이슈 WEB-23 수정 요청: 캐시 추가",
+            ),
+        ] {
+            assert_eq!(describe_activity(&rows, &activity), want);
+        }
+    }
+
+    #[test]
+    fn requests() {
+        assert_eq!(req::approve("i1"), ("issue.approve", json!({"id": "i1"})));
+        assert_eq!(req::rework("i1", "  "), None);
+        assert_eq!(
+            req::rework("i1", " 테스트 추가 \n"),
+            Some(("issue.rework", json!({"id": "i1", "body": "테스트 추가"})))
+        );
+        assert_eq!(
+            req::answer("r1", "오전 9시"),
+            Some(("run.answer", json!({"id": "r1", "body": "오전 9시"})))
+        );
+        assert_eq!(req::retry("r2"), ("run.retry", json!({"id": "r2"})));
+        assert_eq!(req::resolve("n2"), ("notice.resolve", json!({"id": "n2"})));
+        assert_eq!(
+            req::set_assignee("i1", ""),
+            (
+                "issue.update",
+                json!({"id": "i1", "patch": {"assignee_id": null}})
+            )
+        );
+        let (name, args) = req::comment("i1", "좋아요").unwrap();
+        assert_eq!(
+            (name, args["issue_id"].as_str(), args["body"].as_str()),
+            ("comment.create", Some("i1"), Some("좋아요"))
+        );
+        assert_eq!(args["id"].as_str().unwrap().len(), 36);
+        let (_, args) = req::create_issue(" 알림 시간 설정 ", "p1", "todo", Some("b1")).unwrap();
+        assert_eq!(
+            (
+                args["title"].as_str(),
+                args["status"].as_str(),
+                args["assignee_id"].as_str()
+            ),
+            (Some("알림 시간 설정"), Some("todo"), Some("b1"))
+        );
+        assert_eq!(
+            req::create_issue("x", "p1", "backlog", Some("")).unwrap().1["assignee_id"],
+            Value::Null
+        );
+        assert!(req::create_issue(" ", "p1", "todo", None).is_none());
+        assert!(req::create_issue("x", "", "todo", None).is_none());
+    }
+}

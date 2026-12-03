@@ -4,13 +4,26 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[lib]
+name = "mtcore"
+path = "src/core/lib.rs"
+
+[[bin]]
+name = "my-ticket-mac"
+path = "src/main.rs"
+
 [dependencies]
 async-channel = "2.5.0"
 global-hotkey = "0.10.0"
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+libc = "0.2.191"
 mac-notification-sys = "0.6.15"
+objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSString"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+security-framework = "3.7.0"
 serde_json = "1.0.154"
 tray-icon = "0.27.0"
-tungstenite = "0.30.0"
+tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
+unicode-segmentation = "1.13.3"
 ureq = { version = "2", features = ["json"] }
+uuid = { version = "1.29.3", features = ["v7"] }

@@ -1,0 +1,14 @@
+//! Everything the Mac app does that does not draw: the SPEC §7 local store and
+//! sync, request assembly, inbox and issue views, text editing, the embedded
+//! runner and secrets. Kept free of GPUI so it can be tested on its own.
+
+pub mod api;
+pub mod engine;
+pub mod error;
+pub mod model;
+pub mod store;
+pub mod sync;
+pub mod time;
+pub mod view;
+
+pub use error::{Error, Result};

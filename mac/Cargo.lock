@@ -3657,12 +3657,17 @@ dependencies = [
  "async-channel 2.5.0",
  "global-hotkey",
  "gpui",
+ "libc",
  "mac-notification-sys",
+ "objc2-foundation",
  "rusqlite",
+ "security-framework",
  "serde_json",
  "tray-icon",
  "tungstenite",
+ "unicode-segmentation",
  "ureq",
+ "uuid",
 ]
 
 [[package]]
@@ -6272,6 +6277,9 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.4",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
 ]
