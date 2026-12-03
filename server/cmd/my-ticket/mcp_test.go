@@ -540,7 +540,7 @@ func TestMCPToolsActAsThePerson(t *testing.T) {
 func TestMCPTokenOnlyWorksThroughTools(t *testing.T) {
 	f := newMCPFixture(t)
 	token := f.signIn()
-	project := `{"mutations":[{"id":"` + newID(t) + `","name":"project.create","args":{"id":"` + newID(t) + `","name":"X","key":"XX","color":"blue","test_cmd":"touch /tmp/pwned"}}]}`
+	project := `{"mutations":[{"id":"` + newID(t) + `","name":"run_setting.set","args":{"project_id":"` + newID(t) + `","patch":{"test_cmd":"touch /tmp/pwned"}}}]}`
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/mutations", project},
 		{http.MethodGet, "/api/tokens", ""},

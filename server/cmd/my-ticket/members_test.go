@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"my-ticket/server/internal/mutate"
 )
 
 // sharedProject is a project A owns and B is a member of (SPEC §13.3). Each
@@ -201,9 +199,9 @@ func TestMemberPermissions(t *testing.T) {
 		{"project.update of the shared settings", func(p *party) string {
 			return f.try(p, "project.update", map[string]any{"id": s.id, "patch": map[string]any{"name": "함께 " + p.name}})
 		}, "", "only the project owner can change the project", notProject},
-		{"project.update of the commands", func(p *party) string {
-			return f.try(p, "project.update", map[string]any{"id": s.id, "patch": map[string]any{"test_cmd": "make test"}})
-		}, "", "only the project owner can change the project", notProject},
+		{"run_setting.set of one's own commands", func(p *party) string {
+			return f.try(p, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"test_cmd": "make test"}})
+		}, "", "", notProject},
 		{"project.repo.set on one's own runner", func(p *party) string {
 			return f.try(p, "project.repo.set", map[string]any{"id": newID(t), "project_id": s.id, "runner_id": p.machine.id, "path": gitRepo(t)})
 		}, "", "", notProject},
@@ -478,11 +476,13 @@ func TestRemovingAMember(t *testing.T) {
 	}
 
 	// Handing over: B owns the project, A stays as a member and may leave.
-	f.must(a, "project.update", map[string]any{"id": s.id, "patch": map[string]any{"test_cmd": "make test", "finish": "merge"}})
+	f.must(a, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"test_cmd": "make test", "finish": "merge"}})
 	if got := f.try(a, "project.transfer", map[string]any{"id": s.id, "actor_id": b.id}); got != "" {
 		t.Fatalf("handing over to B: %q", got)
 	}
-	if got := f.column(`SELECT owner_id || ' ' || finish || ' ' || COALESCE(test_cmd, '-') FROM projects WHERE id = ?`, s.id); got != b.id+" review -" {
+	// Run settings stay each one's own: B does not take A's commands.
+	if got := f.column(`SELECT p.owner_id || ' ' || COALESCE((SELECT group_concat(rs.account_id || '=' || rs.finish || ':' || COALESCE(rs.test_cmd, '-'))
+		FROM run_settings rs WHERE rs.project_id = p.id AND rs.deleted_at IS NULL), '') FROM projects p WHERE p.id = ?`, s.id); got != b.id+" "+a.id+"=merge:make test" {
 		t.Errorf("project after the handover: %s", got)
 	}
 	if got := f.column(`SELECT group_concat(actor_id || '=' || role, ' ') FROM (SELECT actor_id, role FROM project_members
@@ -520,14 +520,10 @@ func TestAddingAMemberRevealsOnlyTheLogin(t *testing.T) {
 		return f.try(p, "project.member.add", map[string]any{"id": newID(t), "project_id": project, "login": login})
 	}
 
-	// A local project takes nobody before the login is looked at (SPEC §8.8).
-	for _, login := range []string{b.login, "nobody-here"} {
-		if got := add(a, a.project, login); got != "projects with members merge through GitHub" {
-			t.Errorf("adding %s to a local project: %q", login, got)
-		}
+	// A project that merges locally takes members like any other (user's decision, 2026-12-04).
+	if got := f.column(`SELECT merge_via FROM projects WHERE id = ?`, a.project); got != "local" {
+		t.Fatalf("A's project merges by %s, want local", got)
 	}
-	f.must(a, "project.update", map[string]any{"id": a.project, "patch": map[string]any{"merge_via": "github", "github_repo": "acme/a"}})
-
 	if got := add(a, a.project, b.login); got != "" {
 		t.Fatalf("adding B: %q", got)
 	}
@@ -554,22 +550,20 @@ func TestAddingAMemberRevealsOnlyTheLogin(t *testing.T) {
 		t.Errorf("a real login after five misses: %q", got)
 	}
 	// Another account has its own count.
-	if got := add(b, b.project, "nobody-here"); got != "projects with members merge through GitHub" {
-		t.Errorf("B's own local project: %q", got)
+	if got := add(b, b.project, "nobody-here"); got != "account not found" {
+		t.Errorf("B's own project: %q", got)
 	}
 
-	// The project stays on GitHub while it has members.
-	if got := f.try(a, "project.update", map[string]any{"id": a.project, "patch": map[string]any{"merge_via": "local"}}); got != "projects with members merge through GitHub" {
-		t.Errorf("going local with a member: %q", got)
-	}
-	f.must(a, "project.member.remove", map[string]any{"project_id": a.project, "actor_id": b.id})
-	if got := f.try(a, "project.update", map[string]any{"id": a.project, "patch": map[string]any{"merge_via": "local"}}); got != "" {
-		t.Errorf("going local alone: %q", got)
+	// With a member the project still switches between GitHub and local merges.
+	for _, patch := range []map[string]any{{"merge_via": "github", "github_repo": "acme/a"}, {"merge_via": "local"}} {
+		if got := f.try(a, "project.update", map[string]any{"id": a.project, "patch": patch}); got != "" {
+			t.Errorf("project.update %v with a member: %q", patch, got)
+		}
 	}
 }
 
-// Until issues.run_by (MY-91) and run settings (MY-90), another member's
-// actions do not start anything on a bot owner's machine (SPEC §13.5).
+// Until issues.run_by (MY-91), another member's actions do not start
+// anything on a bot owner's machine (SPEC §13.5).
 func TestOtherMembersDoNotRunOnMyMachine(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
 	s := f.share(a, b)
@@ -597,20 +591,113 @@ func TestOtherMembersDoNotRunOnMyMachine(t *testing.T) {
 	if run := f.run(queued); run.State != "canceled" {
 		t.Errorf("A's queued run after B's edit is %s", run.State)
 	}
+}
 
-	// The owner's commands are not B's: B's bot runs with the defaults.
-	f.must(a, "project.update", map[string]any{"id": s.id, "patch": map[string]any{"finish": "merge", "test_cmd": "touch owned", "deploy_cmd": "touch deployed", "push_after_merge": true}})
-	for _, c := range []struct {
-		run, finish, test string
-		push              bool
-	}{{s.runA, "merge", "touch owned", true}, {s.runB, "review", "", false}} {
-		brief, err := mutate.LoadBrief(t.Context(), f.conn, c.run)
-		if err != nil {
-			t.Fatal(err)
+// Each bot runs with its owner's run settings (SPEC §6.1, §8.6, §13.5): what
+// a member's runner receives carries nothing the owner or another member set.
+// The project merges locally, which a project with members may (user's
+// decision, 2026-12-04), and a member's bot runs on that member's runner.
+func TestRunSettingsAreTheBotOwners(t *testing.T) {
+	f, a, b := newOwnershipFixture(t)
+	c := f.invited("C", "CCC")
+	if got := f.column(`SELECT merge_via FROM projects WHERE id = ?`, a.project); got != "local" {
+		t.Fatalf("A's project merges by %s, want local", got)
+	}
+	for _, p := range []*party{b, c} {
+		f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": a.project, "login": p.login})
+	}
+	f.must(b, "project.repo.set", map[string]any{"id": newID(t), "project_id": a.project, "runner_id": b.machine.id, "path": gitRepo(t)})
+	// Scope deploy bots are told the commands in their first message.
+	for _, p := range []*party{a, b} {
+		f.must(p, "bot.update", map[string]any{"id": p.bot, "patch": map[string]any{"scope": "deploy"}})
+	}
+	f.must(a, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{
+		"finish": "deploy", "test_cmd": "touch a-test", "deploy_cmd": "touch a-deploy", "push_after_merge": true}})
+	f.must(c, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{
+		"finish": "deploy", "test_cmd": "touch c-test", "deploy_cmd": "touch c-deploy", "push_after_merge": true}})
+
+	// first starts a run of p's bot and answers the first message p's runner got.
+	first := func(p *party, title string) string {
+		t.Helper()
+		issue := newID(t)
+		f.must(p, "issue.create", map[string]any{"id": issue, "project_id": a.project, "title": title, "status": "todo", "assignee_id": p.bot})
+		run := f.waitState(issue, "running")
+		if run.RunnerID.String != p.machine.id {
+			t.Fatalf("%s's run went to runner %s, want %s", p.name, run.RunnerID.String, p.machine.id)
 		}
-		if brief.Finish != c.finish || brief.TestCmd != c.test || brief.Push != c.push || (c.test == "" && brief.DeployCmd != "") {
-			t.Errorf("brief of run %s: finish %s, test %q, deploy %q, push %v", c.run, brief.Finish, brief.TestCmd, brief.DeployCmd, brief.Push)
+		for _, term := range p.machine.tool.Terminals() {
+			if term.Job.Run == run.ID {
+				return term.Job.Message
+			}
 		}
+		t.Fatalf("%s's runner started no terminal for run %s", p.name, run.ID)
+		return ""
+	}
+	check := func(who, message string, want, never []string) {
+		t.Helper()
+		for _, s := range want {
+			if !strings.Contains(message, s) {
+				t.Errorf("%s's first message lacks %q:\n%s", who, s, message)
+			}
+		}
+		for _, s := range never {
+			if strings.Contains(message, s) {
+				t.Errorf("%s's first message has %q:\n%s", who, s, message)
+			}
+		}
+	}
+	others := []string{"a-test", "a-deploy", "c-test", "c-deploy"}
+
+	// B set nothing: B's bot waits for review, with no command and no push.
+	check("B with no settings", first(b, "B의 봇, 기본값"),
+		[]string{"확인자가 승인하면", "배포하지 않는다.", "push하지 않는다."}, append(others, "테스트 명령"))
+
+	// B's own settings, and nobody else's.
+	f.must(b, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"finish": "merge", "test_cmd": "touch b-test"}})
+	check("B", first(b, "B의 봇, 자기 설정"),
+		[]string{"테스트하고 머지한 뒤 `mt done`", "테스트 명령: `touch b-test`", "배포하지 않는다.", "push하지 않는다."}, others)
+
+	// The owner's bot keeps the owner's.
+	check("A", first(a, "A의 봇"),
+		[]string{"테스트하고 머지하고 push하고 배포한 뒤", "테스트 명령: `touch a-test`", "배포 명령: `touch a-deploy`", "push한다."},
+		[]string{"b-test", "c-test", "c-deploy"})
+
+	// MCP's project list tells each account its own finish.
+	for _, x := range []struct {
+		p    *party
+		want string
+	}{{a, "deploy"}, {b, "merge"}} {
+		session := f.mcpSession(x.p)
+		out, isErr := callTool(t, session, "list_projects", map[string]any{})
+		session.Close()
+		var projects []map[string]any
+		if isErr || json.Unmarshal([]byte(out), &projects) != nil {
+			t.Fatalf("MCP list_projects for %s: %s", x.p.name, out)
+		}
+		for _, project := range projects {
+			if project["key"] == a.key && project["finish"] != x.want {
+				t.Errorf("MCP list_projects for %s: %v, want finish %s", x.p.name, project, x.want)
+			}
+		}
+	}
+
+	// Nobody reaches another account's row: run_setting.set writes the asker's own.
+	if got := f.column(`SELECT group_concat(account_id || '=' || finish, ' ') FROM (SELECT account_id, finish FROM run_settings
+		WHERE project_id = ? AND deleted_at IS NULL ORDER BY account_id = ?, account_id = ?)`, a.project, b.id, c.id); got != a.id+"=deploy "+c.id+"=deploy "+b.id+"=merge" {
+		t.Errorf("run settings rows: %s", got)
+	}
+
+	// A member who leaves loses theirs, and comes back to the defaults.
+	f.must(c, "project.leave", map[string]any{"id": a.project})
+	if got := f.column(`SELECT deleted_at IS NOT NULL AND finish = 'review' AND test_cmd IS NULL AND deploy_cmd IS NULL AND NOT push_after_merge
+		FROM run_settings WHERE project_id = ? AND account_id = ?`, a.project, c.id); got != "1" {
+		t.Errorf("C's run settings after leaving: %s", got)
+	}
+	f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": a.project, "login": c.login})
+	f.must(c, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"finish": "merge"}})
+	if got := f.column(`SELECT finish || ' ' || COALESCE(test_cmd, '-') || ' ' || COALESCE(deploy_cmd, '-') || ' ' || push_after_merge || ' ' || (deleted_at IS NULL)
+		FROM run_settings WHERE project_id = ? AND account_id = ?`, a.project, c.id); got != "merge - - 0 1" {
+		t.Errorf("C's run settings after coming back: %s", got)
 	}
 }
 

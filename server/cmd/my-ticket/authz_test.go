@@ -24,9 +24,10 @@ func TestBotCannotChangeProjectsOrSettings(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}},
-		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "true"}}},
-		{"project.create", map[string]any{"id": newID(t), "name": "Other", "key": "OTH", "color": "blue", "test_cmd": "true"}},
+		{"run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}},
+		{"run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "true"}}},
+		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"default_branch": "evil"}}},
+		{"project.create", map[string]any{"id": newID(t), "name": "Other", "key": "OTH", "color": "blue"}},
 		{"project.archive", map[string]any{"id": f.project}},
 		{"setting.set", map[string]any{"key": "max_running", "value": 50}},
 		{"setting.set", map[string]any{"key": "push_failed", "value": false}},
@@ -36,17 +37,17 @@ func TestBotCannotChangeProjectsOrSettings(t *testing.T) {
 		}
 	}
 	var cmd, finish string
-	if err := f.conn.QueryRow(`SELECT COALESCE(test_cmd, ''), finish FROM projects WHERE id = ?`, f.project).Scan(&cmd, &finish); err != nil {
+	if err := f.conn.QueryRow(`SELECT COALESCE(test_cmd, ''), finish FROM run_settings WHERE project_id = ?`, f.project).Scan(&cmd, &finish); err != nil {
 		t.Fatal(err)
 	}
 	if cmd != "" || finish != "review" {
-		t.Fatalf("project changed by a bot: test_cmd %q finish %q", cmd, finish)
+		t.Fatalf("run settings changed by a bot: test_cmd %q finish %q", cmd, finish)
 	}
 	var running string
 	if err := f.conn.QueryRow(`SELECT value FROM settings WHERE key = 'max_running'`).Scan(&running); err != nil || running != "10" {
 		t.Fatalf("max_running %q %v", running, err)
 	}
-	f.mutate("project.update", map[string]any{"id": f.project, "patch": map[string]any{"test_cmd": "true"}})
+	f.mutate("run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"test_cmd": "true"}})
 	f.mutate("setting.set", map[string]any{"key": "push_failed", "value": false})
 }
 

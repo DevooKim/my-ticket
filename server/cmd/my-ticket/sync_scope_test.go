@@ -33,7 +33,7 @@ type secrets struct {
 func (f *ownershipFixture) writeSecrets(p *party) []string {
 	f.t.Helper()
 	mark := func(what string) string { return what + "-" + p.name + "-" + rand.Text()[:12] }
-	texts := []string{mark("이름"), mark("프로젝트"), mark("제목"), mark("설명"), mark("댓글"), mark("라벨"), mark("지시")}
+	texts := []string{mark("이름"), mark("프로젝트"), mark("제목"), mark("설명"), mark("댓글"), mark("라벨"), mark("지시"), mark("명령")}
 	f.must(p, "account.update", map[string]any{"name": texts[0]})
 	f.must(p, "project.update", map[string]any{"id": p.project, "patch": map[string]any{"name": texts[1]}})
 	f.must(p, "issue.update", map[string]any{"id": p.issue, "patch": map[string]any{"title": texts[2]}})
@@ -41,6 +41,12 @@ func (f *ownershipFixture) writeSecrets(p *party) []string {
 	f.must(p, "comment.create", map[string]any{"id": newID(f.t), "issue_id": p.issue, "body": texts[4]})
 	f.must(p, "label.update", map[string]any{"id": p.label, "patch": map[string]any{"name": texts[5]}})
 	f.must(p, "bot.update", map[string]any{"id": p.bot, "patch": map[string]any{"instructions": texts[6]}})
+	// A member's commands in a shared project are theirs alone (SPEC §7.6).
+	runProject := p.project
+	if f.shared != nil {
+		runProject = f.shared.id
+	}
+	f.must(p, "run_setting.set", map[string]any{"project_id": runProject, "patch": map[string]any{"test_cmd": texts[7]}})
 	return texts
 }
 
@@ -58,6 +64,7 @@ func (f *ownershipFixture) rowsOf(p *party) map[string][]string {
 		"bots":            `SELECT actor_id FROM bots WHERE actor_id IN (` + actors + `)`,
 		"projects":        projects,
 		"project_members": `SELECT id FROM project_members WHERE project_id IN (` + projects + `)`,
+		"run_settings":    `SELECT id FROM run_settings WHERE account_id = ?1`,
 		"project_repos":   `SELECT id FROM project_repos WHERE runner_id IN (SELECT id FROM runners WHERE owner_id = ?1)`,
 		"issues":          issues,
 		"labels":          `SELECT id FROM labels WHERE project_id IN (` + projects + `)`,

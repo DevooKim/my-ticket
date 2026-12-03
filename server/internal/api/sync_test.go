@@ -186,7 +186,8 @@ func TestSyncEntityLifecycle(t *testing.T) {
 		args       map[string]any
 		entity, op string
 	}{
-		{"project.update", map[string]any{"id": project, "patch": map[string]any{"push_after_merge": true}}, "projects", "put"},
+		{"project.update", map[string]any{"id": project, "patch": map[string]any{"merge_method": "squash"}}, "projects", "put"},
+		{"run_setting.set", map[string]any{"project_id": project, "patch": map[string]any{"push_after_merge": true}}, "run_settings", "put"},
 		{"project.archive", map[string]any{"id": project}, "projects", "put"},
 		{"project.unarchive", map[string]any{"id": project}, "projects", "put"},
 		{"project.repo.set", map[string]any{"id": repo, "project_id": project, "runner_id": runner, "path": "/fake/repo"}, "project_repos", "put"},
@@ -222,14 +223,14 @@ func TestSyncEntityLifecycle(t *testing.T) {
 			if tc.name == "setting.set" && row["value"] != float64(4) {
 				t.Fatalf("setting value is not a JSON number: %v", row)
 			}
-			if tc.name == "project.update" && row["push_after_merge"] != true {
-				t.Fatalf("project flag is not a JSON boolean: %v", row)
+			if tc.name == "run_setting.set" && row["push_after_merge"] != true {
+				t.Fatalf("run setting flag is not a JSON boolean: %v", row)
 			}
 		})
 	}
 	var snapshot mtsync.Snapshot
 	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
-	if len(snapshot.Rows) != 16 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
+	if len(snapshot.Rows) != 17 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
 		t.Fatalf("bad bootstrap table set: %v", snapshot.Rows)
 	}
 

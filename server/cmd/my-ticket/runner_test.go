@@ -144,7 +144,8 @@ func newRunnerFixtureWith(t *testing.T, finish string, more func(*sql.DB, huma.A
 	f.call(http.MethodPost, "/api/runners", f.human, map[string]string{"name": "test-runner"}, &created, http.StatusCreated)
 	f.runnerID, f.token = created.ID, created.Token
 	f.project = newID(t)
-	f.mutate("project.create", map[string]any{"id": f.project, "name": "Fake", "key": "TEST", "color": "blue", "finish": finish})
+	f.mutate("project.create", map[string]any{"id": f.project, "name": "Fake", "key": "TEST", "color": "blue"})
+	f.mutate("run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"finish": finish}})
 	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 10})
 	return f
 }

@@ -124,7 +124,7 @@ func TestRunQueuePersistsAndPromotesFIFO(t *testing.T) {
 	}
 	conn, _, router := open()
 	project, _, _ := setupIssue(t, router)
-	patch(t, router, "project", project, map[string]any{"finish": "merge"})
+	change(t, router, "run_setting.set", map[string]any{"project_id": project, "patch": map[string]any{"finish": "merge"}})
 	issues := make([]string, 4)
 	for i := range issues {
 		issues[i] = newRunIssue(t, router, project)

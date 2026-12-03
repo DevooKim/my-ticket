@@ -11,9 +11,25 @@ import (
 )
 
 // setProject sets the project's finish settings.
+// setProject changes the project, its run fields going to the person's own
+// run settings (SPEC §6.1).
 func (f *runnerFixture) setProject(patch map[string]any) {
 	f.t.Helper()
-	f.mutate("project.update", map[string]any{"id": f.project, "patch": patch})
+	common, run := map[string]any{}, map[string]any{}
+	for key, value := range patch {
+		switch key {
+		case "finish", "test_cmd", "deploy_cmd", "push_after_merge":
+			run[key] = value
+		default:
+			common[key] = value
+		}
+	}
+	if len(common) > 0 {
+		f.mutate("project.update", map[string]any{"id": f.project, "patch": common})
+	}
+	if len(run) > 0 {
+		f.mutate("run_setting.set", map[string]any{"project_id": f.project, "patch": run})
+	}
 }
 
 // done commits a file in the run's worktree and calls mt done.

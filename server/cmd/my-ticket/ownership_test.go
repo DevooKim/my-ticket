@@ -260,6 +260,7 @@ func (f *ownershipFixture) fill(p *party) {
 	f.must(p, "comment.create", map[string]any{"id": p.comment, "issue_id": p.issue, "body": "확인 부탁"})
 	f.must(p, "project.repo.set", map[string]any{"id": p.repo, "project_id": p.project, "runner_id": p.machine.id, "path": gitRepo(t)})
 	f.must(p, "setting.set", map[string]any{"key": "max_running", "value": 5})
+	f.must(p, "run_setting.set", map[string]any{"project_id": p.project, "patch": map[string]any{"test_cmd": "make test"}})
 	status, out := f.send(p, viaPerson, http.MethodPost, "/api/attachments", pngFile(t, p.issue))
 	var file struct{ ID string }
 	if status != http.StatusCreated || json.Unmarshal([]byte(out), &file) != nil {
@@ -321,6 +322,7 @@ func (f *ownershipFixture) owned(p *party) string {
 		`SELECT * FROM bots WHERE actor_id IN (` + actors + `)`,
 		`SELECT id, name, owner_id, deleted_at, token_hash IS NOT NULL FROM runners WHERE owner_id = ?1`,
 		`SELECT * FROM project_repos WHERE runner_id IN (SELECT id FROM runners WHERE owner_id = ?1)`,
+		`SELECT * FROM run_settings WHERE account_id = ?1`,
 		`SELECT id, state, runner_id, error, summary, deleted_at FROM runs WHERE bot_id IN (` + actors + `)`,
 		`SELECT count(*) FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE bot_id IN (` + actors + `))`,
 		`SELECT * FROM notices WHERE account_id = ?1`,
@@ -436,7 +438,10 @@ func crossMutations(t *testing.T) []crossMutation {
 			return map[string]any{"id": id(), "name": "끼어들기", "key": them.key, "color": "red"}
 		}},
 		{name: "project.update", args: func(them, me *party) map[string]any {
-			return map[string]any{"id": them.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}
+			return map[string]any{"id": them.project, "patch": map[string]any{"default_branch": "evil"}}
+		}},
+		{name: "run_setting.set", args: func(them, me *party) map[string]any {
+			return map[string]any{"project_id": them.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}
 		}},
 		{name: "project.delete", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
 		{name: "project.archive", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
