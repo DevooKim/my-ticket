@@ -57,7 +57,9 @@ type Runner struct {
 	// detecting keeps two model detections from running at once.
 	detecting sync.Mutex
 
-	mu sync.Mutex
+	listDirectories func(context.Context, string, string) (*DirectoryListing, error)
+	mu              sync.Mutex
+	directoryReads  map[string]*directoryRead
 	// live is the connected session, which finish steps report through
 	// when they end after a reconnect.
 	live *session

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -24,6 +25,16 @@ func TestRunnerDirectoryPicker(t *testing.T) {
 	}
 	if err := os.Rename(gitRepo(t), repo); err != nil {
 		t.Fatal(err)
+	}
+	homeRepo := filepath.Join(f.home, "Top repo")
+	if err := os.Rename(gitRepo(t), homeRepo); err != nil {
+		t.Fatal(err)
+	}
+	protected := filepath.Join(f.home, "Desktop")
+	if runtime.GOOS == "darwin" {
+		if err := os.Mkdir(protected, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sub := filepath.Join(repo, "src")
 	if err := os.Mkdir(sub, 0o700); err != nil {
@@ -48,7 +59,8 @@ func TestRunnerDirectoryPicker(t *testing.T) {
 		git                         bool
 		folders                     []runner.Directory
 	}{
-		{"home", "", f.home, "", false, []runner.Directory{{Name: "Projects"}}},
+		{"home", "", f.home, "", false, []runner.Directory{{Name: "Projects"}, {Name: "Top repo"}}},
+		{"home repository", homeRepo, homeRepo, f.home, true, nil},
 		{"container", group, group, f.home, false, []runner.Directory{{Name: "Example & tools", Git: true}}},
 		{"repository", repo, repo, group, true, []runner.Directory{{Name: "src"}}},
 		{"subfolder", sub, sub, repo, false, nil},
@@ -70,6 +82,14 @@ func TestRunnerDirectoryPicker(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f.call(http.MethodGet, endpoint+"?path="+url.QueryEscape(tc.path), f.human, nil, nil, http.StatusBadRequest)
 		})
+	}
+
+	if runtime.GOOS == "darwin" {
+		var out struct{ Detail string }
+		f.call(http.MethodGet, endpoint+"?path="+url.QueryEscape(protected), f.human, nil, &out, http.StatusLocked)
+		if out.Detail != runner.DirectoryPermissionRequired {
+			t.Fatalf("expected a folder permission error, got %+v", out)
+		}
 	}
 
 	botToken := rand.Text()

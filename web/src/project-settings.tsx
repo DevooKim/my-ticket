@@ -138,7 +138,7 @@ function RepoForm({ projectId, runner, repo }: { projectId: string; runner: Row;
   }
   return <div className="grid gap-2">
     <form onSubmit={save} className="settings-form">
-      <RepoPathField runner={runner} path={path} onChange={setPath} />
+      <RepoPathField runner={runner} path={path} savedPath={String(repo?.path ?? '')} onChange={setPath} />
       <label className="check-label"><input type="checkbox" checked={trust} onChange={event => setTrust(event.target.checked)} />ADE에서 신뢰함으로 등록</label>
       <Button type="submit" size="lg" variant="outline" disabled={busy || !path.trim()}>저장</Button>
       {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}

@@ -13,8 +13,8 @@ import type { Row } from './store/model'
 type Listing = components['schemas']['DirectoryListing']
 const disconnected = '러너 연결 끊김 · 경로 직접 입력'
 
-function FolderPicker({ runnerId, trigger, onPick }: {
-  runnerId: string; trigger: ReactElement; onPick: (path: string) => void
+function FolderPicker({ runnerId, savedPath, trigger, onPick }: {
+  runnerId: string; savedPath: string; trigger: ReactElement; onPick: (path: string) => void
 }) {
   const phone = usePhone()
   const labelId = useId()
@@ -33,7 +33,10 @@ function FolderPicker({ runnerId, trigger, onPick }: {
     api('GET', `/api/runners/${encodeURIComponent(runnerId)}/directories?${params}`)
       .then(body => { if (current) setListing(body as Listing) })
       .catch((err: unknown) => {
-        if (current) setError(err instanceof ApiError && err.status === 503 ? disconnected : '폴더 목록을 불러올 수 없습니다')
+        if (!current) return
+        const status = err instanceof ApiError ? err.status : undefined
+        setError(status === 423 ? '이 폴더는 macOS에서 접근을 허용해야 열 수 있습니다'
+          : status === 503 ? disconnected : '폴더 목록을 불러올 수 없습니다')
       })
     return () => { current = false }
   }, [open, path, runnerId])
@@ -46,7 +49,10 @@ function FolderPicker({ runnerId, trigger, onPick }: {
   }
   function setVisible(visible: boolean) {
     setOpen(visible)
-    if (!visible) go('')
+    if (visible) {
+      const separator = savedPath.replace(/\/+$/, '').lastIndexOf('/')
+      go(separator < 0 ? '' : savedPath.slice(0, separator) || '/')
+    }
   }
   const needle = query.trim().toLowerCase()
   const folders = listing?.folders?.filter(folder => folder.name.toLowerCase().includes(needle))
@@ -75,7 +81,7 @@ function FolderPicker({ runnerId, trigger, onPick }: {
     </Popover.Root>
 }
 
-export function RepoPathField({ runner, path, onChange }: { runner: Row; path: string; onChange: (path: string) => void }) {
+export function RepoPathField({ runner, path, savedPath, onChange }: { runner: Row; path: string; savedPath: string; onChange: (path: string) => void }) {
   const id = useId()
   const { online } = useStore()
   const now = useNow()
@@ -90,7 +96,7 @@ export function RepoPathField({ runner, path, onChange }: { runner: Row; path: s
     <label htmlFor={id}>{name}</label>
     <div className="flex min-w-0 items-center gap-2">
       {(!connected || manual) && <input ref={input} id={id} className="field path-field min-w-0 max-md:text-base!" name="path" aria-label={label} aria-describedby={!connected ? `${id}-status` : undefined} value={path} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false} required />}
-      {connected && <FolderPicker runnerId={String(runner.id)} onPick={pick} trigger={manual
+      {connected && <FolderPicker runnerId={String(runner.id)} savedPath={savedPath} onPick={pick} trigger={manual
         ? <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="폴더 선택" title="폴더 선택"><Folder /></Button>
         : <Button id={id} type="button" size="lg" variant="outline" className="path-field mobile-control min-w-0 justify-start max-md:w-auto" aria-label={label} title={path || '폴더 선택'}><Folder /><span className="truncate">{path || '폴더 선택'}</span></Button>} />}
       {connected && !manual && <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="경로 직접 입력" title="경로 직접 입력" onClick={() => setManual(true)}><Pencil /></Button>}

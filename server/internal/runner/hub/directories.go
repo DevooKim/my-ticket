@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -31,6 +32,9 @@ func (h *Hub) registerDirectories(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
+		if msg.Error == runner.DirectoryPermissionRequired {
+			return nil, huma.NewError(http.StatusLocked, runner.DirectoryPermissionRequired)
+		}
 		if msg.Error != "" {
 			return nil, huma.Error400BadRequest("folder unavailable")
 		}
@@ -40,6 +44,6 @@ func (h *Hub) registerDirectories(api huma.API) {
 		return &directoriesOutput{CacheControl: "no-store", Body: *msg.Directories}, nil
 	}, func(op *huma.Operation) {
 		op.OperationID = "list-runner-directories"
-		op.Errors = []int{400, 401, 403, 502, 503, 504}
+		op.Errors = []int{400, 401, 403, 423, 502, 503, 504}
 	})
 }
