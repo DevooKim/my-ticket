@@ -69,7 +69,7 @@ def setup(cookie):
     project = "0193a000-0000-7000-8000-00000000a001"
     call("POST", "/api/mutations", {"mutations": [{
         "id": "0193a000-0000-7000-8000-00000000b001", "name": "project.create",
-        "args": {"id": project, "name": "mac", "key": "MAC", "color": "oklch(0.74 0.1 166)", "finish": "review"},
+        "args": {"id": project, "name": "mac", "key": "MAC", "color": "oklch(0.74 0.1 166)"},
     }]}, cookie=cookie)
     return created["token"], project, human
 

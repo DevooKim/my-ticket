@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-pub const TABLES: [&str; 16] = [
+pub const TABLES: [&str; 17] = [
     "actors",
     "bots",
     "projects",
     "project_members",
+    "run_settings",
     "project_repos",
     "issues",
     "labels",
