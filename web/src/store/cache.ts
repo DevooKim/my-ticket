@@ -19,9 +19,10 @@ export function committed(tx: IDBTransaction): Promise<void> {
 }
 
 // Version 2 (0.2.0): settings are kept by id, and project_members is new.
-// The rows of version 1 are dropped and loaded again; requests waiting to be
-// sent stay.
-const version = 2
+// Version 3 (0.3.0): run_settings is new.
+// The rows of an older version are dropped and loaded again; requests waiting
+// to be sent stay.
+const version = 3
 
 export async function openCache(account: string) {
   const request = indexedDB.open(database(account), version)

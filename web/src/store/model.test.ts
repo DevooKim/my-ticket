@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, pingCursor, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, pingCursor, myRunSettings, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -230,4 +230,19 @@ test('a ping carries the cursor past changes the account does not see (SPEC §7.
   expect(pingCursor({ t: 'ping' })).toBeUndefined()
   expect(pingCursor({ t: 'ping', seq: -1 })).toBeUndefined()
   expect(pingCursor({ t: 'change', seq: 42 })).toBeUndefined()
+})
+
+test('run settings are shown at once: a new row from the defaults, then the patch on top of it', () => {
+  const rows = replay(makeRows(), [
+    pending('first', 'run_setting.set', { project_id: 'project', patch: { finish: 'merge', test_cmd: 'make test' } }),
+    pending('second', 'run_setting.set', { project_id: 'project', patch: { push_after_merge: true } }),
+  ])
+  expect([...rows.run_settings.values()]).toHaveLength(1)
+  expect(myRunSettings([...rows.run_settings.values()], 'project', null)).toMatchObject({
+    id: 'first', project_id: 'project', finish: 'merge', test_cmd: 'make test', deploy_cmd: null, push_after_merge: true, deleted_at: null,
+  })
+  // A row the server deleted (the member left) comes back from the defaults, not from its old values.
+  const gone = makeRows({ run_settings: [{ id: 'old', project_id: 'project', account_id: 'me', finish: 'deploy', deploy_cmd: 'make ship', push_after_merge: false, deleted_at: '2026-01-01' }] })
+  expect(replay(gone, [pending('again', 'run_setting.set', { project_id: 'project', patch: { finish: 'merge' } })]).run_settings.get('old'))
+    .toMatchObject({ finish: 'merge', deploy_cmd: null, deleted_at: null })
 })

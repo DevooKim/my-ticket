@@ -10,7 +10,8 @@ import { ciLabel, pullRequest } from './notices'
 import { PullLink, RunDots, RunStateIcon } from './run-block'
 import { runStateLabel } from './runs'
 import { useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef, type Project, type Row, type Status } from './store/model'
+import { issueNumber, issueRef, myRunSettings, type Project, type Row, type Status } from './store/model'
+import { currentAccount } from './account'
 
 const barColors: Record<Status, string> = {
   in_progress: 'var(--foreground)', in_review: 'var(--brand)', todo: 'var(--muted-foreground)',
@@ -131,6 +132,8 @@ function ProjectAside({ project }: { project: Project }) {
 
 export function ProjectView({ project }: { project: Project }) {
   const repos = useRows('project_repos')
+  // When done is each member's own (SPEC §6.1): this shows mine.
+  const settings = myRunSettings(useRows('run_settings'), project.id, currentAccount())
   const totals = useProjectCounts()
   const paths = repos.filter(repo => repo.project_id === project.id).map(repo => String(repo.path))
   return <div className="project-layout">
@@ -144,7 +147,7 @@ export function ProjectView({ project }: { project: Project }) {
         <div><dt>저장소</dt><dd className="font-mono">{String(project.github_repo || paths.join(', ') || '없음')}</dd></div>
         <div><dt>브랜치</dt><dd className="font-mono">{String(project.default_branch ?? 'main')}</dd></div>
         <div><dt>머지</dt><dd>{project.merge_via === 'github' ? 'GitHub PR' : '로컬'}</dd></div>
-        <div><dt>완료 시</dt><dd>{finishText.get(String(project.finish)) ?? '리뷰 요청'}</dd></div>
+        <div><dt>완료 시</dt><dd>{finishText.get(String(settings?.finish ?? 'review')) ?? '리뷰 요청'}</dd></div>
       </dl>
       <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/settings/projects/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />프로젝트 설정</Button>
     </aside>

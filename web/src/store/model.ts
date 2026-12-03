@@ -1,6 +1,6 @@
 import { currentAccount } from '../account'
 export const tables = [
-  'actors', 'bots', 'projects', 'project_members', 'project_repos', 'issues', 'labels', 'issue_labels',
+  'actors', 'bots', 'projects', 'project_members', 'run_settings', 'project_repos', 'issues', 'labels', 'issue_labels',
   'relations', 'comments', 'attachments', 'activities', 'runs', 'notices', 'runners', 'settings',
 ] as const
 
@@ -45,6 +45,14 @@ export function mySetting(settings: readonly Row[], key: string, account: string
 
 export function mySettings(settings: readonly Row[], account: string | null | undefined): Row[] {
   return settings.filter(row => live(row) && row.account_id != null && (account == null || row.account_id === account))
+}
+
+// What a project's runs do after a bot finishes, when the account set nothing (SPEC §6.1).
+export const runDefaults: Readonly<Record<string, unknown>> = { finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false }
+
+// myRunSettings is the account's own run settings row for a project. Sync sends only the account's own (SPEC §7.6).
+export function myRunSettings(rows: readonly Row[], project: string, account: string | null | undefined): Row | undefined {
+  return rows.find(row => row.project_id === project && live(row) && (account == null || row.account_id === account))
 }
 
 export function live(row: Row | undefined): boolean {
@@ -124,6 +132,15 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
         const match = mySetting([...view('settings').values()], args.key, account)
         const key = match ? rowID('settings', match) : requestID
         put('settings', key, { ...match, id: key, account_id: match?.account_id ?? account, key: args.key, value: args.value, deleted_at: null })
+        continue
+      }
+      if (name === 'run_setting.set' && typeof args.project_id === 'string' && object(args.patch)) {
+        // One row per project and account; the server names a new one (SPEC §6.1).
+        const account = currentAccount() ?? null
+        const match = [...view('run_settings').values()].find(row => row.project_id === args.project_id && (account == null || row.account_id === account))
+        const key = match ? rowID('run_settings', match) : requestID
+        const base = match && live(match) ? match : runDefaults
+        put('run_settings', key, { ...base, ...args.patch, id: key, project_id: args.project_id, account_id: match?.account_id ?? account, deleted_at: null })
         continue
       }
       if (name.startsWith('notice.') || name === 'issue.approve' || name === 'issue.rework' || name === 'run.answer' || name === 'run.retry') {
@@ -285,7 +302,6 @@ const rejections = new Map([
   ['assignee must be a member or your bot', '멤버나 내 봇에게만 할당할 수 있습니다'],
   ['already a member', '이미 멤버입니다'],
   ['the owner cannot leave', '소유자는 나갈 수 없습니다. 먼저 소유자를 넘기세요'],
-  ['projects with members merge through GitHub', '멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요'],
   ['label belongs to another project', '다른 프로젝트의 라벨입니다'],
   ['bot name is already in use', '이미 있는 이름'],
   ["reviewer must be a member or a member's bot", '멤버나 멤버의 봇만 확인자가 될 수 있습니다'],

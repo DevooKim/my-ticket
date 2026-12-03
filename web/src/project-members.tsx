@@ -46,10 +46,9 @@ function AddMember({ project }: { project: Project }) {
   const [open, setOpen] = useState(false)
   const [login, setLogin] = useState('')
   const [busy, setBusy] = useState(false)
-  const local = project.merge_via !== 'github'
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!login.trim() || busy || local) return
+    if (!login.trim() || busy) return
     setBusy(true)
     const error = await addMember(project.id, login.trim())
     setBusy(false)
@@ -59,17 +58,16 @@ function AddMember({ project }: { project: Project }) {
   if (!open) return <div className="set-row">
     <Button type="button" variant="outline" className="mobile-control" onClick={() => setOpen(true)}><UserPlus />멤버 추가</Button>
   </div>
-  return <form className="set-row set-wrap" onSubmit={add} noValidate>
-    <label className="set-grow">
+  return <form className="set-row member-add" onSubmit={add} noValidate>
+    <label className="member-login">
       <span className="sr-only">아이디</span>
       <input className="field font-mono" value={login} placeholder="아이디" aria-label="아이디" autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus
         onChange={event => setLogin(event.target.value)} />
     </label>
-    <div className="flex gap-2">
+    <div className="member-add-actions">
       <Button type="button" variant="outline" className="mobile-control" onClick={() => { setOpen(false); setLogin('') }}>취소</Button>
-      <Button type="submit" className="mobile-control" disabled={busy || local || !login.trim()}>추가</Button>
+      <Button type="submit" className="mobile-control" disabled={busy || !login.trim()}>추가</Button>
     </div>
-    {local && <p role="status" className="set-span w-full text-status-ask">멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요</p>}
   </form>
 }
 
