@@ -98,10 +98,10 @@ export function MissingBots() {
     await store.request('bot.create', { id: uuid7(), name, ade, role: 'worker', scope: 'commit', instructions: '', enabled: true })
     setBusy(false)
   }
-  return <div className="grid gap-2">{missing.map(ade => <div key={ade} className="missing-bot">
+  return <>{missing.map(ade => <div key={ade} className="set-row missing-bot">
     <span className="text-muted-foreground">{adeName(ade)} 봇 없음</span>
     <Button type="button" variant="outline" className="mobile-control" disabled={busy} onClick={() => void create(ade)}>봇 만들기</Button>
-  </div>)}</div>
+  </div>)}</>
 }
 
 // Asks a connected runner to look for models again; the new list arrives through sync.

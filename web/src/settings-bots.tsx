@@ -5,6 +5,7 @@ import { Button } from './components/ui/button'
 import { ActorName } from './issue-ui'
 import { MissingBots } from './model-fields'
 import { botSpec } from './runs'
+import { AreaHead, Group } from './settings-ui'
 import { store, useRows } from './store/hooks'
 import type { Row } from './store/model'
 
@@ -31,20 +32,24 @@ export function BotSettings() {
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   const name = (bot: Row) => String(actorMap.get(String(bot.actor_id))?.name ?? '')
   const sorted = [...bots].sort((a, b) => name(a).localeCompare(name(b)))
-  return <section id="bots" className="glass-panel settings-section">
-    <div className="bot-title"><h2>봇</h2><NewBotButton /></div>
-    <MissingBots />
-    {sorted.length > 0 ? <div className="bot-list">{sorted.map(bot => {
-      const actor = actorMap.get(String(bot.actor_id))
-      return <div key={String(bot.actor_id)} className="bot-line">
-        <BotSwitch bot={bot} actor={actor} />
-        <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bot-link">
-          {actor && <ActorName actor={actor} badge />}
-          <span className="bot-role text-muted-foreground">{botRoleName(bot)}</span>
-          <span className="bots-spec">{botSpec(bot)}</span>
-          <ChevronRight className="bot-go" aria-hidden="true" />
-        </Link>
-      </div>
-    })}</div> : <p className="text-muted-foreground">봇 없음</p>}
-  </section>
+  // Same shape as the other areas: the title row outside, the rows in a card.
+  return <div className="settings-stack">
+    <AreaHead title="봇"><NewBotButton /></AreaHead>
+    <Group>
+      <MissingBots />
+      {sorted.map(bot => {
+        const actor = actorMap.get(String(bot.actor_id))
+        return <div key={String(bot.actor_id)} className="set-row bot-line">
+          <BotSwitch bot={bot} actor={actor} />
+          <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bot-link">
+            {actor && <ActorName actor={actor} badge />}
+            <span className="bot-role text-muted-foreground">{botRoleName(bot)}</span>
+            <span className="bots-spec">{botSpec(bot)}</span>
+            <ChevronRight className="bot-go" aria-hidden="true" />
+          </Link>
+        </div>
+      })}
+      {sorted.length === 0 && <p className="set-row text-muted-foreground">봇 없음</p>}
+    </Group>
+  </div>
 }
