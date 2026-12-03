@@ -478,6 +478,8 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `mt issue create --project K --title … [--desc …] [--parent KEY] [--assign 봇] [--model m] [--effort e] [--status todo] [--blocked-by KEY]` | 등록. `--model`, `--effort`는 자율인 봇에만 쓴다 |
 | `mt issue update KEY [--status …] [--assign …] [--model m] [--effort e] [--title …] [--priority n]` | 수정 |
 | `mt comment KEY "글"` | 댓글 |
+| `mt project list` | 프로젝트 키, 이름, 보관 여부(`--json`은 `key`, `name`, `archived`). 보관한 프로젝트에는 `[보관됨]`이 붙는다 |
+| `mt inbox` | 확인함의 열린 항목(리뷰 요청 `review`, 질문 `question`, 실패 `failed`)과 이슈 키, 본문, `in_terminal`(`--json`은 `type`, `issue`, `title`, `body`, `in_terminal`, `created_at`. 최신이 먼저). 비어 있으면 "확인함이 비었다". 확인함은 사람의 것이므로 실행의 워크트리 안에서는 거절한다(봇은 `mt context`로 할 일을 본다) |
 | `mt bot list` | 봇 목록. 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위, 러너(`runner: mac`, `--json`은 `runner`와 `runner_id`), 켜짐 여부(`enabled: false`면 꺼진 봇이고 `--json`에도 `enabled`가 있다). 비어 있는 값은 `-`. 모델이나 effort를 비워 둔 봇은 그 봇의 러너가 감지한 고를 수 있는 값(`models`, `efforts`, `--json`에서는 `available_models`, `available_efforts`)도 보인다. 감지에 실패한 ADE는 `models: not detected (…)`. 실행의 워크트리 안에서 부르면(오케스트레이터) 그 실행과 같은 러너의 봇만 보인다 |
 | `mt context` | 지금 실행의 이슈, 댓글, 부모와 형제 이슈, 규칙 |
 | `mt log thought\|action "글"` | 실행 기록 남기기 |
@@ -486,13 +488,27 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `mt fail "이유"` | 실패로 끝 |
 | `mt approve KEY` / `mt rework KEY "의견"` | 확인자인 봇이 하위 이슈를 승인하거나 돌려보낸다 |
 | `mt answer KEY "답"` | 확인자인 봇이 하위 이슈의 질문에 답한다 |
-
-`mt approve|rework|answer`는 `POST /api/v1/issues/{key}/approve|rework|answer`를 부른다. `answer`는 그 이슈의 마지막 실행에 답한다.
-| `mt skill` | 에이전트용 사용 설명서 출력 |
+| `mt skill` | 에이전트용 사용 설명서를 출력한다. 부른 자리에 따라 다르다(아래). 설정 없이 된다 |
+| `mt skill install [--dir DIR]` | 스킬의 입구 파일(`SKILL.md`)을 깐다(아래). 설정 없이 된다 |
 | `mt runner register\|start\|install\|status` | 러너 |
 
+`mt approve|rework|answer`는 `POST /api/v1/issues/{key}/approve|rework|answer`를 부른다. `answer`는 그 이슈의 마지막 실행에 답한다. `mt project list`와 `mt inbox`는 MCP의 `list_projects`, `list_inbox`처럼 `GET /api/sync/bootstrap`을 읽는다.
+
+**`mt skill`** 은 에이전트(Claude Code, pi, codex 등)가 읽는 설명서다. 출력은 부른 자리로 정한다.
+
+- 봇 실행의 워크트리 안(실행 파일이 없어진 워크트리도 포함): 봇용 설명서(`brief.Skill`). 실행 안의 명령(`mt context`, `log`, `ask`, `done`, `fail`)과 하위 이슈를 확인하는 오케스트레이터의 명령.
+- 그 밖: 사용자 쪽 설명서. 사용자 곁에서 일하는 에이전트가 다른 저장소에서 `mt`로 이슈를 올리고, 보고, 봇에게 맡기고, 확인함을 처리하는 법이다. 준비 확인(`mt --version`, `mt login`이 안 돼 있으면 멈추고 사용자에게 알린다), 가리키는 법, 명령별 사용법, 봇에게 맡기기(봇을 맡기고 `todo`로 두면 바로 실행이 시작되므로 사용자가 시켰을 때만), 승인은 머지이므로 사용자가 시켰을 때만, 하지 않는 것(`mt runner`, `mt login`, 설정 파일), 좋은 티켓 쓰는 법을 담는다.
+
+설명서의 글은 Go 패키지 `server/internal/skill`(사용자 쪽, `go:embed`)과 `server/internal/brief`(봇용)에 하나씩만 있다.
+
+**`mt skill install`** 은 hc 스킬처럼 짧은 입구 파일만 깐다. 입구 파일은 `mt skill`을 읽고 따르라고만 적으므로 `mt`를 올려도 다시 깔지 않는다. 원본은 `server/internal/skill/SKILL.md`이고 바이너리에 들어 있다.
+
+- 기본: `~/.agents/skills/mt/SKILL.md`를 쓴다. `~/.claude/skills` 폴더가 있으면 `~/.claude/skills/mt`를 `~/.agents/skills/mt`를 가리키는 상대 심볼릭 링크로 만든다. 그 자리에 이미 다른 것(폴더, 다른 곳을 가리키는 링크)이 있으면 건드리지 않고 알린다(종료 코드는 0).
+- `--dir DIR`: `DIR/mt/SKILL.md`만 쓴다. 링크는 만들지 않는다.
+- 다시 실행하면 같은 결과다(덮어쓴다). 쓴 경로를 한 줄씩 출력한다.
+
 - `mt`는 **현재 폴더가 속한 워크트리**로 실행을 찾는다. 러너가 상태 폴더에 워크트리와 실행의 짝을 적어 둔다. 그래서 에이전트에게 환경 변수를 넘기지 않는다.
-- 실행 안에서 쓰는 토큰은 그 봇의 이름으로 행동한다. 실행의 워크트리 안에서는 `mt issue`, `mt comment`, `mt bot list`, `mt approve|rework|answer`도 `mt login` 대신 그 실행의 토큰을 쓴다. 그래서 봇이 만든 하위 이슈의 작성자와 확인자가 그 봇이 된다. 실행이 끝나 실행 파일이 없으면 `mt login` 설정으로 대신하지 않고 거절한다.
+- 실행 안에서 쓰는 토큰은 그 봇의 이름으로 행동한다. 실행의 워크트리 안에서는 `mt issue`, `mt comment`, `mt bot list`, `mt project list`, `mt approve|rework|answer`도 `mt login` 대신 그 실행의 토큰을 쓴다. 그래서 봇이 만든 하위 이슈의 작성자와 확인자가 그 봇이 된다. 실행이 끝나 실행 파일이 없으면 `mt login` 설정으로 대신하지 않고 거절한다.
 
 **첫 메시지**(러너가 조립한다): 이슈 번호와 제목, 설명, 댓글, 부모 이슈 요약, 봇의 `instructions`, 어디까지 할지(§8.6), 그리고 고정 규칙.
 

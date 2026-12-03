@@ -29,6 +29,17 @@ make gen    # sqlc Go 쿼리와 OpenAPI 웹 타입 생성
 
 서버, `mt`, 웹, Mac 앱은 `VERSION`의 번호 하나를 쓴다. 릴리즈 노트는 [`CHANGELOG.md`](CHANGELOG.md)이고, 쓰는 사람에게 보이는 변화는 맨 위 "다음 버전" 칸에 한 줄 적는다. `./bin/my-ticket --version`, `./bin/mt --version`으로 확인한다. 릴리즈 때는 `VERSION`, `CHANGELOG.md`, `mac/`의 버전을 고쳐 커밋한 뒤 `make release`로 검사하고 태그를 단다. 태그 push와 GitHub 릴리즈는 `make release PUBLISH=1`일 때만 한다(SPEC §19).
 
+## 에이전트 스킬
+
+Claude Code, pi, codex 같은 에이전트가 `mt`로 my-ticket을 다루게 하는 스킬이다(SPEC §8.7). 사용자가 다른 저장소에서 "이거 티켓으로 올려 줘"라고 하면 에이전트가 스킬을 읽고 `mt`를 부른다. 먼저 `mt login`으로 서버에 연결해 둔다.
+
+```sh
+mt skill install   # ~/.agents/skills/mt/SKILL.md를 쓰고, ~/.claude/skills가 있으면 거기에 링크
+mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려도 스킬을 다시 깔지 않는다
+```
+
+`--dir DIR`로 `DIR/mt/SKILL.md`만 쓸 수도 있다.
+
 ## MCP
 
 다른 AI 도구에서 my-ticket을 MCP 서버로 연결한다(SPEC §18). 엔드포인트는 `/mcp`(읽기와 쓰기)와 `/mcp/readonly`(읽기만)다. OAuth를 지원하는 클라이언트는 주소만 넣으면 동의 화면에서 비밀번호로 로그인한다. 아니면 설정에서 만든 API 토큰을 `Authorization: Bearer` 헤더로 넘긴다.
