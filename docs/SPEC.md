@@ -227,7 +227,7 @@ my-ticket/
 | `accounts` (0.2.0) | actor_id(사람), password_hash(bcrypt), admin, disabled_at(사용 중지), resync_seq(이 계정이 다시 받아야 하는 순번, §7.7), created_at | 아니오. 비밀번호 해시가 있어 변경 기록에 남기지 않는다 |
 | `account_links` (0.2.0) | id, kind(`invite`\|`reset`), hash(링크 비밀값의 해시), account_id(재설정할 계정. 초대는 쓰인 뒤 만든 계정), created_by(관리자), created_at, expires_at, used_at, deleted_at(취소) | 아니오 |
 | `bots` | actor_id, runner_id(봇이 도는 러너, §8.4. 주인의 러너), ade, model, effort, role(`worker`\|`orchestrator`), scope(`commit`\|`deploy`), instructions, enabled | 예 (주인만) |
-| `projects` | id, name, key, color, default_branch, finish(`review`\|`merge`\|`deploy`), test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`), next_number, archived_at, owner_id(소유자, 0.2.0). finish, test_cmd, deploy_cmd, push_after_merge는 0.3.0에서 `run_settings`로 옮기고 이 표에서 지운다 | 예 |
+| `projects` | id, name, key, color, default_branch, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`), next_number, archived_at, owner_id(소유자, 0.2.0) | 예 |
 | `project_members` (0.2.0) | id, project_id, actor_id(계정), role(`owner`\|`member`), created_at, deleted_at. (project_id, actor_id)는 하나뿐이다. 내보냈다가 다시 넣으면 같은 행을 살린다 | 예 |
 | `run_settings` (0.3.0) | id, project_id, account_id, finish, test_cmd, deploy_cmd, push_after_merge, deleted_at. (project_id, account_id)는 하나뿐이다. 행이 없으면 기본값(`review`, 명령 없음, push 안 함). 멤버가 나가면 값을 기본값으로 되돌리고 지운다(다시 들어오면 같은 행을 기본값에서 다시 쓴다) | 예 (그 계정만) |
 | `project_repos` | project_id, runner_id, path, trust_request(답을 기다리는 신뢰 등록 요청), trust(러너가 알려 준 ADE별 결과 JSON), trust_at | 예 (러너 주인만) |
@@ -879,7 +879,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 
 | 화면 | 내용 |
 |---|---|
-| 확인함 (첫 화면) | 리뷰 요청, 질문, 실패. 항목에서 바로 승인, 수정 요청, 답변. 터미널 질문은 화면의 끝부분을 고정폭으로 보여 주고, 확인함과 이슈 상세의 실행 덩어리에서 키를 보낼 수 있다. 리뷰 요청은 요청과 결과를 나란히 보인다. 바뀐 파일 목록은 보이지 않는다. 하위 이슈가 있는 상위 이슈의 리뷰 요청에는 하위 이슈 요약(`n/m`과 하위 이슈마다 한 줄)이 붙는다. 비어 있으면 "확인할 것이 없습니다" |
+| 확인함 (첫 화면) | 리뷰 요청, 질문, 실패, 할당됨, 멘션, 프로젝트에 추가됨. 봇 항목에서 바로 승인, 수정 요청, 답변. 터미널 질문은 화면의 끝부분을 고정폭으로 보여 주고, 확인함과 이슈 상세의 실행 덩어리에서 키를 보낼 수 있다. 리뷰 요청은 요청과 결과를 나란히 보인다. 바뀐 파일 목록은 보이지 않는다. 하위 이슈가 있는 상위 이슈의 리뷰 요청에는 하위 이슈 요약(`n/m`과 하위 이슈마다 한 줄)이 붙는다. 비어 있으면 "확인할 것이 없습니다" |
 | 프로젝트 | 폰은 프로젝트 목록(프로젝트마다 상태별 개수 막대, 실행 중인 봇, 질문·실패 수). 프로젝트를 열면 그 프로젝트의 이슈 목록, 정보(저장소, 브랜치, 머지, 완료 시), PR, 실행 중인 봇이 보인다. "프로젝트 설정"은 `/projects/<id>/settings`에서 열리고 같은 프로젝트가 선택된 채로 남는다. 뒤로 가면 그 프로젝트 화면이다. 사이드바의 프로젝트 +와 프로젝트 탭의 "프로젝트 만들기"로 만들고 나서도 새 프로젝트의 설정으로 간다 |
 | 이슈 | 상태별 또는 프로젝트별로 묶은 목록. 프로젝트, 담당자, 라벨, 우선순위로 필터한다. 프로젝트 선택지에는 보관한 프로젝트가 이슈를 가진 동안만 있다. 라벨은 프로젝트마다 따로라 필터는 라벨 이름으로 고르고(같은 이름이면 모든 프로젝트에서 맞는다), 프로젝트를 고르면 그 프로젝트의 라벨 이름만 보인다. 목록 줄의 라벨 선택은 그 이슈의 프로젝트 라벨만 |
 | 이슈 상세 | 제목, 설명(마크다운), 속성, 하위 이슈, 관계, 그리고 댓글·활동·실행이 시간순으로 섞인 타임라인. 실행은 접었다 펴는 덩어리로 보인다. 하위 이슈는 나무로 보인다: 상태, 번호, 제목, 담당 봇, 선행 이슈, 실행 중 표시, 마지막 실행의 한 줄(실행 중이면 마지막 기록). 줄을 누르면 그 이슈가 열린다. 사람은 줄에서 승인, 수정 요청, 재실행, 담당자 바꾸기를 하고, 상위 실행을 취소할 때는 하위 이슈 실행도 함께 취소되고 시작 전인 하위 이슈는 백로그로 옮겨진다고 확인 창에 보인다 |
