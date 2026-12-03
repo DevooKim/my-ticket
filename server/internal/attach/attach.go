@@ -109,7 +109,16 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	width, height := dimensions(kind, data)
+	// The new-issue form quotes the file in the description before the issue exists, so it names the file itself.
 	id, err := uuid.NewV7()
+	if given := r.FormValue("id"); given != "" {
+		parsed, perr := uuid.Parse(given)
+		if perr != nil || parsed.String() != given {
+			http.Error(w, "id must be a lowercase uuid", http.StatusBadRequest)
+			return
+		}
+		id, err = parsed, nil
+	}
 	if err != nil {
 		f.fail(w, r, fmt.Errorf("generate attachment id: %w", err))
 		return
@@ -125,7 +134,12 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, r, fmt.Errorf("create files directory: %w", err))
 		return
 	}
-	if err := os.WriteFile(f.path(out.ID), data, 0o640); err != nil {
+	// Exclusive create: a client-chosen id must never overwrite another attachment's bytes.
+	if err := writeNew(f.path(out.ID), data); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			http.Error(w, "attachment id already used", http.StatusConflict)
+			return
+		}
 		f.fail(w, r, fmt.Errorf("write attachment file: %w", err))
 		return
 	}
@@ -163,6 +177,23 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func writeNew(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return fmt.Errorf("create file: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("write file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("close file: %w", err)
+	}
+	return nil
 }
 
 func (f *Files) download(w http.ResponseWriter, r *http.Request) {

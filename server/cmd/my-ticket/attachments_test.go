@@ -100,12 +100,17 @@ func TestAttachments(t *testing.T) {
 	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 7, 5))); err != nil {
 		t.Fatal(err)
 	}
-	upload := func(issue, name string, data []byte, cookie *http.Cookie) *httptest.ResponseRecorder {
+	upload := func(issue, name string, data []byte, cookie *http.Cookie, id ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer
 		w := multipart.NewWriter(&body)
 		if err := w.WriteField("issue_id", issue); err != nil {
 			t.Fatal(err)
+		}
+		for _, given := range id {
+			if err := w.WriteField("id", given); err != nil {
+				t.Fatal(err)
+			}
 		}
 		part, err := w.CreateFormFile("file", name)
 		if err != nil {
@@ -184,6 +189,30 @@ func TestAttachments(t *testing.T) {
 		t.Fatalf("rejected uploads left files behind: %v, %v", entries, err)
 	}
 
+	// The new-issue form names the file before the issue exists, so a given id is kept. It must not take over another file's id.
+	chosen := newID()
+	if rec := upload(issueID, "named.png", pngData.Bytes(), cookie, chosen); rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"id":"`+chosen+`"`) {
+		t.Fatalf("upload with a given id: %d %s", rec.Code, rec.Body)
+	}
+	if rec := download(chosen, cookie); rec.Code != http.StatusOK {
+		t.Fatalf("download of a given id: %d", rec.Code)
+	}
+	for name, id := range map[string]string{"taken": chosen, "not a uuid": "../x", "upper case": strings.ToUpper(newID())} {
+		want := http.StatusBadRequest
+		if name == "taken" {
+			want = http.StatusConflict
+		}
+		if rec := upload(issueID, "again.png", pngData.Bytes(), cookie, id); rec.Code != want {
+			t.Fatalf("%s id: got %d, want %d", name, rec.Code, want)
+		}
+	}
+	if rec := upload(newID(), "a.png", pngData.Bytes(), cookie, newID()); rec.Code != http.StatusNotFound {
+		t.Fatalf("given id to a missing issue: %d", rec.Code)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatalf("rejected uploads left files behind: %v, %v", entries, err)
+	}
+
 	// A comment that quotes the image claims it, and deleting the comment frees the file.
 	commentID := newID()
 	mutateAll(map[string]any{"id": newID(), "name": "comment.create", "args": map[string]string{"id": commentID, "issue_id": issueID, "body": "![shot](" + made.URL + ")"}})
@@ -241,7 +270,7 @@ func TestAttachments(t *testing.T) {
 			deletes++
 		}
 	}
-	if puts < 3 || deletes != 2 {
+	if puts < 4 || deletes != 3 {
 		t.Fatalf("attachment changes did not reach the sync log: %d puts, %d deletes", puts, deletes)
 	}
 }

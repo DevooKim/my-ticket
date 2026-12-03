@@ -91,6 +91,16 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("%v sent %s", args, lastBody)
 		}
 	}
+	// The description travels with the create so the bot sees it from its first message.
+	if err := c.run(ctx, []string{"issue", "create", "--project", "TEST", "--title", "Next", "--desc", "Steps\nto repeat"}); err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(lastBody), &created); err != nil || created.Description != "Steps\nto repeat" {
+		t.Fatalf("create sent %s", lastBody)
+	}
 	if err := c.run(ctx, []string{"issue", "update", "TEST-1", "--blocked-by", " , "}); err == nil {
 		t.Fatal("empty blocked-by keys must be rejected")
 	}
