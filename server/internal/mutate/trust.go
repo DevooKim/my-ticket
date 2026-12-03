@@ -71,3 +71,55 @@ func (s *Service) RunnerTrust(ctx context.Context, runner, request string, resul
 		return m.record("project_repos", ids[0], "put")
 	})
 }
+
+// BranchCheck is a repository whose default branch the runner should look for.
+type BranchCheck struct {
+	Repo   string
+	Path   string
+	Branch string
+}
+
+// PendingBranchChecks lists a runner's repositories whose project's default
+// branch was not checked there yet: a new path, or a default branch changed
+// by the project's owner since (SPEC §8.4).
+func PendingBranchChecks(ctx context.Context, q rowsQuerier, runner string) ([]BranchCheck, error) {
+	rows, err := q.QueryContext(ctx, `SELECT pr.id, pr.path, p.default_branch FROM project_repos pr JOIN projects p ON p.id = pr.project_id
+		WHERE pr.runner_id = ? AND pr.deleted_at IS NULL AND p.deleted_at IS NULL
+		AND (pr.branch_checked IS NULL OR pr.branch_checked != p.default_branch) ORDER BY pr.id`, runner)
+	if err != nil {
+		return nil, fmt.Errorf("read default branch checks: %w", err)
+	}
+	defer rows.Close()
+	var out []BranchCheck
+	for rows.Next() {
+		var c BranchCheck
+		if err := rows.Scan(&c.Repo, &c.Path, &c.Branch); err != nil {
+			return nil, fmt.Errorf("scan default branch check: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate default branch checks: %w", err)
+	}
+	return out, nil
+}
+
+// RunnerBranch stores whether a runner found the default branch in one of its
+// repositories. An answer about a path or branch that changed since is
+// dropped; the next pass asks again.
+func (s *Service) RunnerBranch(ctx context.Context, runner, repo, path, branch, state string) error {
+	if !isID(repo) || branch == "" || (state != "found" && state != "missing") {
+		return rejected("invalid branch check")
+	}
+	return s.runWrite(ctx, func(m *mutation) error {
+		ids, err := m.ids(`SELECT pr.id FROM project_repos pr JOIN projects p ON p.id = pr.project_id
+			WHERE pr.id = ? AND pr.runner_id = ? AND pr.path = ? AND p.default_branch = ? AND pr.deleted_at IS NULL`, repo, runner, path, branch)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		if err := m.update("project_repos", repo, map[string]any{"branch_checked": branch, "branch_found": state == "found"}); err != nil {
+			return err
+		}
+		return m.record("project_repos", repo, "put")
+	})
+}

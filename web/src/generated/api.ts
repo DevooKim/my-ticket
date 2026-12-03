@@ -560,6 +560,8 @@ export interface components {
             role: string;
             scope: string;
             siblings: components["schemas"]["Issue"][] | null;
+            skip_approval?: boolean;
+            squash?: boolean;
             test_cmd?: string;
         };
         Change: {

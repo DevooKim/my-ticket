@@ -23,3 +23,17 @@ func (s *session) trust(msg Message) {
 	r.Log.Info("trust registered", "path", msg.Body, "results", results)
 	s.report(Message{T: TypeTrusted, ID: msg.ID, Trust: results})
 }
+
+// checkBranch tells the server whether a repository has the project's
+// default branch, so the settings say so before a run fails on it.
+func (s *session) checkBranch(msg Message) {
+	if msg.ID == "" || msg.Name == "" || !filepath.IsAbs(msg.Body) {
+		s.r.Log.Warn("ignore invalid branch check")
+		return
+	}
+	state := "missing"
+	if HasBranch(s.ctx, msg.Body, msg.Name) {
+		state = "found"
+	}
+	s.report(Message{T: TypeBranch, ID: msg.ID, Body: msg.Body, Name: msg.Name, State: state})
+}

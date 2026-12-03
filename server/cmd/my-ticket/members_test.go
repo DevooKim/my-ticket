@@ -485,13 +485,13 @@ func TestRemovingAMember(t *testing.T) {
 	}
 
 	// Handing over: B owns the project, A stays as a member and may leave.
-	f.must(a, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"test_cmd": "make test", "finish": "merge"}})
+	f.must(a, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"test_cmd": "make test", "approve": false}})
 	if got := f.try(a, "project.transfer", map[string]any{"id": s.id, "actor_id": b.id}); got != "" {
 		t.Fatalf("handing over to B: %q", got)
 	}
 	// Run settings stay each one's own: B does not take A's commands.
-	if got := f.column(`SELECT p.owner_id || ' ' || COALESCE((SELECT group_concat(rs.account_id || '=' || rs.finish || ':' || COALESCE(rs.test_cmd, '-'))
-		FROM run_settings rs WHERE rs.project_id = p.id AND rs.deleted_at IS NULL), '') FROM projects p WHERE p.id = ?`, s.id); got != b.id+" "+a.id+"=merge:make test" {
+	if got := f.column(`SELECT p.owner_id || ' ' || COALESCE((SELECT group_concat(rs.account_id || '=' || rs.approve || ':' || COALESCE(rs.test_cmd, '-'))
+		FROM run_settings rs WHERE rs.project_id = p.id AND rs.deleted_at IS NULL), '') FROM projects p WHERE p.id = ?`, s.id); got != b.id+" "+a.id+"=0:make test" {
 		t.Errorf("project after the handover: %s", got)
 	}
 	if got := f.column(`SELECT group_concat(actor_id || '=' || role, ' ') FROM (SELECT actor_id, role FROM project_members
@@ -722,9 +722,9 @@ func TestRunSettingsAreTheBotOwners(t *testing.T) {
 		f.must(p, "bot.update", map[string]any{"id": p.bot, "patch": map[string]any{"scope": "deploy"}})
 	}
 	f.must(a, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{
-		"finish": "deploy", "test_cmd": "touch a-test", "deploy_cmd": "touch a-deploy", "push_after_merge": true}})
+		"approve": false, "test_cmd": "touch a-test", "deploy_cmd": "touch a-deploy", "push_after_merge": true}})
 	f.must(c, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{
-		"finish": "deploy", "test_cmd": "touch c-test", "deploy_cmd": "touch c-deploy", "push_after_merge": true}})
+		"approve": false, "test_cmd": "touch c-test", "deploy_cmd": "touch c-deploy", "push_after_merge": true}})
 
 	// first starts a run of p's bot and answers the first message p's runner got.
 	first := func(p *party, title string) string {
@@ -763,7 +763,7 @@ func TestRunSettingsAreTheBotOwners(t *testing.T) {
 		[]string{"확인자가 승인하면", "배포하지 않는다.", "push하지 않는다."}, append(others, "테스트 명령"))
 
 	// B's own settings, and nobody else's.
-	f.must(b, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"finish": "merge", "test_cmd": "touch b-test"}})
+	f.must(b, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"approve": false, "test_cmd": "touch b-test"}})
 	check("B", first(b, "B의 봇, 자기 설정"),
 		[]string{"테스트하고 머지한 뒤 `mt done`", "테스트 명령: `touch b-test`", "배포하지 않는다.", "push하지 않는다."}, others)
 
@@ -772,11 +772,11 @@ func TestRunSettingsAreTheBotOwners(t *testing.T) {
 		[]string{"테스트하고 머지하고 push하고 배포한 뒤", "테스트 명령: `touch a-test`", "배포 명령: `touch a-deploy`", "push한다."},
 		[]string{"b-test", "c-test", "c-deploy"})
 
-	// MCP's project list tells each account its own finish.
+	// MCP's project list tells each account its own finish steps.
 	for _, x := range []struct {
 		p    *party
 		want string
-	}{{a, "deploy"}, {b, "merge"}} {
+	}{{a, "승인 없이 머지 · 로컬 · 배포"}, {b, "승인 없이 머지 · 로컬"}} {
 		session := f.mcpSession(x.p)
 		out, isErr := callTool(t, session, "list_projects", map[string]any{})
 		session.Close()
@@ -785,28 +785,28 @@ func TestRunSettingsAreTheBotOwners(t *testing.T) {
 			t.Fatalf("MCP list_projects for %s: %s", x.p.name, out)
 		}
 		for _, project := range projects {
-			if project["key"] == a.key && project["finish"] != x.want {
-				t.Errorf("MCP list_projects for %s: %v, want finish %s", x.p.name, project, x.want)
+			if project["key"] == a.key && (project["summary"] != x.want || project["approve"] != false) {
+				t.Errorf("MCP list_projects for %s: %v, want %s", x.p.name, project, x.want)
 			}
 		}
 	}
 
 	// Nobody reaches another account's row: run_setting.set writes the asker's own.
-	if got := f.column(`SELECT group_concat(account_id || '=' || finish, ' ') FROM (SELECT account_id, finish FROM run_settings
-		WHERE project_id = ? AND deleted_at IS NULL ORDER BY account_id = ?, account_id = ?)`, a.project, b.id, c.id); got != a.id+"=deploy "+c.id+"=deploy "+b.id+"=merge" {
+	if got := f.column(`SELECT group_concat(account_id || '=' || COALESCE(deploy_cmd, '-'), ' ') FROM (SELECT account_id, deploy_cmd FROM run_settings
+		WHERE project_id = ? AND deleted_at IS NULL ORDER BY account_id = ?, account_id = ?)`, a.project, b.id, c.id); got != a.id+"=touch a-deploy "+c.id+"=touch c-deploy "+b.id+"=-" {
 		t.Errorf("run settings rows: %s", got)
 	}
 
 	// A member who leaves loses theirs, and comes back to the defaults.
 	f.must(c, "project.leave", map[string]any{"id": a.project})
-	if got := f.column(`SELECT deleted_at IS NOT NULL AND finish = 'review' AND test_cmd IS NULL AND deploy_cmd IS NULL AND NOT push_after_merge
+	if got := f.column(`SELECT deleted_at IS NOT NULL AND approve AND test_cmd IS NULL AND deploy_cmd IS NULL AND NOT push_after_merge
 		FROM run_settings WHERE project_id = ? AND account_id = ?`, a.project, c.id); got != "1" {
 		t.Errorf("C's run settings after leaving: %s", got)
 	}
 	f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": a.project, "login": c.login})
-	f.must(c, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"finish": "merge"}})
-	if got := f.column(`SELECT finish || ' ' || COALESCE(test_cmd, '-') || ' ' || COALESCE(deploy_cmd, '-') || ' ' || push_after_merge || ' ' || (deleted_at IS NULL)
-		FROM run_settings WHERE project_id = ? AND account_id = ?`, a.project, c.id); got != "merge - - 0 1" {
+	f.must(c, "run_setting.set", map[string]any{"project_id": a.project, "patch": map[string]any{"approve": false}})
+	if got := f.column(`SELECT approve || ' ' || COALESCE(test_cmd, '-') || ' ' || COALESCE(deploy_cmd, '-') || ' ' || push_after_merge || ' ' || (deleted_at IS NULL)
+		FROM run_settings WHERE project_id = ? AND account_id = ?`, a.project, c.id); got != "0 - - 0 1" {
 		t.Errorf("C's run settings after coming back: %s", got)
 	}
 }

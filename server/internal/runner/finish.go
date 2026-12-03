@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"my-ticket/server/internal/brief"
 )
 
 // FinishFunc runs the finish steps (test, merge, push, deploy) of a run.
@@ -29,10 +31,11 @@ const (
 
 // Finish runs what the runner owns after mt done or an approval (SPEC §8.6).
 // A scope `commit` bot leaves everything to the runner: the test command in
-// the worktree (merge and deploy projects), the merge, the push when the
-// project asks for it, and the deploy command where the base branch was
-// merged. A scope `deploy` bot did all that itself, so the runner only
-// checks that its branch reached the base branch and cleans up.
+// the worktree when the run goes on without approval, the merge (a merge
+// commit or one squashed commit), the push when the owner asks for it, and
+// the deploy command where the base branch was merged when the owner set
+// one. A scope `deploy` bot did all that itself, so the runner only checks
+// that its branch reached the base branch and cleans up.
 func Finish(ctx context.Context, job Job, worktree string, output func(string)) error {
 	b := job.Brief
 	if b.IntoParent {
@@ -56,22 +59,33 @@ func Finish(ctx context.Context, job Job, worktree string, output func(string)) 
 		// the cleanup, which comes after every other step.
 		return nil
 	}
-	if b.Finish == "merge" || b.Finish == "deploy" {
+	// An approved run is not tested here: the person saw the work (SPEC §8.6).
+	if b.SkipApproval {
 		if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
 			return err
 		}
 	}
-	return mergeThen(ctx, job.Repo, worktree, job.Branch, job.BaseBranch, func(dir string) error {
+	squash := ""
+	if b.Squash {
+		squash = squashMessage(job)
+	}
+	return mergeThen(ctx, job.Repo, worktree, job.Branch, job.BaseBranch, squash, func(dir string) error {
 		if b.Push {
 			if err := push(ctx, dir, job.BaseBranch, output); err != nil {
 				return err
 			}
 		}
-		if b.Finish == "deploy" {
+		if brief.Deploys(b) {
 			return step(ctx, dir, "배포", b.DeployCmd, output)
 		}
 		return nil
 	})
+}
+
+// squashMessage names a squashed commit like GitHub names a squashed pull
+// request: the issue key and title.
+func squashMessage(job Job) string {
+	return strings.Join(strings.Fields(job.Issue+" "+job.Title), " ")
 }
 
 // finished reports whether a run's worktree and branch are both gone.
@@ -140,7 +154,7 @@ func push(ctx context.Context, dir, base string, output func(string)) error {
 }
 
 // Verify checks that a scope `deploy` bot merged its branch into the base
-// branch, then removes the run worktree and branch (SPEC §8.6). A branch that
+// branch, with a merge commit or squashed, then removes the run worktree and branch (SPEC §8.6). A branch that
 // did not get there stays, with its worktree, for a retry.
 func Verify(ctx context.Context, repo, worktree, branch, base string, output func(string)) error {
 	if branch == "" || base == "" {
@@ -155,7 +169,7 @@ func Verify(ctx context.Context, repo, worktree, branch, base string, output fun
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
 		return errors.New("기준 브랜치 없음: " + base)
 	}
-	if _, err := git(ctx, repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base); err != nil {
+	if !merged(ctx, repo, branch, base) {
 		return errors.New(branch + "이 " + base + "에 머지되지 않음")
 	}
 	if found, err := dirty(ctx, worktree); err != nil {

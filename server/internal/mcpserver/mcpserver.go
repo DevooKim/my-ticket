@@ -7,7 +7,6 @@ package mcpserver
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"my-ticket/server/internal/auth"
+	"my-ticket/server/internal/steps"
 )
 
 // TokenActor returns the actor and scope of a token, or an error if it cannot be used.
@@ -209,21 +209,20 @@ func (t tools) addRead(s *mcp.Server) {
 		func(ctx context.Context, req *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
 			return raw(t.call(ctx, req, http.MethodGet, issuePath(in.Key), nil))
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_projects", Description: "List projects and their keys.", Annotations: readOnly()},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_projects", Description: "List projects and their keys, with the caller's own finish steps: whether its runs wait for approval and whether they deploy.", Annotations: readOnly()},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			snap, err := t.bootstrap(ctx, req)
 			if err != nil {
 				return nil, nil, err
 			}
-			// finish is the caller's own run setting (SPEC §6.1): what its runners do in the project.
-			finish := map[any]any{}
-			for _, rs := range live(snap.RunSettings) {
-				finish[rs["project_id"]] = rs["finish"]
-			}
+			// The finish steps are the caller's own run settings (SPEC §6.1): what its runners do in the project.
+			rows := snap.steps()
 			out := []map[string]any{}
 			for _, p := range live(snap.Projects) {
-				row := pick(p, "key", "name", "default_branch", "merge_via", "github_repo", "archived_at")
-				row["finish"] = cmp.Or(finish[p["id"]], any("review"))
+				row := pick(p, "key", "name", "default_branch", "merge_via", "merge_method", "github_repo", "archived_at")
+				settings := steps.SettingsOf(rows, p["id"])
+				row["approve"], row["deploy"] = settings.Approve, settings.Deploy != ""
+				row["summary"] = steps.ProjectSummary(rows, p)
 				out = append(out, row)
 			}
 			return text(out)
@@ -256,7 +255,7 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			return text(out)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions, failures, assignments, mentions and project additions waiting for the person.", Annotations: readOnly()},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions, failures, assignments, mentions and project additions waiting for the person. A review request says what approving it does (on_approve).", Annotations: readOnly()},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			snap, err := t.bootstrap(ctx, req)
 			if err != nil {
@@ -293,6 +292,12 @@ func (t tools) addRead(s *mcp.Server) {
 				}
 				if name := actors[n["actor_id"]]; name != "" {
 					row["actor"] = name
+				}
+				if n["type"] == "review" {
+					// What 승인 sets off, in the inbox's words (SPEC §10.6).
+					if a, ok := steps.ApprovalOf(snap.steps(), n["run_id"]); ok {
+						row["on_approve"] = a.Line()
+					}
 				}
 				out = append(out, row)
 			}
@@ -396,6 +401,11 @@ type snapshot struct {
 	Runners     []map[string]any `json:"runners"`
 	Issues      []map[string]any `json:"issues"`
 	Notices     []map[string]any `json:"notices"`
+	Runs        []map[string]any `json:"runs"`
+}
+
+func (s snapshot) steps() steps.Rows {
+	return steps.Rows{Projects: s.Projects, RunSettings: s.RunSettings, Bots: s.Bots, Issues: s.Issues, Runs: s.Runs}
 }
 
 // bootstrap reads the rows of the token's account (SPEC §7.6, §18.2).

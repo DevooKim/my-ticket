@@ -100,6 +100,8 @@ type session struct {
 	// trusting holds trust requests sent on this connection; a new
 	// connection sends unanswered ones again.
 	trusting map[string]bool
+	// branching holds the default branch checks sent on this connection.
+	branching map[string]bool
 	// removing holds runs whose terminals were asked to be removed on this
 	// connection; a new connection asks again until the runner confirms.
 	removing map[string]bool
@@ -277,6 +279,9 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		}
 	}
 	if err := h.askTrust(ctx, s); err != nil {
+		return err
+	}
+	if err := h.askBranches(ctx, s); err != nil {
 		return err
 	}
 	watched, err := mutate.WatchedPullRequests(ctx, h.conn, s.runner)
@@ -549,7 +554,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}, removing: map[string]bool{}, tidying: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}, branching: map[string]bool{}, removing: map[string]bool{}, tidying: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -724,6 +729,12 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	case runner.TypeModels:
 		return h.models(ctx, s, msg)
+	case runner.TypeBranch:
+		err := h.service.RunnerBranch(ctx, s.runner, msg.ID, msg.Body, msg.Name, msg.State)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Error: err.Error()})
+		}
+		return err
 	case runner.TypeTrusted:
 		err := h.service.RunnerTrust(ctx, s.runner, msg.ID, msg.Trust)
 		if mutate.IsRejected(err) {

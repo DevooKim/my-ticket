@@ -403,12 +403,13 @@ func WatchedPullRequests(ctx context.Context, q rowsQuerier, runner string) ([]W
 }
 
 // autoMerge reports whether a run's pull request is merged by the runner once
-// its checks pass: the project's finish mode is `merge` or `deploy` (SPEC §8.8).
+// its checks pass, or at once when it has none: the bot owner goes on
+// without approval (SPEC §8.8).
 func (m *mutation) autoMerge(run string) (bool, error) {
 	var auto bool
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+runSetting("finish", "'review'")+` != 'review' AND `+pullRequestIssue+` FROM runs r JOIN issues i ON i.id = r.issue_id
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT NOT `+runSetting("approve", "1")+` AND `+pullRequestIssue+` FROM runs r JOIN issues i ON i.id = r.issue_id
 		JOIN projects p ON p.id = i.project_id JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, run).Scan(&auto); err != nil {
-		return false, fmt.Errorf("read pull request finish mode: %w", err)
+		return false, fmt.Errorf("read pull request run settings: %w", err)
 	}
 	return auto, nil
 }
@@ -417,10 +418,10 @@ func (m *mutation) autoMerge(run string) (bool, error) {
 // pull request of a run waiting in review, and returns the run's state:
 //   - merged there: the run finishes, which cleans up and completes the issue;
 //   - closed without a merge: the run fails;
-//   - open: the state and checks are kept, and in a project that merges by
-//     itself the passing checks finish the run. When those projects cannot
-//     merge by themselves (failing checks, or no checks at all) the run asks
-//     the person like a review project does.
+//   - open: the state and checks are kept. Without approval, passing checks
+//     finish the run, and so does a pull request with no checks at all: the
+//     runner's test command decides then. Failing checks ask the person like
+//     a review does.
 func (s *Service) RunnerPullRequestStatus(ctx context.Context, runner, run string, number int64, state, checks string) (string, error) {
 	var result string
 	err := s.runWrite(ctx, func(m *mutation) error {
@@ -490,12 +491,12 @@ func (s *Service) RunnerPullRequestStatus(ctx context.Context, runner, run strin
 			return err
 		}
 		switch checks {
-		case "passing":
+		case "passing", "none":
 			m.skipSlots = true
 			defer func() { m.skipSlots = false }()
 			result = "finishing"
 			return m.changeRunState(run, "finishing")
-		case "failing", "none":
+		case "failing":
 			if checks == current.Checks.String {
 				return nil
 			}

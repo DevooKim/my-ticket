@@ -541,15 +541,47 @@ func TestFailingChecksAskThePersonInAMergeProject(t *testing.T) {
 	}
 }
 
-func TestPullRequestWithoutChecksAsksThePersonInAMergeProject(t *testing.T) {
-	f := newRunnerFixture(t, "merge")
-	repo, _ := reviewRepo(t)
-	f.setRepo(repo)
-	f.githubProject()
-	f.startRunner([]string{"claude"}, nil)
-	issue, run, _, _ := f.pullReady()
-	f.waitChecks(run, "none")
-	eventually(t, func() bool { return len(f.notices(issue)) == 1 }, func() string { return "no review item" })
+// Without approval, a pull request with no checks at all is merged once the
+// runner's test passes, or at once without a test command (SPEC §8.8). It
+// never turns into a review request.
+func TestPullRequestWithoutChecksMergesWithoutApproval(t *testing.T) {
+	for _, tt := range []struct {
+		name, test string
+		ok         bool
+		event      string
+	}{
+		{"after a passing test", "touch tested.txt", true, "테스트 통과: touch tested.txt"},
+		{"at once without a test command", "", true, "테스트 명령 없음"},
+		{"not when the test fails", "echo broken; exit 3", false, "테스트 실패: echo broken; exit 3 (종료 코드 3)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRunnerFixture(t, "merge")
+			repo, _ := reviewRepo(t)
+			f.setRepo(repo)
+			gh := f.githubProject()
+			if tt.test != "" {
+				f.setProject(map[string]any{"test_cmd": tt.test})
+			}
+			f.startRunner([]string{"claude"}, nil)
+			issue, run, _, n := f.pullReady()
+			want := map[bool]string{true: "succeeded", false: "failed"}[tt.ok]
+			f.waitState(issue, want)
+			if f.prChecks(run) != "none" {
+				t.Errorf("checks %q", f.prChecks(run))
+			}
+			if !hasEvent(f.events(run), "action: ", tt.event) {
+				t.Errorf("events %q", f.events(run))
+			}
+			if merged := len(gh.merged) == 1; merged != tt.ok || (tt.ok && gh.prs[n].state != "MERGED") {
+				t.Fatalf("merged %v", gh.merged)
+			}
+			for _, notice := range f.notices(issue) {
+				if notice.Type == "review" {
+					t.Errorf("a review item without approval: %+v", notice)
+				}
+			}
+		})
+	}
 }
 
 func TestDeployProjectDeploysWhatGitHubMerged(t *testing.T) {
@@ -655,7 +687,7 @@ func TestDeployBotOpensItsOwnPullRequest(t *testing.T) {
 	issue, started, token := f.agentRun()
 	first := f.terminal(f.run(issue).Terminal.String).Job.Message
 	for _, want := range []string{
-		"브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. 머지는 GitHub에서 한다.",
+		"브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. 사람이 확인하고 승인하면 러너가 PR을 머지한다.",
 		"`git push origin mt/test-1`", "`gh pr create --repo " + ghRepo + " --base main --head mt/test-1 ",
 		"머지하지 않고 배포하지 않는다.",
 	} {
@@ -695,7 +727,11 @@ func TestDeployBotOpensItsOwnPullRequest(t *testing.T) {
 	}
 }
 
-func TestSubIssuesMergeLocallyInAGitHubProject(t *testing.T) {
+// A sub-issue whose parent has no branch to grow from merges into the base
+// branch like a top-level issue, so it goes through a pull request too
+// (SPEC §8.8). One that grew from its parent's branch merges back locally
+// (TestOrchestratorSplitsReviewsAndMerges).
+func TestSubIssuesIntoTheBaseBranchGoThroughAPullRequest(t *testing.T) {
 	f := newRunnerFixture(t, "review")
 	repo, origin := reviewRepo(t)
 	f.setRepo(repo)
@@ -709,20 +745,27 @@ func TestSubIssuesMergeLocallyInAGitHubProject(t *testing.T) {
 		"status": "todo", "assignee_id": seedBot})
 	f.issues++
 	run := f.waitState(child, "running")
-	if strings.Contains(f.terminal(run.Terminal.String).Job.Message, "PR") {
-		t.Errorf("a sub-issue is told about pull requests:\n%s", f.terminal(run.Terminal.String).Job.Message)
+	if first := f.terminal(run.Terminal.String).Job.Message; !strings.Contains(first, "러너가 브랜치를 push하고 PR을 연다.") {
+		t.Errorf("a sub-issue into main is not told about its pull request:\n%s", first)
 	}
 	worktree := f.state.Worktree("TEST-2")
 	commitFile(t, worktree, "sort.txt", "sort\n", "add sort")
 	f.call(http.MethodPost, "/api/agent/done", f.runToken(run.ID), map[string]string{"summary": "정렬 추가"}, nil)
 	f.waitState(child, "reviewing")
+	number, url, _ := f.waitPull(run.ID)
+	if number != 1 || url != prURL(1) || gh.created() != 1 {
+		t.Fatalf("pull request %d %q, created %d", number, url, gh.created())
+	}
+	if got := gitIn(t, origin, "rev-list", "--count", "main..mt/test-2"); got != "1" {
+		t.Fatalf("origin branch has %s commits", got)
+	}
 	f.mutate("issue.approve", map[string]any{"id": child})
 	f.waitState(child, "succeeded")
-	if _, err := os.Stat(repo + "/sort.txt"); err != nil {
-		t.Fatalf("sub-issue not merged locally: %v", err)
+	if len(gh.merged) != 1 || gh.merged[0] != "squash" {
+		t.Fatalf("merged %v", gh.merged)
 	}
-	if len(gh.calls) != 0 || gitIn(t, origin, "branch", "--list", "mt/*") != "" {
-		t.Fatalf("gh calls %v", gh.calls)
+	if _, err := os.Stat(repo + "/sort.txt"); err == nil {
+		t.Fatal("sub-issue merged locally as well")
 	}
 }
 

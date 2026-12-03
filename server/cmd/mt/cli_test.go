@@ -226,15 +226,18 @@ func TestProjectListAndInbox(t *testing.T) {
 		fmt.Fprint(w, `{"rows":{
 			"projects":[
 				{"id":"p2","key":"LIB","name":"공용 라이브러리","archived_at":"2026-01-02T00:00:00Z","deleted_at":null},
-				{"id":"p1","key":"WEB","name":"웹 앱","archived_at":null,"deleted_at":null},
+				{"id":"p1","key":"WEB","name":"웹 앱","archived_at":null,"deleted_at":null,"default_branch":"main","merge_via":"local","merge_method":"merge"},
 				{"id":"p3","key":"OLD","name":"지운 것","archived_at":null,"deleted_at":"2026-01-02T00:00:00Z"}],
 			"actors":[
 				{"id":"u1","kind":"human","name":"민지","deleted_at":null}],
+			"run_settings":[{"id":"s1","project_id":"p1","approve":true,"deploy_cmd":"make deploy","push_after_merge":false,"deleted_at":null}],
+			"bots":[{"actor_id":"b1","scope":"commit","deleted_at":null}],
+			"runs":[{"id":"r1","issue_id":"i1","bot_id":"b1","attempt":1,"state":"reviewing","base_branch":"main","deleted_at":null}],
 			"issues":[
 				{"id":"i1","project_id":"p1","number":12,"title":"목록 이미지 늦게 뜸","deleted_at":null},
 				{"id":"i2","project_id":"p2","number":3,"title":"날짜 함수","deleted_at":null}],
 			"notices":[
-				{"id":"n1","type":"review","issue_id":"i1","body":"썸네일 320px로 변경. 테스트 통과","in_terminal":false,"created_at":"2026-01-02T10:00:00Z","resolved_at":null,"deleted_at":null},
+				{"id":"n1","type":"review","issue_id":"i1","run_id":"r1","body":"썸네일 320px로 변경. 테스트 통과","in_terminal":false,"created_at":"2026-01-02T10:00:00Z","resolved_at":null,"deleted_at":null},
 				{"id":"n2","type":"question","issue_id":"i2","body":"시간대는?","in_terminal":true,"created_at":"2026-01-03T10:00:00Z","resolved_at":null,"deleted_at":null},
 				{"id":"n3","type":"failed","issue_id":"i2","body":"닫힌 것","in_terminal":false,"created_at":"2026-01-01T10:00:00Z","resolved_at":"2026-01-02T00:00:00Z","deleted_at":null},
 				{"id":"n4","type":"assigned","issue_id":"i1","actor_id":"u1","body":"","in_terminal":false,"created_at":"2026-01-04T10:00:00Z","resolved_at":null,"deleted_at":null},
@@ -253,14 +256,15 @@ func TestProjectListAndInbox(t *testing.T) {
 		text string
 		json string
 	}{
-		{[]string{"project", "list"}, "LIB  공용 라이브러리  [보관됨]\nWEB  웹 앱\n",
-			`[{"archived":true,"key":"LIB","name":"공용 라이브러리"},{"archived":false,"key":"WEB","name":"웹 앱"}]`},
-		{[]string{"inbox"}, "WEB  [added]  웹 앱\n  민지 님이 프로젝트에 추가\nWEB-12  [mention]  목록 이미지 늦게 뜸\n  민지: @seoyeon 확인\nWEB-12  [assigned]  목록 이미지 늦게 뜸\n  민지 님이 나에게 할당\nLIB-3  [question]  날짜 함수  (터미널에서만 답할 수 있음)\n  시간대는?\nWEB-12  [review]  목록 이미지 늦게 뜸\n  썸네일 320px로 변경. 테스트 통과\n",
+		{[]string{"project", "list"}, "LIB  공용 라이브러리  [보관됨]\nWEB  웹 앱  승인 후 머지 · 로컬 · 배포\n",
+			`[{"approve":true,"archived":true,"key":"LIB","name":"공용 라이브러리","summary":"승인 후 머지 · 로컬"},` +
+				`{"approve":true,"archived":false,"key":"WEB","name":"웹 앱","summary":"승인 후 머지 · 로컬 · 배포"}]`},
+		{[]string{"inbox"}, "WEB  [added]  웹 앱\n  민지 님이 프로젝트에 추가\nWEB-12  [mention]  목록 이미지 늦게 뜸\n  민지: @seoyeon 확인\nWEB-12  [assigned]  목록 이미지 늦게 뜸\n  민지 님이 나에게 할당\nLIB-3  [question]  날짜 함수  (터미널에서만 답할 수 있음)\n  시간대는?\nWEB-12  [review]  목록 이미지 늦게 뜸\n  썸네일 320px로 변경. 테스트 통과\n  승인하면 main에 머지하고 배포합니다\n",
 			`[{"actor":"민지","body":"","created_at":"2026-01-06T10:00:00Z","in_terminal":false,"project":"WEB","title":"웹 앱","type":"added"},` +
 				`{"actor":"민지","body":"@seoyeon 확인","created_at":"2026-01-05T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"mention"},` +
 				`{"actor":"민지","body":"","created_at":"2026-01-04T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"assigned"},` +
 				`{"body":"시간대는?","created_at":"2026-01-03T10:00:00Z","in_terminal":true,"issue":"LIB-3","title":"날짜 함수","type":"question"},` +
-				`{"body":"썸네일 320px로 변경. 테스트 통과","created_at":"2026-01-02T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"review"}]`},
+				`{"body":"썸네일 320px로 변경. 테스트 통과","created_at":"2026-01-02T10:00:00Z","in_terminal":false,"issue":"WEB-12","on_approve":"승인하면 main에 머지하고 배포합니다","title":"목록 이미지 늦게 뜸","type":"review"}]`},
 	} {
 		out.Reset()
 		if err := c.run(ctx, tt.args); err != nil || out.String() != tt.text {
@@ -293,5 +297,32 @@ func TestProjectListAndInbox(t *testing.T) {
 	out.Reset()
 	if err := c.run(ctx, []string{"inbox", "--json"}); err != nil || strings.TrimSpace(out.String()) != "[]" {
 		t.Fatalf("empty inbox json: %v %q", err, out.String())
+	}
+}
+
+// mt approve says what it set off, from what the snapshot showed before
+// (SPEC §8.7): a sub-issue into its parent, a pull request, a top-level merge.
+func TestApprovalOutcome(t *testing.T) {
+	snap := []byte(`{"rows":{
+		"projects":[{"id":"p1","key":"WEB","default_branch":"main","merge_via":"github","github_repo":"acme/web","merge_method":"squash"},
+			{"id":"p2","key":"LIB","default_branch":"main","merge_via":"local","merge_method":"merge"}],
+		"issues":[{"id":"i1","project_id":"p1","number":40},{"id":"i2","project_id":"p1","number":41,"parent_id":"i1"},
+			{"id":"i3","project_id":"p2","number":7},{"id":"i4","project_id":"p2","number":8}],
+		"bots":[{"actor_id":"b1","scope":"commit"}],
+		"runs":[{"id":"r1","issue_id":"i1","bot_id":"b1","attempt":1,"state":"reviewing","base_branch":"main","pr_number":18},
+			{"id":"r2","issue_id":"i2","bot_id":"b1","attempt":2,"state":"reviewing","base_branch":"mt/web-40"},
+			{"id":"r0","issue_id":"i2","bot_id":"b1","attempt":1,"state":"canceled","base_branch":"mt/web-40"},
+			{"id":"r3","issue_id":"i3","bot_id":"b1","attempt":1,"state":"reviewing","base_branch":"main"},
+			{"id":"r4","issue_id":"i4","bot_id":"b1","attempt":1,"state":"running","base_branch":"main"}]}}`)
+	for key, want := range map[string]string{
+		"WEB-40": "PR #18을 스쿼시 머지합니다.",
+		"WEB-41": "상위 이슈의 브랜치에 머지합니다.",
+		"LIB-7":  "main에 머지합니다.",
+		"LIB-8":  "",
+		"LIB-9":  "",
+	} {
+		if got := approvalOutcome(snap, key); got != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
 	}
 }

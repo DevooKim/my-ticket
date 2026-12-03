@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+
+	"my-ticket/server/internal/steps"
 )
 
 // bootstrapRows is the part of /api/sync/bootstrap the list commands read.
@@ -16,7 +19,13 @@ type bootstrapRows struct {
 		Projects []map[string]any `json:"projects"`
 		Issues   []map[string]any `json:"issues"`
 		Notices  []map[string]any `json:"notices"`
+		// The account's own run settings (SPEC §7.6).
+		RunSettings []map[string]any `json:"run_settings"`
 	} `json:"rows"`
+}
+
+func (s bootstrapRows) steps() steps.Rows {
+	return steps.Rows{Projects: s.Rows.Projects, RunSettings: s.Rows.RunSettings, Bots: s.Rows.Bots, Issues: s.Rows.Issues, Runs: s.Rows.Runs}
 }
 
 // readBootstrap turns the snapshot into the rows of the command that asked
@@ -73,7 +82,9 @@ func projectRows(s bootstrapRows) []map[string]any {
 		if p["deleted_at"] != nil {
 			continue
 		}
-		rows = append(rows, map[string]any{"key": p["key"], "name": p["name"], "archived": p["archived_at"] != nil})
+		settings := steps.SettingsOf(s.steps(), p["id"])
+		rows = append(rows, map[string]any{"key": p["key"], "name": p["name"], "archived": p["archived_at"] != nil,
+			"approve": settings.Approve, "summary": steps.ProjectSummary(s.steps(), p)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return fmt.Sprint(rows[i]["key"]) < fmt.Sprint(rows[j]["key"]) })
 	return rows
@@ -117,6 +128,11 @@ func inboxRows(s bootstrapRows) []map[string]any {
 		if name := actors[n["actor_id"]]; name != "" {
 			row["actor"] = name
 		}
+		if n["type"] == "review" {
+			if a, ok := steps.ApprovalOf(s.steps(), n["run_id"]); ok {
+				row["on_approve"] = a.Line()
+			}
+		}
 		rows = append(rows, row)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return fmt.Sprint(rows[i]["created_at"]) > fmt.Sprint(rows[j]["created_at"]) })
@@ -128,6 +144,7 @@ func (c *cli) printProjects(data []byte) error {
 		Key      string `json:"key"`
 		Name     string `json:"name"`
 		Archived bool   `json:"archived"`
+		Summary  string `json:"summary"`
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return fmt.Errorf("decode projects: %w", err)
@@ -136,7 +153,7 @@ func (c *cli) printProjects(data []byte) error {
 		if r.Archived {
 			fmt.Fprintf(c.out, "%s  %s  [보관됨]\n", r.Key, r.Name)
 		} else {
-			fmt.Fprintf(c.out, "%s  %s\n", r.Key, r.Name)
+			fmt.Fprintf(c.out, "%s  %s  %s\n", r.Key, r.Name, r.Summary)
 		}
 	}
 	return nil
@@ -151,6 +168,7 @@ func (c *cli) printInbox(data []byte) error {
 		Actor      string `json:"actor"`
 		Body       string `json:"body"`
 		InTerminal bool   `json:"in_terminal"`
+		OnApprove  string `json:"on_approve"`
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return fmt.Errorf("decode inbox: %w", err)
@@ -186,6 +204,46 @@ func (c *cli) printInbox(data []byte) error {
 		if detail != "" {
 			fmt.Fprintln(c.out, "  "+detail)
 		}
+		if r.OnApprove != "" {
+			fmt.Fprintln(c.out, "  "+r.OnApprove)
+		}
 	}
 	return nil
+}
+
+// approvalOutcome says what approving the issue key sets off, from a
+// snapshot read before the approval: "main에 머지합니다." (SPEC §10.6).
+// It is empty when the snapshot does not show the issue's run in review.
+func approvalOutcome(data []byte, key string) string {
+	var s bootstrapRows
+	if json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	keys := map[any]string{}
+	for _, p := range s.Rows.Projects {
+		keys[p["id"]], _ = p["key"].(string)
+	}
+	var issue any
+	for _, i := range s.Rows.Issues {
+		if n, ok := i["number"].(float64); ok && i["deleted_at"] == nil && fmt.Sprintf("%s-%d", keys[i["project_id"]], int64(n)) == key {
+			issue = i["id"]
+		}
+	}
+	var latest map[string]any
+	for _, r := range s.Rows.Runs {
+		if issue != nil && r["issue_id"] == issue && r["deleted_at"] == nil {
+			attempt := func(row map[string]any) float64 { n, _ := row["attempt"].(float64); return n }
+			if latest == nil || attempt(r) > attempt(latest) {
+				latest = r
+			}
+		}
+	}
+	if latest == nil || latest["state"] != "reviewing" {
+		return ""
+	}
+	a, ok := steps.ApprovalOf(s.steps(), latest["id"])
+	if !ok {
+		return ""
+	}
+	return strings.TrimPrefix(a.Line(), "승인하면 ") + "."
 }

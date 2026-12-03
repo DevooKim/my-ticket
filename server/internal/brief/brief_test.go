@@ -12,7 +12,7 @@ func TestFirstMessage(t *testing.T) {
 		Comments: []Comment{{Author: "나", Body: "폰에서 특히.\n와이파이에서도."}},
 		Parent:   &Issue{Key: "WEB-40", Title: "목록 개선", Status: "in_progress", Description: long},
 		Siblings: []Issue{{Key: "WEB-42", Title: "캐시", Status: "todo"}},
-		Role:     "worker", Scope: "commit", Finish: "review", Instructions: "테스트를 먼저 쓴다.",
+		Role:     "worker", Scope: "commit", Instructions: "테스트를 먼저 쓴다.",
 	}
 	tests := []struct {
 		name    string
@@ -37,46 +37,59 @@ func TestFirstMessage(t *testing.T) {
 			nil},
 		{"orchestrator may start agents", func(b Brief) Brief { b.Role = "orchestrator"; return b }, false,
 			[]string{"- 먼저 `mt skill`을 읽는다."}, []string{"다른 에이전트"}},
-		{"deploy project leaves deploying to the runner", func(b Brief) Brief { b.Finish = "deploy"; return b }, false,
+		{"a deploy command without approval leaves deploying to the runner", func(b Brief) Brief { b.SkipApproval, b.DeployCmd = true, "./deploy.sh"; return b }, false,
 			[]string{"테스트, 머지, 배포는 러너가 한다."}, nil},
-		{"commit bot never merges or pushes itself", func(b Brief) Brief { b.Finish = "merge"; b.Push = true; b.TestCmd = "make test"; return b }, false,
+		{"an approved deploy is the runner's too", func(b Brief) Brief { b.DeployCmd = "./deploy.sh"; return b }, false,
+			[]string{"사람이 확인하고 승인하면 러너가 머지하고 배포한다."}, []string{"./deploy.sh"}},
+		{"commit bot never merges or pushes itself", func(b Brief) Brief { b.SkipApproval = true; b.Push = true; b.TestCmd = "make test"; return b }, false,
 			[]string{"테스트와 머지는 러너가 한다.", "- 이 워크트리 안에서만 작업한다. push하지 않는다."}, []string{"## 머지와 명령", "make test"}},
-		{"deploy bot in a review project waits for the approval", func(b Brief) Brief { return deployBot(b, "review") }, false,
+		{"deploy bot in a review project waits for the approval", func(b Brief) Brief { return deployBot(b, false) }, false,
 			[]string{"\"승인됨\"이 들어온다. 그때 테스트하고 머지한 뒤 `mt done`을 다시 부른다.", "## 머지와 명령",
 				"`main` 브랜치가 체크아웃된 곳에서 `git merge --no-ff mt/web-41`. 저장소는 `/repo`.",
 				"테스트 명령: `make test`", "- 배포하지 않는다.", "- push하지 않는다.", "- 구현은 이 워크트리 안에서 한다."},
 			[]string{"배포 명령", "이 워크트리 안에서만"}},
 		{"deploy bot in a review project deploys when there is a deploy command", func(b Brief) Brief {
-			b = deployBot(b, "review")
+			b = deployBot(b, false)
 			b.DeployCmd = "./deploy.sh"
 			b.Approved = true
 			return b
 		}, false, []string{"확인자가 승인했다. 테스트하고 머지하고 배포한 뒤 `mt done`을 부른다.", "배포 명령: `./deploy.sh`"}, []string{"배포하지 않는다"}},
-		{"commit bot's pull request is opened by the runner", func(b Brief) Brief { b.PullRequest, b.GithubRepo, b.Finish = true, "acme/web-app", "merge"; return b }, false,
-			[]string{"러너가 브랜치를 push하고 PR을 연다. 머지는 GitHub에서 한다."}, []string{"테스트와 머지는 러너가 한다.", "gh pr create"}},
+		{"commit bot's pull request is opened by the runner", func(b Brief) Brief {
+			b.PullRequest, b.GithubRepo, b.SkipApproval, b.TestCmd = true, "acme/web-app", true, "make test"
+			return b
+		}, false, []string{"러너가 브랜치를 push하고 PR을 연다. CI가 통과하면(CI가 없으면 바로) 러너가 테스트한 뒤 PR을 머지한다."},
+			[]string{"테스트와 머지는 러너가 한다.", "gh pr create", "GitHub에서 한다"}},
+		{"an approved pull request is merged and deployed by the runner", func(b Brief) Brief {
+			b.PullRequest, b.GithubRepo, b.DeployCmd = true, "acme/web-app", "./deploy.sh"
+			return b
+		}, false, []string{"러너가 브랜치를 push하고 PR을 연다. 사람이 확인하고 승인하면 러너가 PR을 머지하고 배포한다."}, []string{"./deploy.sh"}},
+		{"deploy bot squashes a local merge into one commit", func(b Brief) Brief {
+			b = deployBot(b, true)
+			b.Squash = true
+			return b
+		}, false, []string{"`git merge --squash mt/web-41` 뒤 `git commit -m \"WEB-41 목록 이미지 늦게 뜸\"`. 커밋 하나로 합친다."}, []string{"--no-ff"}},
 		{"deploy bot opens the pull request itself", func(b Brief) Brief {
-			b = deployBot(b, "review")
+			b = deployBot(b, false)
 			b.PullRequest, b.GithubRepo, b.Push = true, "acme/web-app", true
 			return b
-		}, false, []string{"브랜치를 push하고 PR을 연 다음 `mt done`을 부른다.", "`git push origin mt/web-41`",
+		}, false, []string{"브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. 사람이 확인하고 승인하면 러너가 PR을 머지한다.", "`git push origin mt/web-41`",
 			"`gh pr create --repo acme/web-app --base main --head mt/web-41 ", "테스트 명령: `make test`", "머지하지 않고 배포하지 않는다."},
 			[]string{"git merge", "\"승인됨\"", "배포 명령"}},
-		{"deploy bot in a merge project never deploys", func(b Brief) Brief {
-			b = deployBot(b, "merge")
-			b.DeployCmd = "./deploy.sh"
+		{"deploy bot without a deploy command never deploys", func(b Brief) Brief {
+			b = deployBot(b, true)
 			b.Push = true
 			return b
 		}, false, []string{"구현하고 커밋한 뒤 테스트하고 머지하고 push한 뒤 `mt done`을 부른다.", "- 배포하지 않는다.", "- 머지한 뒤 `main` 브랜치를 push한다."},
 			[]string{"배포 명령", "push하지 않는다"}},
-		{"deploy bot in a deploy project deploys", func(b Brief) Brief {
-			b = deployBot(b, "deploy")
+		{"deploy bot with a deploy command deploys", func(b Brief) Brief {
+			b = deployBot(b, true)
 			b.DeployCmd = "./deploy.sh"
 			return b
 		}, false, []string{"구현하고 커밋한 뒤 테스트하고 머지하고 배포한 뒤 `mt done`을 부른다.", "배포 명령: `./deploy.sh`"}, []string{"배포하지 않는다"}},
 		{"bare issue", func(b Brief) Brief { return Brief{Issue: Issue{Key: "WEB-1", Title: "제목"}, Role: "worker"} }, false,
 			[]string{"WEB-1 제목\n\n## 어디까지\n"}, []string{"## 댓글", "## 부모 이슈", "## 봇 지시문"}},
 		{"sub-issue goes back into its parent's branch, whatever the scope", func(b Brief) Brief {
-			b = deployBot(b, "deploy")
+			b = deployBot(b, true)
 			b.IntoParent = true
 			return b
 		}, false, []string{"확인자가 승인하면 러너가 상위 이슈의 브랜치에 머지한다.", "- 이 워크트리 안에서만 작업한다. push하지 않는다."},
@@ -116,14 +129,14 @@ func TestFirstMessage(t *testing.T) {
 	}
 }
 
-func deployBot(b Brief, finish string) Brief {
-	b.Scope, b.Finish, b.TestCmd = "deploy", finish, "make test"
+func deployBot(b Brief, skipApproval bool) Brief {
+	b.Scope, b.SkipApproval, b.TestCmd = "deploy", skipApproval, "make test"
 	b.Branch, b.Base, b.Repo = "mt/web-41", "main", "/repo"
 	return b
 }
 
 func TestApproval(t *testing.T) {
-	b := deployBot(Brief{}, "review")
+	b := deployBot(Brief{}, false)
 	if got := Approval(b); got != "승인됨. 테스트하고 머지한 뒤 `mt done --summary`를 다시 부른다." {
 		t.Fatalf("approval %q", got)
 	}
@@ -171,5 +184,19 @@ func TestSkillTiesEachOverrideToItsEmptyField(t *testing.T) {
 func TestSkillKeepsWorkAwayFromDisabledBots(t *testing.T) {
 	if !strings.Contains(Skill, "꺼진 봇(enabled: false)에는 맡기지 않는다") {
 		t.Error("skill does not tell an orchestrator to skip disabled bots")
+	}
+}
+
+// Runners before 0.4.0 read the finish mode; it keeps them doing what the
+// upgrade kept (SPEC §6.4 0.4.0).
+func TestFinishMode(t *testing.T) {
+	for _, tt := range []struct {
+		skip   bool
+		deploy string
+		want   string
+	}{{false, "", "review"}, {false, "./deploy.sh", "review"}, {true, "", "merge"}, {true, " ", "merge"}, {true, "./deploy.sh", "deploy"}} {
+		if got := FinishMode(tt.skip, tt.deploy); got != tt.want {
+			t.Errorf("FinishMode(%v, %q) = %q, want %q", tt.skip, tt.deploy, got, tt.want)
+		}
 	}
 }

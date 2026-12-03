@@ -449,6 +449,13 @@ func (c *cli) run(ctx context.Context, args []string) error {
 			return fmt.Errorf("unknown option --%s", k)
 		}
 	}
+	outcome := ""
+	if p[0] == "approve" && !jsonOut {
+		// Read before approving: the run leaves review with the approval.
+		if snap, _, err := c.call(ctx, cfg, http.MethodGet, "/api/sync/bootstrap", nil, nil); err == nil {
+			outcome = approvalOutcome(snap, p[1])
+		}
+	}
 	data, _, err := c.call(ctx, cfg, method, path, body, nil)
 	if err != nil {
 		return err
@@ -467,9 +474,13 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
 	}
+	if p[0] == "approve" && outcome != "" {
+		_, err = fmt.Fprintln(c.out, p[1]+" 승인함. "+outcome)
+		return err
+	}
 	// A reviewer bot reads these, so they follow the first message's Korean.
 	if text, ok := map[string]string{
-		"approve": "승인함. 러너가 하위 브랜치를 머지한다.",
+		"approve": "승인함.",
 		"rework":  "수정 요청함. 같은 브랜치에서 다시 일한다.",
 		"answer":  "답함. 답이 그 터미널에 들어간다.",
 	}[p[0]]; ok {

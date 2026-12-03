@@ -10,15 +10,16 @@ import (
 	"time"
 )
 
-// setProject sets the project's finish settings.
 // setProject changes the project, its run fields going to the person's own
-// run settings (SPEC §6.1).
+// run settings (SPEC §6.1). A finish mode is read as approves does.
 func (f *runnerFixture) setProject(patch map[string]any) {
 	f.t.Helper()
 	common, run := map[string]any{}, map[string]any{}
 	for key, value := range patch {
 		switch key {
-		case "finish", "test_cmd", "deploy_cmd", "push_after_merge":
+		case "finish":
+			run["approve"] = approves(value.(string))
+		case "approve", "test_cmd", "deploy_cmd", "push_after_merge":
 			run[key] = value
 		default:
 			common[key] = value
@@ -264,20 +265,25 @@ func (f *runnerFixture) runToken(run string) string {
 	return file.Token
 }
 
-func TestDeployBotInAMergeProject(t *testing.T) {
+// A scope `deploy` bot that goes on without approval is told the owner's
+// commands and runs them itself; the runner only checks the merge.
+func TestDeployBotRunsTheCommandsItself(t *testing.T) {
 	out := t.TempDir()
 	f := newRunnerFixture(t, "merge")
 	repo, _ := reviewRepo(t)
 	f.setRepo(repo)
 	f.deployBot()
-	marker := filepath.Join(out, "deployed.txt")
-	f.setProject(map[string]any{"test_cmd": "touch " + marker, "deploy_cmd": "touch " + marker})
+	tested, deployed := filepath.Join(out, "tested.txt"), filepath.Join(out, "deployed.txt")
+	f.setProject(map[string]any{"test_cmd": "touch " + tested, "deploy_cmd": "touch " + deployed})
 	f.startRunner([]string{"claude"}, nil)
 	issue, run, token := f.agentRun()
 	address := f.run(issue).Terminal.String
 	first := f.terminal(address).Job.Message
-	if !strings.Contains(first, "구현하고 커밋한 뒤 테스트하고 머지한 뒤 `mt done`을 부른다.") || !strings.Contains(first, "- 배포하지 않는다.") || strings.Contains(first, "배포 명령") {
-		t.Fatalf("first message:\n%s", first)
+	for _, want := range []string{"구현하고 커밋한 뒤 테스트하고 머지하고 배포한 뒤 `mt done`을 부른다.", "테스트 명령: `touch " + tested + "`",
+		"배포 명령: `touch " + deployed + "`. 머지한 곳에서 돌린다."} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("first message lacks %q:\n%s", want, first)
+		}
 	}
 	worktree := f.state.Worktree("TEST-1")
 	commitFile(t, worktree, "hello.txt", "hello\n", "add hello")
@@ -290,8 +296,10 @@ func TestDeployBotInAMergeProject(t *testing.T) {
 	if _, err := os.Stat(worktree); err == nil {
 		t.Fatal("worktree kept")
 	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("runner ran a project command for a scope deploy bot")
+	for _, marker := range []string{tested, deployed} {
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("runner ran a project command for a scope deploy bot")
+		}
 	}
 	if got := f.issueStatus(issue); got != "done" {
 		t.Fatalf("issue status %s", got)

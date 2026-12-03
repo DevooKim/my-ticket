@@ -181,13 +181,15 @@ func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool)
 // and the worktree stays. It never pushes and never switches the branch of
 // a checkout.
 func Merge(ctx context.Context, repo, worktree, branch, base string) error {
-	return mergeThen(ctx, repo, worktree, branch, base, nil)
+	return mergeThen(ctx, repo, worktree, branch, base, "", nil)
 }
 
 // mergeThen merges like Merge and runs after in the checkout that received
-// the merge, before a temporary one is removed. The run worktree and branch
-// are removed even when after fails: the branch is merged by then.
-func mergeThen(ctx context.Context, repo, worktree, branch, base string, after func(dir string) error) error {
+// the merge, before a temporary one is removed. With a squash message the
+// branch goes in as one commit with that message instead of a merge commit.
+// The run worktree and branch are removed even when after fails: the branch
+// is merged by then.
+func mergeThen(ctx context.Context, repo, worktree, branch, base, squash string, after func(dir string) error) error {
 	if branch == "" || base == "" {
 		return errors.New("브랜치 정보 없음")
 	}
@@ -208,6 +210,22 @@ func mergeThen(ctx context.Context, repo, worktree, branch, base string, after f
 	} else if changes != "" {
 		return errors.New("기준 브랜치 " + base + "에 커밋하지 않은 변경 있음: " + target)
 	}
+	if squash != "" {
+		err = squashMerge(ctx, target, branch, squash)
+	} else {
+		err = mergeCommit(ctx, target, branch)
+	}
+	if err != nil {
+		return err
+	}
+	var failed error
+	if after != nil {
+		failed = after(target)
+	}
+	return joinCleanup(failed, cleanup(ctx, repo, worktree, branch))
+}
+
+func mergeCommit(ctx context.Context, target, branch string) error {
 	if _, err := git(ctx, target, "merge", "--no-ff", "--no-edit", branch); err != nil {
 		conflicts, _ := git(ctx, target, "diff", "--name-only", "--diff-filter=U")
 		_, _ = git(ctx, target, "merge", "--abort")
@@ -216,11 +234,50 @@ func mergeThen(ctx context.Context, repo, worktree, branch, base string, after f
 		}
 		return fmt.Errorf("머지 실패: %w", err)
 	}
-	var failed error
-	if after != nil {
-		failed = after(target)
+	return nil
+}
+
+// squashMerge brings a branch in as one commit (SPEC §8.6). A squash leaves no
+// MERGE_HEAD, so a conflict is undone with reset --merge. Nothing to commit
+// means the branch is in already: a finish sent again after a lost report.
+func squashMerge(ctx context.Context, target, branch, message string) error {
+	if _, err := git(ctx, target, "merge", "--squash", branch); err != nil {
+		conflicts, _ := git(ctx, target, "diff", "--name-only", "--diff-filter=U")
+		_, _ = git(ctx, target, "reset", "--merge")
+		if conflicts != "" {
+			return errors.New("머지 충돌: " + strings.Join(strings.Fields(conflicts), ", "))
+		}
+		return fmt.Errorf("머지 실패: %w", err)
 	}
-	return joinCleanup(failed, cleanup(ctx, repo, worktree, branch))
+	if _, err := git(ctx, target, "diff", "--cached", "--quiet"); err == nil {
+		return nil
+	}
+	if _, err := git(ctx, target, "commit", "--no-edit", "-m", message); err != nil {
+		_, _ = git(ctx, target, "reset", "--merge")
+		return fmt.Errorf("머지 실패: %w", err)
+	}
+	return nil
+}
+
+// merged reports whether branch is in base: an ancestor after a merge commit,
+// or, after a squash, a branch whose merge would change nothing in base.
+func merged(ctx context.Context, repo, branch, base string) bool {
+	if _, err := git(ctx, repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base); err == nil {
+		return true
+	}
+	tree, err := git(ctx, repo, "merge-tree", "--write-tree", "refs/heads/"+base, "refs/heads/"+branch)
+	if err != nil {
+		return false
+	}
+	want, err := git(ctx, repo, "rev-parse", "refs/heads/"+base+"^{tree}")
+	return err == nil && strings.TrimSpace(strings.SplitN(tree, "\n", 2)[0]) == want
+}
+
+// HasBranch reports whether a repository has the branch a run would start
+// from, the same way a run's start looks for it (SPEC §8.4).
+func HasBranch(ctx context.Context, repo, branch string) bool {
+	_, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", branch+"^{commit}")
+	return err == nil
 }
 
 // baseCheckout finds the checkout that has base checked out, other than the

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/github"
 )
 
@@ -93,10 +94,11 @@ var methodNames = map[string]string{"merge": "머지 커밋", "squash": "스쿼�
 // finishPullRequest merges the pull request of a run on GitHub and cleans up
 // (SPEC §8.8). It is safe to run again after a lost report: a pull request
 // that is already merged only needs the cleanup, so a missing worktree or
-// branch says nothing about whether it was merged. A project that merges by
-// itself tests the branch first, and `deploy` deploys what the merge brought
-// in. A pull request merged on GitHub by a person is not deployed; one this
-// runner merged is, even when the runner stopped in between.
+// branch says nothing about whether it was merged. A run that goes on without
+// approval tests the branch first, and a deploy command deploys what the
+// merge brought in. A pull request merged on GitHub by a person is not
+// deployed; one this runner merged is, even when the runner stopped in
+// between.
 func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string, output func(string)) error {
 	b := job.Brief
 	if job.PR == nil || job.PR.Number <= 0 || b.GithubRepo == "" {
@@ -130,7 +132,9 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 			// As for a local merge (SPEC §8.6): the work would not be in it.
 			return errors.New("워크트리에 커밋하지 않은 변경 있음")
 		}
-		if b.Finish == "merge" || b.Finish == "deploy" {
+		// Without approval the runner tests before it merges. A scope
+		// `deploy` bot tested before it opened the pull request (SPEC §8.8).
+		if b.SkipApproval && b.Scope != "deploy" {
 			if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
 				return err
 			}
@@ -138,7 +142,7 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 		// Only the commit pushed from here, and tested here, may be merged.
 		// Without the branch (cleaned up by hand) GitHub's head is taken as is.
 		head, _ := git(ctx, job.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+job.Branch)
-		if b.Finish == "deploy" {
+		if brief.Deploys(b) {
 			// A crash between the merge and the deploy must not lose the deploy.
 			file.Deploy = true
 			if err := r.State.Save(file); err != nil {
@@ -152,7 +156,7 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 		output(fmt.Sprintf("PR #%d 머지: %s", number, methodNames[job.MergeMethod]))
 	}
 	var failed error
-	if owed && b.Finish == "deploy" {
+	if owed && brief.Deploys(b) {
 		failed = r.deployMerged(ctx, job, worktree, repo, output)
 	}
 	if held {

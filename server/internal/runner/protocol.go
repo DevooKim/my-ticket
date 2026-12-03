@@ -81,6 +81,10 @@ const (
 	// TypeTrusted, the same ID and Trust.
 	TypeTrust   = "trust"
 	TypeTrusted = "trusted"
+	// TypeBranch asks whether the repository at Body has the branch Name, the
+	// project's default branch (ID is the repository row), and answers with
+	// the same ID, Body and Name and State `found` or `missing` (SPEC §8.4).
+	TypeBranch = "branch"
 )
 
 // EventApproval marks an error about an approval the terminal refused.

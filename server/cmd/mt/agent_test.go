@@ -134,7 +134,7 @@ func TestAgentCommands(t *testing.T) {
 	}{
 		{[]string{"issue", "create", "--project", "TEST", "--parent", "TEST-1", "--title", "정렬 화면", "--assign", "worker", "--model", "sonnet", "--blocked-by", "TEST-3"},
 			`POST /api/v1/issues {"assign_model":"sonnet","assignee_id":"worker","blocked_by":["TEST-3"],"parent_id":"TEST-1","project_id":"TEST","title":"정렬 화면"}`, "TEST-2"},
-		{[]string{"approve", "TEST-2"}, `POST /api/v1/issues/TEST-2/approve `, "TEST-2 승인함"},
+		{[]string{"approve", "TEST-2"}, "GET /api/sync/bootstrap \nPOST /api/v1/issues/TEST-2/approve ", "TEST-2 승인함"},
 		{[]string{"rework", "TEST-2", "빈 목록도 처리"}, `POST /api/v1/issues/TEST-2/rework {"body":"빈 목록도 처리"}`, "TEST-2 수정 요청함"},
 		{[]string{"answer", "TEST-2", "생성일 기준"}, `POST /api/v1/issues/TEST-2/answer {"body":"생성일 기준"}`, "TEST-2 답함"},
 	} {
@@ -245,7 +245,8 @@ func TestRunWorktreeNeverUsesThePersonsLogin(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 1 || requests[0] != "Bearer human-token /api/v1/issues/TEST-2/approve" {
+	// It reads what the approval sets off first, as the same person.
+	if len(requests) != 2 || requests[0] != "Bearer human-token /api/sync/bootstrap" || requests[1] != "Bearer human-token /api/v1/issues/TEST-2/approve" {
 		t.Fatalf("requests %q", requests)
 	}
 }

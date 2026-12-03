@@ -462,12 +462,12 @@ func (m *mutation) setRunSettings(args object) error {
 	if err != nil {
 		return err
 	}
-	fields, err := patch.fields(map[string]field{"finish": nonempty, "test_cmd": optionalText, "deploy_cmd": optionalText, "push_after_merge": boolean})
+	fields, err := patch.fields(map[string]field{"approve": boolean, "finish": nonempty, "test_cmd": optionalText, "deploy_cmd": optionalText, "push_after_merge": boolean})
 	if err != nil {
 		return err
 	}
-	if finish, ok := fields["finish"]; ok && finish != "review" && finish != "merge" && finish != "deploy" {
-		return rejected("invalid finish")
+	if err := legacyFinish(fields); err != nil {
+		return err
 	}
 	if _, err := m.seeProject(project); err != nil {
 		return err
@@ -492,6 +492,28 @@ func (m *mutation) setRunSettings(args object) error {
 		return fmt.Errorf("set run settings: %w", err)
 	}
 	return m.record("run_settings", id, "put")
+}
+
+// legacyFinish turns the finish mode a 0.3.0 device still sends (an old
+// outbox, an old web) into the 0.4.0 fields by the rule the upgrade used
+// (SPEC §6.4 0.4.0): review waits for approval, merge goes on without it,
+// and neither deploys; deploy goes on and keeps its deploy command.
+func legacyFinish(fields map[string]any) error {
+	finish, ok := fields["finish"]
+	if !ok {
+		return nil
+	}
+	delete(fields, "finish")
+	switch finish {
+	case "review", "merge":
+		fields["approve"] = finish == "review"
+		fields["deploy_cmd"] = nil
+	case "deploy":
+		fields["approve"] = false
+	default:
+		return rejected("invalid finish")
+	}
+	return nil
 }
 
 func prefixed(prefix string, items []string) string {
@@ -594,6 +616,8 @@ func (m *mutation) projectRepo(action string, args object) error {
 			trust_request = COALESCE(excluded.trust_request, CASE WHEN `+samePath+` THEN project_repos.trust_request END),
 			trust = CASE WHEN `+samePath+` THEN project_repos.trust END,
 			trust_at = CASE WHEN `+samePath+` THEN project_repos.trust_at END,
+			branch_checked = CASE WHEN `+samePath+` THEN project_repos.branch_checked END,
+			branch_found = CASE WHEN `+samePath+` THEN project_repos.branch_found END,
 			path = excluded.path, deleted_at = NULL
 		RETURNING id`,
 		id, values["project_id"], values["runner_id"], values["path"], request).Scan(&id)

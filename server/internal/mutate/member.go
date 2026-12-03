@@ -288,7 +288,7 @@ func (m *mutation) dropMember(project, account string) error {
 	}
 	for _, setting := range settings {
 		if err := m.update("run_settings", setting, map[string]any{
-			"finish": "review", "test_cmd": nil, "deploy_cmd": nil, "push_after_merge": false, "deleted_at": m.now,
+			"approve": true, "test_cmd": nil, "deploy_cmd": nil, "push_after_merge": false, "deleted_at": m.now,
 		}); err != nil {
 			return err
 		}

@@ -349,6 +349,8 @@ func (s *session) handle(msg Message) {
 		go s.reportModels()
 	case TypeTrust:
 		go s.trust(msg)
+	case TypeBranch:
+		go s.checkBranch(msg)
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:

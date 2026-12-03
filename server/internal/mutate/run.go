@@ -109,7 +109,7 @@ func (m *mutation) changeRunState(id, state string) error {
 			return err
 		}
 		if state != want {
-			return rejected("run state does not match project finish mode")
+			return rejected("run state does not match the run settings")
 		}
 	}
 	values := map[string]any{"state": state}
@@ -159,27 +159,28 @@ func (m *mutation) changeRunState(id, state string) error {
 	return nil
 }
 
-// pullRequestIssue matches the top-level issues of projects that merge on
-// GitHub (SPEC §8.8) in a query over issues i and projects p. A sub-issue
-// still merges locally into its parent's branch.
-const pullRequestIssue = `p.merge_via = 'github' AND COALESCE(p.github_repo, '') != '' AND i.parent_id IS NULL`
+// pullRequestIssue matches the runs r of issues i that merge into the base
+// branch of a project p that merges on GitHub (SPEC §8.8): top-level issues,
+// and sub-issues whose parent had no branch to grow from. A sub-issue that
+// grew from its parent's branch still merges locally back into it.
+const pullRequestIssue = `p.merge_via = 'github' AND COALESCE(p.github_repo, '') != '' AND NOT COALESCE((` + intoParent + `), FALSE)`
 
-// doneState is where a run goes when its agent calls mt done: a review
-// project waits for the reviewer, unless the reviewer already approved this
-// run of a scope `deploy` bot, which has now merged by itself (SPEC §8.6).
-// A sub-issue that a bot reviews always waits for that bot (SPEC §9). A pull
-// request waits in review whatever the finish mode: the person merges it on
-// GitHub until the runner can (SPEC §8.8).
+// doneState is where a run goes when its agent calls mt done: it waits for
+// the reviewer unless the bot owner goes on without approval, or the
+// reviewer already approved this run of a scope `deploy` bot, which has now
+// merged by itself (SPEC §8.6). A sub-issue that a bot reviews always waits
+// for that bot (SPEC §9). A pull request waits in review whatever the run
+// settings: it is opened there, and merged when approved or when its checks
+// let the runner merge it (SPEC §8.8).
 func (m *mutation) doneState(run string) (string, error) {
-	var finish string
-	var approved, botReviewed, pull bool
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+runSetting("finish", "'review'")+`, EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id),
+	var approve, approved, botReviewed, pull bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+runSetting("approve", "1")+`, EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id),
 		i.parent_id IS NOT NULL AND rv.kind = 'bot', `+pullRequestIssue+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
-		JOIN actors rv ON rv.id = i.reviewer_id JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed, &pull); err != nil {
-		return "", fmt.Errorf("read run finish mode: %w", err)
+		JOIN actors rv ON rv.id = i.reviewer_id JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, run).Scan(&approve, &approved, &botReviewed, &pull); err != nil {
+		return "", fmt.Errorf("read run settings: %w", err)
 	}
-	if pull || botReviewed || (finish == "review" && !approved) {
+	if pull || botReviewed || (approve && !approved) {
 		return "reviewing", nil
 	}
 	return "finishing", nil

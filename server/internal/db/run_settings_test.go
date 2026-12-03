@@ -117,7 +117,11 @@ func TestRunSettingsUpgrade(t *testing.T) {
 		t.Fatalf("logged project row: %v", row)
 	}
 
-	// The owner's bot reads what the project had.
+	// The owner's bot reads what the project had, also once 0.4.0 turned the
+	// finish mode into finish steps (a runner before 0.4.0 reads Finish).
+	if err := db.MigrateTo(t.Context(), conn, 25); err != nil {
+		t.Fatal(err)
+	}
 	for project, want := range map[string][4]string{
 		review: {"review", "", "", "false"},
 		merge:  {"merge", "make test", "", "false"},

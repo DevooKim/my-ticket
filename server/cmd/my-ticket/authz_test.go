@@ -25,7 +25,7 @@ func TestBotCannotChangeProjectsOrSettings(t *testing.T) {
 		args map[string]any
 	}{
 		{"run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"test_cmd": "touch /tmp/x"}}},
-		{"run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "true"}}},
+		{"run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"approve": false, "deploy_cmd": "true"}}},
 		{"project.update", map[string]any{"id": f.project, "patch": map[string]any{"default_branch": "evil"}}},
 		{"project.create", map[string]any{"id": newID(t), "name": "Other", "key": "OTH", "color": "blue"}},
 		{"project.archive", map[string]any{"id": f.project}},
@@ -36,12 +36,13 @@ func TestBotCannotChangeProjectsOrSettings(t *testing.T) {
 			t.Errorf("bot %s %v: %+v", tc.name, tc.args, res)
 		}
 	}
-	var cmd, finish string
-	if err := f.conn.QueryRow(`SELECT COALESCE(test_cmd, ''), finish FROM run_settings WHERE project_id = ?`, f.project).Scan(&cmd, &finish); err != nil {
+	var cmd string
+	var approve bool
+	if err := f.conn.QueryRow(`SELECT COALESCE(test_cmd, ''), approve FROM run_settings WHERE project_id = ?`, f.project).Scan(&cmd, &approve); err != nil {
 		t.Fatal(err)
 	}
-	if cmd != "" || finish != "review" {
-		t.Fatalf("run settings changed by a bot: test_cmd %q finish %q", cmd, finish)
+	if cmd != "" || !approve {
+		t.Fatalf("run settings changed by a bot: test_cmd %q approve %v", cmd, approve)
 	}
 	var running string
 	if err := f.conn.QueryRow(`SELECT value FROM settings WHERE key = 'max_running'`).Scan(&running); err != nil || running != "10" {

@@ -90,7 +90,12 @@ type Brief struct {
 	Role         string  `json:"role"`
 	Scope        string  `json:"scope"`
 	Instructions string  `json:"instructions"`
-	// Finish is the project's finish mode: review, merge or deploy.
+	// SkipApproval is set when the bot owner's run settings go on without
+	// an approval (SPEC §8.6). Its zero value waits for the reviewer, so a
+	// brief that misses it never merges unreviewed work.
+	SkipApproval bool `json:"skip_approval,omitempty"`
+	// Finish is the finish mode as runners before 0.4.0 read it: review,
+	// merge or deploy, made from SkipApproval and DeployCmd (FinishMode).
 	Finish  string `json:"finish"`
 	Attempt int64  `json:"attempt"`
 	// Previous is the attempt before this one, if any.
@@ -102,6 +107,9 @@ type Brief struct {
 	TestCmd   string `json:"test_cmd,omitempty"`
 	DeployCmd string `json:"deploy_cmd,omitempty"`
 	Push      bool   `json:"push_after_merge"`
+	// Squash is set when the project merges with `squash` (SPEC §8.8): a
+	// local merge then makes one commit named after the issue.
+	Squash bool `json:"squash,omitempty"`
 	// Where a scope `deploy` bot merges: its branch into Base, in Repo.
 	Branch string `json:"branch,omitempty"`
 	Base   string `json:"base_branch,omitempty"`
@@ -338,14 +346,15 @@ func reach(b Brief) string {
 		return "구현하고 커밋한 뒤 `mt done`을 부른다. 확인자가 승인하면 러너가 상위 이슈의 브랜치에 머지한다."
 	}
 	if b.PullRequest {
+		start := "구현하고 커밋한 뒤 `mt done`을 부른다. 러너가 브랜치를 push하고 PR을 연다. "
 		if b.Scope == "deploy" {
-			return "구현하고 커밋한 뒤 브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. 머지는 GitHub에서 한다."
+			start = "구현하고 커밋한 뒤 브랜치를 push하고 PR을 연 다음 `mt done`을 부른다. "
 		}
-		return "구현하고 커밋한 뒤 `mt done`을 부른다. 러너가 브랜치를 push하고 PR을 연다. 머지는 GitHub에서 한다."
+		return start + pullRequestEnd(b)
 	}
 	if b.Scope == "deploy" {
 		switch {
-		case b.Finish == "merge" || b.Finish == "deploy":
+		case b.SkipApproval:
 			return "구현하고 커밋한 뒤 " + steps(b) + " `mt done`을 부른다."
 		case b.Approved:
 			return "확인자가 승인했다. " + steps(b) + " `mt done`을 부른다."
@@ -357,13 +366,34 @@ func reach(b Brief) string {
 	if b.Role == "orchestrator" {
 		start = "하위 이슈로 나눠 맡기고 결과를 확인한다. 하위 이슈가 모두 완료되면 전체를 점검하고 `mt done`을 부른다. "
 	}
-	switch b.Finish {
-	case "merge":
-		return start + "테스트와 머지는 러너가 한다."
-	case "deploy":
+	switch {
+	case b.SkipApproval && Deploys(b):
 		return start + "테스트, 머지, 배포는 러너가 한다."
+	case b.SkipApproval:
+		return start + "테스트와 머지는 러너가 한다."
+	case Deploys(b):
+		return start + "사람이 확인하고 승인하면 러너가 머지하고 배포한다."
 	}
 	return start + "사람이 확인하고 승인하면 러너가 머지한다."
+}
+
+// pullRequestEnd says who merges a pull request and when: always the runner,
+// with gh (SPEC §8.8).
+func pullRequestEnd(b Brief) string {
+	merge := "러너가 PR을 머지한다."
+	if Deploys(b) {
+		merge = "러너가 PR을 머지하고 배포한다."
+	}
+	if !b.SkipApproval {
+		return "사람이 확인하고 승인하면 " + merge
+	}
+	if b.Scope != "deploy" && strings.TrimSpace(b.TestCmd) != "" {
+		merge = "러너가 테스트한 뒤 PR을 머지한다."
+		if Deploys(b) {
+			merge = "러너가 테스트한 뒤 PR을 머지하고 배포한다."
+		}
+	}
+	return "CI가 통과하면(CI가 없으면 바로) " + merge
 }
 
 // mergesItself reports whether the bot runs the finish steps itself: a scope
@@ -371,11 +401,20 @@ func reach(b Brief) string {
 // parent's branch.
 func (b Brief) mergesItself() bool { return b.Scope == "deploy" && !b.IntoParent }
 
-// Deploys reports whether a scope `deploy` bot deploys: always in a deploy
-// project, never in a merge project, and in a review project only when the
-// project has a deploy command.
-func Deploys(b Brief) bool {
-	return b.Finish == "deploy" || (b.Finish == "review" && strings.TrimSpace(b.DeployCmd) != "")
+// Deploys reports whether the finish steps deploy: when the bot owner set a
+// deploy command (SPEC §8.6).
+func Deploys(b Brief) bool { return strings.TrimSpace(b.DeployCmd) != "" }
+
+// FinishMode is the finish mode a runner before 0.4.0 reads: it waits for
+// approval as review, and otherwise deploys only with a deploy command.
+func FinishMode(skipApproval bool, deployCmd string) string {
+	switch {
+	case !skipApproval:
+		return "review"
+	case strings.TrimSpace(deployCmd) != "":
+		return "deploy"
+	}
+	return "merge"
 }
 
 // steps are what a scope `deploy` bot does after its implementation, in the
@@ -412,7 +451,12 @@ func commands(b Brief) []string {
 		return pullRequestCommands(b)
 	}
 	base := orDefault(b.Base, "기준")
-	merge := "머지: `" + base + "` 브랜치가 체크아웃된 곳에서 `git merge --no-ff " + orDefault(b.Branch, "<이 브랜치>") + "`."
+	branch := orDefault(b.Branch, "<이 브랜치>")
+	merge := "머지: `" + base + "` 브랜치가 체크아웃된 곳에서 `git merge --no-ff " + branch + "`."
+	if b.Squash {
+		merge = "머지: `" + base + "` 브랜치가 체크아웃된 곳에서 `git merge --squash " + branch + "` 뒤 `git commit -m \"" +
+			b.Issue.Key + " " + oneLine(b.Issue.Title) + "\"`. 커밋 하나로 합친다."
+	}
 	if b.Repo != "" {
 		merge += " 저장소는 `" + b.Repo + "`."
 	}

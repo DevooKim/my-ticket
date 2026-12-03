@@ -99,6 +99,10 @@ func gitRepo(t *testing.T) string {
 	return dir
 }
 
+// approves reads the finish modes tests name: review waits for approval,
+// merge and deploy go on without it (SPEC §6.4 0.4.0).
+func approves(finish string) bool { return finish == "review" }
+
 func newRunnerFixture(t *testing.T, finish string) *runnerFixture {
 	t.Helper()
 	return newRunnerFixtureWith(t, finish, nil)
@@ -145,7 +149,7 @@ func newRunnerFixtureWith(t *testing.T, finish string, more func(*sql.DB, huma.A
 	f.runnerID, f.token = created.ID, created.Token
 	f.project = newID(t)
 	f.mutate("project.create", map[string]any{"id": f.project, "name": "Fake", "key": "TEST", "color": "blue"})
-	f.mutate("run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"finish": finish}})
+	f.mutate("run_setting.set", map[string]any{"project_id": f.project, "patch": map[string]any{"approve": approves(finish)}})
 	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 10})
 	return f
 }

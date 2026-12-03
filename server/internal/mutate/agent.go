@@ -31,15 +31,16 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	var issueID, projectID, key string
 	var parent, feedback, testCmd, deployCmd, branch, base, repo, mergeVia, githubRepo sql.NullString
 	var number sql.NullInt64
+	approve := true
 	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
-		i.project_id, p.key, `+runSetting("finish", "'review'")+`, `+runSetting("test_cmd", "NULL")+`, `+runSetting("deploy_cmd", "NULL")+`,
-		`+runSetting("push_after_merge", "0")+`, r.branch, r.base_branch, p.merge_via, p.github_repo,
+		i.project_id, p.key, `+runSetting("approve", "1")+`, `+runSetting("test_cmd", "NULL")+`, `+runSetting("deploy_cmd", "NULL")+`,
+		`+runSetting("push_after_merge", "0")+`, r.branch, r.base_branch, p.merge_via, p.github_repo, p.merge_method = 'squash',
 		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
 		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions, `+intoParent+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
 		JOIN bots b ON b.actor_id = r.bot_id JOIN actors a ON a.id = r.bot_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&b.Attempt, &feedback, &issueID, &number, &b.Issue.Title, &b.Issue.Description,
-		&b.Issue.Status, &parent, &projectID, &key, &b.Finish, &testCmd, &deployCmd, &b.Push, &branch, &base, &mergeVia, &githubRepo, &repo,
+		&b.Issue.Status, &parent, &projectID, &key, &approve, &testCmd, &deployCmd, &b.Push, &branch, &base, &mergeVia, &githubRepo, &b.Squash, &repo,
 		&b.Approved, &b.Bot, &b.Role, &b.Scope, &b.Instructions, &b.IntoParent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, rejected("run not found")
@@ -53,8 +54,12 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	b.Issue.Key = fmt.Sprintf("%s-%d", key, number.Int64)
 	b.Feedback = feedback.String
 	b.TestCmd, b.DeployCmd = strings.TrimSpace(testCmd.String), strings.TrimSpace(deployCmd.String)
+	b.SkipApproval = !approve
+	b.Finish = brief.FinishMode(b.SkipApproval, b.DeployCmd)
 	b.Branch, b.Base, b.Repo = branch.String, base.String, repo.String
-	if mergeVia.String == "github" && githubRepo.String != "" && !parent.Valid {
+	// Whatever goes into the base branch goes through a pull request; only a
+	// sub-issue merging back into its parent's branch stays local.
+	if mergeVia.String == "github" && githubRepo.String != "" && !b.IntoParent {
 		b.PullRequest, b.GithubRepo = true, githubRepo.String
 	}
 	var prev brief.Attempt
