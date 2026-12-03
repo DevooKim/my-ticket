@@ -112,6 +112,26 @@ test('replay applies relations and removes sub-issues together with their parent
   expect(live(removed.issues.get('other'))).toBe(true)
 })
 
+test('replay shows a bot toggled, renamed, created and deleted before the server answers', () => {
+  const base = makeRows({
+    actors: [{ id: 'bot', kind: 'bot', name: 'claude-opus' }],
+    bots: [{ actor_id: 'bot', ade: 'claude', model: 'opus', enabled: true }],
+  })
+  const edited = replay(base, [pending('off', 'bot.update', { id: 'bot', patch: { enabled: false, name: 'renamed', model: null } })])
+  expect(edited.bots.get('bot')).toMatchObject({ ade: 'claude', model: null, enabled: false })
+  expect(edited.bots.get('bot')).not.toHaveProperty('name')
+  expect(edited.actors.get('bot')).toMatchObject({ kind: 'bot', name: 'renamed' })
+  const created = replay(base, [pending('new', 'bot.create', { id: 'copy', name: 'claude-opus-2', ade: 'claude', role: 'worker', scope: 'commit', instructions: '', enabled: true })])
+  expect(created.actors.get('copy')).toMatchObject({ id: 'copy', kind: 'bot', name: 'claude-opus-2' })
+  expect(created.bots.get('copy')).toMatchObject({ actor_id: 'copy', ade: 'claude', model: null, effort: null, enabled: true })
+  // Once the server's row has arrived the request no longer overwrites it.
+  const synced = replay(created, [pending('new', 'bot.create', { id: 'copy', name: 'other', ade: 'pi', role: 'worker', scope: 'commit', instructions: '' })])
+  expect(synced.bots.get('copy')).toMatchObject({ ade: 'claude' })
+  const deleted = replay(base, [pending('del', 'bot.delete', { id: 'bot' })])
+  expect(live(deleted.bots.get('bot'))).toBe(false)
+  expect(live(deleted.actors.get('bot'))).toBe(false)
+})
+
 test('server rejection reasons read in Korean and unknown ones never show their English text', () => {
   expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
   expect(rejectionText('notice not found')).toBe('확인함 항목이 없습니다')

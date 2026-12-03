@@ -81,6 +81,27 @@ function settledNotice(name: string, args: Row, notice: Row): boolean {
   return false
 }
 
+// A bot is two rows (its actor holds the name) keyed by the same ID, so it is replayed apart from the single-table kinds.
+function replayBot(
+  put: (table: Table, id: string, row: Row) => void, view: (table: Table) => ReadonlyMap<string, Row>,
+  name: string, args: Row, id: string, at: string,
+) {
+  const bot = view('bots').get(id)
+  const actor = view('actors').get(id)
+  const without = (row: Row, ...keys: string[]) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)))
+  if (name === 'bot.create') {
+    if (bot) return
+    put('actors', id, { id, kind: 'bot', name: args.name })
+    put('bots', id, { model: null, effort: null, ...without(args, 'id', 'name'), actor_id: id })
+  } else if (bot && live(bot) && name === 'bot.update' && object(args.patch)) {
+    put('bots', id, { ...bot, ...without(args.patch, 'name') })
+    if (actor && typeof args.patch.name === 'string') put('actors', id, { ...actor, name: args.patch.name })
+  } else if (bot && live(bot) && name === 'bot.delete') {
+    put('bots', id, { ...bot, deleted_at: at })
+    if (actor) put('actors', id, { ...actor, deleted_at: at })
+  }
+}
+
 export function replay(base: Rows, pending: Iterable<Pending>): Rows {
   return replace(base, (put, view) => {
     for (const { request: { id: requestID, name, args }, at } of pending) {
@@ -90,6 +111,10 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
       }
       if (name.startsWith('notice.') || name === 'issue.approve' || name === 'issue.rework' || name === 'run.answer' || name === 'run.retry') {
         for (const [id, notice] of view('notices')) if (settledNotice(name, args, notice)) put('notices', id, { ...notice, resolved_at: at })
+        continue
+      }
+      if (name.startsWith('bot.') && typeof args.id === 'string') {
+        replayBot(put, view, name, args, args.id, at)
         continue
       }
       const [kind = '', ...verb] = name.split('.')
