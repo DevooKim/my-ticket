@@ -229,3 +229,30 @@ func TestFinishesOfOneRepositoryTakeTurns(t *testing.T) {
 		t.Fatalf("finishes = %v", err)
 	}
 }
+
+// A squash sent again after it went in commits nothing more, and a squashed
+// branch reads as merged though it is no ancestor of main (SPEC §8.6).
+func TestSquashIsSafeToRepeat(t *testing.T) {
+	repo := gitRepo(t)
+	gitIn(t, repo, "config", "user.name", "Test")
+	gitIn(t, repo, "config", "user.email", "test@example.invalid")
+	state := State{Dir: t.TempDir()}
+	_, branch := workOn(t, repo, state, "TEST-1")
+	if merged(t.Context(), repo, branch, "main") {
+		t.Fatal("an unmerged branch reads as merged")
+	}
+	for range 2 {
+		if err := squashMerge(t.Context(), repo, branch, "TEST-1 첫 일"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := gitIn(t, repo, "log", "--format=%s", "main"); got != "TEST-1 첫 일\ninit" {
+		t.Fatalf("main log %q", got)
+	}
+	if !merged(t.Context(), repo, branch, "main") {
+		t.Fatal("a squashed branch does not read as merged")
+	}
+	if !HasBranch(t.Context(), repo, "main") || HasBranch(t.Context(), repo, "trunk") {
+		t.Fatal("HasBranch")
+	}
+}
