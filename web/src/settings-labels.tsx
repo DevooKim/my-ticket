@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
+import { currentAccount } from './account'
 import { Confirm } from './confirm'
 import { Dot, ProjectName, colors } from './issue-ui'
 import { AreaHead, Group, RowMenu } from './settings-ui'
@@ -57,10 +58,13 @@ function LabelRow({ label }: { label: Row }) {
   </div>
 }
 
-// Labels belong to a project (SPEC §10.2): one card per project, archived ones left out.
+// Labels belong to a project (SPEC §10.2): one card per project the account
+// is a member of, archived ones left out.
 export function LabelSettings() {
   const labels = useRows('labels')
-  const projects = useRows('projects').filter(project => project.archived_at == null) as Project[]
+  const account = currentAccount()
+  const members = useRows('project_members').filter(member => account == null || member.actor_id === account)
+  const projects = useRows('projects').filter(project => project.archived_at == null && members.some(member => member.project_id === project.id)) as Project[]
   return <div className="settings-stack">
     <AreaHead title="라벨" />
     {projects.map(project => {
