@@ -14,7 +14,7 @@ import (
 // skillCommand prints the manual that fits where it is called: a bot inside a
 // run's worktree gets its own manual, anyone else the one for a person's agent.
 // `install` writes the entry file; it needs no login.
-func (c *cli) skillCommand(p []string, opts map[string]string, jsonOut bool) error {
+func (c *cli) skillCommand(p []string, opts map[string]string, jsonOut bool, profileFlag string) error {
 	if len(p) == 2 && p[1] == "install" {
 		for k := range opts {
 			if k != "dir" {
@@ -29,9 +29,36 @@ func (c *cli) skillCommand(p []string, opts map[string]string, jsonOut bool) err
 	text := skill.Manual
 	if _, err := c.findRun(); err == nil || inRunWorktree() {
 		text = brief.Skill
+	} else {
+		line, err := c.profileLine(profileFlag)
+		if err != nil {
+			return err
+		}
+		text = line + text
 	}
 	_, err := fmt.Fprint(c.out, text)
 	return err
+}
+
+// profileLine is the manual's first line: which profile mt uses here and why.
+// It is left out with one profile or none (the skill needs no login). Only a
+// profile named by --profile or MT_PROFILE that does not exist is an error.
+func (c *cli) profileLine(flag string) (string, error) {
+	f, err := c.readProfiles()
+	if err != nil || len(f.Names) == 0 {
+		return "", nil
+	}
+	choice, err := c.pick(flag)
+	if err != nil {
+		if flag != "" || os.Getenv("MT_PROFILE") != "" {
+			return "", err
+		}
+		return "", nil
+	}
+	if len(f.Names) < 2 {
+		return "", nil
+	}
+	return "프로필: " + choice.Name + " (" + choice.Reason + ")\n\n", nil
 }
 
 // skillInstall writes <dir>/mt/SKILL.md. Without --dir it writes under

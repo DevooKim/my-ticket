@@ -1,0 +1,482 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"my-ticket/server/internal/runner"
+)
+
+// who answers every request with its own name, so a test can tell which
+// server a command reached and with which token.
+func who(t *testing.T, name string) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/sync/bootstrap" {
+			_, _ = w.Write([]byte(`{"rows":{}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"key":"` + strings.ToUpper(name) + `-1","title":"from ` + name + `","status":"todo"}]`))
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+}
+
+func profileCLI(t *testing.T) (*cli, *bytes.Buffer) {
+	t.Helper()
+	t.Setenv("MT_PROFILE", "")
+	dir := t.TempDir()
+	var out bytes.Buffer
+	return &cli{
+		in: strings.NewReader(""), out: &out, errout: &out, client: http.DefaultClient,
+		configPath: filepath.Join(dir, "config", "config.toml"),
+		stateDir:   filepath.Join(dir, "state"),
+		home:       dir,
+	}, &out
+}
+
+func writeConfig(t *testing.T, c *cli, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(c.configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.configPath, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func listed(t *testing.T, c *cli, out *bytes.Buffer, args ...string) string {
+	t.Helper()
+	out.Reset()
+	if err := c.run(context.Background(), append([]string{"issue", "list"}, args...)); err != nil {
+		t.Fatalf("%v: %v", args, err)
+	}
+	return out.String()
+}
+
+// Every existing command keeps working on a file written before profiles.
+func TestOldConfigShapeStillWorks(t *testing.T) {
+	server, seen := who(t, "old")
+	c, out := profileCLI(t)
+	writeConfig(t, c, "url = \""+server.URL+"\"\ntoken = \"old-token\"\n")
+	for _, args := range [][]string{{"issue", "list"}, {"issue", "show", "OLD-1"}, {"comment", "OLD-1", "hi"}, {"bot", "list"}, {"project", "list"}, {"inbox"}} {
+		out.Reset()
+		if err := c.run(context.Background(), args); err != nil && !strings.Contains(err.Error(), "decode") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	for _, token := range seen() {
+		if token != "Bearer old-token" {
+			t.Fatalf("token %q", token)
+		}
+	}
+	if len(seen()) == 0 {
+		t.Fatal("no request reached the server")
+	}
+	// The file is not rewritten by reading it.
+	if got := readFile(t, c.configPath); !strings.HasPrefix(got, "url = ") {
+		t.Fatalf("file changed: %q", got)
+	}
+	out.Reset()
+	if err := c.run(context.Background(), []string{"profile", "list"}); err != nil || !strings.Contains(out.String(), "default  127.0.0.1:") || !strings.Contains(out.String(), "[기본]") {
+		t.Fatalf("list: %v %q", err, out.String())
+	}
+}
+
+// A new write moves the old shape to the new one and keeps values mt does not know.
+func TestOldConfigShapeMigratesWithoutLosingValues(t *testing.T) {
+	c, _ := profileCLI(t)
+	writeConfig(t, c, "# mine\nurl = \"https://old.example.test\"\ntoken = \"old-token\"\nnote = \"keep\"\n\n[extra]\nkey = \"value\"\n")
+	if err := c.saveProfile("work", config{URL: "https://work.example.test/", Token: "work-token"}); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, c.configPath)
+	for _, want := range []string{
+		"default = \"default\"\n", "# mine\n", "note = \"keep\"\n", "[extra]\nkey = \"value\"\n",
+		"[profiles.default]\nurl = \"https://old.example.test\"\ntoken = \"old-token\"\n",
+		"[profiles.work]\nurl = \"https://work.example.test\"\ntoken = \"work-token\"\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.HasPrefix(got, "url") || strings.Contains(got, "\nurl = \"https://old.example.test\"\ntoken = \"old-token\"\nnote") {
+		t.Fatalf("old shape left on top:\n%s", got)
+	}
+	// Writing again changes nothing.
+	f, err := c.readProfiles()
+	if err != nil || f.render() != got {
+		t.Fatalf("not stable: %v\n%s\n---\n%s", err, f.render(), got)
+	}
+	if info, err := os.Stat(c.configPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions %v %v", info, err)
+	}
+}
+
+func TestLoginSavesNamedProfiles(t *testing.T) {
+	c, out := profileCLI(t)
+	ctx := context.Background()
+	login := func(args ...string) error {
+		return c.run(ctx, append([]string{"login"}, args...))
+	}
+	if err := login("--profile", "personal", "--url", "https://one.example.test", "--token", "t1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := login("--profile", "work", "--url", "https://two.example.test", "--token", "t2"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.readProfiles()
+	if err != nil || f.Default != "personal" || len(f.Names) != 2 || f.Profiles["work"].Token != "t2" {
+		t.Fatalf("%v %+v", err, f)
+	}
+	// Without --profile the default profile is replaced, as before.
+	if err := login("--url", "https://three.example.test", "--token", "t3"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ = c.readProfiles(); f.Profiles["personal"].Token != "t3" || f.Profiles["work"].Token != "t2" {
+		t.Fatalf("%+v", f)
+	}
+	for _, name := range []string{"", "Work", "a_b", "a b", "한글"} {
+		if err := login("--profile", name, "--url", "https://x.example.test", "--token", "t"); err == nil {
+			t.Errorf("name %q accepted", name)
+		}
+	}
+	info, err := os.Stat(c.configPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions %v %v", info, err)
+	}
+	// A file mt cannot read is kept, not lost.
+	writeConfig(t, c, "url = nope\n")
+	if err := login("--url", "https://four.example.test", "--token", "t4"); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, c.configPath+".bak") != "url = nope\n" {
+		t.Fatal("unreadable file not kept")
+	}
+	_ = out
+}
+
+// The five ways to choose, in order, against two real servers.
+func TestProfileSelectionOrder(t *testing.T) {
+	personal, seenPersonal := who(t, "personal")
+	work, seenWork := who(t, "work")
+	c, out := profileCLI(t)
+	// Real paths: a symlinked folder and the folder it points at must both match.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(root, "work")
+	deepDir := filepath.Join(workDir, "deep", "er")
+	plainDir := filepath.Join(root, "plain")
+	for _, d := range []string{deepDir, plainDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(workDir, link); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"login", "--profile", "personal", "--url", personal.URL, "--token", "tp"},
+		{"login", "--profile", "work", "--url", work.URL, "--token", "tw"},
+		{"profile", "dir", workDir, "work"},
+		{"profile", "dir", filepath.Join(deepDir), "personal"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	t.Chdir(plainDir)
+
+	t.Run("5 default", func(t *testing.T) {
+		if got := listed(t, c, out); !strings.Contains(got, "from personal") {
+			t.Fatal(got)
+		}
+	})
+	t.Run("4 folder rule, deepest wins, links resolve", func(t *testing.T) {
+		t.Chdir(workDir)
+		if got := listed(t, c, out); !strings.Contains(got, "from work") {
+			t.Fatal(got)
+		}
+		t.Chdir(deepDir)
+		if got := listed(t, c, out); !strings.Contains(got, "from personal") {
+			t.Fatalf("longest path did not win: %s", got)
+		}
+		t.Chdir(link)
+		if got := listed(t, c, out); !strings.Contains(got, "from work") {
+			t.Fatalf("symlinked folder: %s", got)
+		}
+		// A folder that only shares a name prefix is outside the rule.
+		sibling := filepath.Join(root, "work-other")
+		if err := os.MkdirAll(sibling, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(sibling)
+		if got := listed(t, c, out); !strings.Contains(got, "from personal") {
+			t.Fatalf("prefix sibling matched: %s", got)
+		}
+	})
+	t.Run("3 MT_PROFILE beats the folder rule", func(t *testing.T) {
+		t.Chdir(workDir)
+		t.Setenv("MT_PROFILE", "personal")
+		if got := listed(t, c, out); !strings.Contains(got, "from personal") {
+			t.Fatal(got)
+		}
+	})
+	t.Run("2 --profile beats MT_PROFILE, before or after the command", func(t *testing.T) {
+		t.Setenv("MT_PROFILE", "personal")
+		if got := listed(t, c, out, "--profile", "work"); !strings.Contains(got, "from work") {
+			t.Fatal(got)
+		}
+		out.Reset()
+		if err := c.run(ctx, []string{"--profile=work", "issue", "list"}); err != nil || !strings.Contains(out.String(), "from work") {
+			t.Fatalf("%v %q", err, out.String())
+		}
+	})
+	if len(seenPersonal()) == 0 || len(seenWork()) == 0 {
+		t.Fatal("a server was never reached")
+	}
+	for _, token := range seenPersonal() {
+		if token != "Bearer tp" {
+			t.Fatalf("personal server got %q", token)
+		}
+	}
+	for _, token := range seenWork() {
+		if token != "Bearer tw" {
+			t.Fatalf("work server got %q", token)
+		}
+	}
+	t.Run("unknown name lists the choices", func(t *testing.T) {
+		for _, args := range [][]string{{"issue", "list", "--profile", "nope"}, {"profile", "use", "nope"}, {"profile", "dir", plainDir, "nope"}, {"profile", "remove", "nope"}} {
+			err := c.run(ctx, args)
+			if err == nil || !strings.Contains(err.Error(), "없는 프로필: nope") || !strings.Contains(err.Error(), "personal, work") {
+				t.Errorf("%v: %v", args, err)
+			}
+		}
+		t.Setenv("MT_PROFILE", "nope")
+		if err := c.run(ctx, []string{"issue", "list"}); err == nil || !strings.Contains(err.Error(), "personal, work") {
+			t.Errorf("MT_PROFILE: %v", err)
+		}
+	})
+}
+
+// Inside a run's worktree the run's token decides; no profile can change that.
+func TestRunTokenBeatsProfiles(t *testing.T) {
+	runServer, seenRun := who(t, "run")
+	other, seenOther := who(t, "other")
+	c, out := profileCLI(t)
+	ctx := context.Background()
+	if err := c.run(ctx, []string{"login", "--profile", "other", "--url", other.URL, "--token", "tother"}); err != nil {
+		t.Fatal(err)
+	}
+	state := runner.State{Dir: t.TempDir()}
+	worktree := state.Worktree("TEST-1")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Save(runner.RunFile{Run: "0193a000-0000-7000-8000-000000000001", Issue: "TEST-1", URL: runServer.URL, Token: "run-token", Worktree: worktree}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(worktree)
+	t.Setenv("MT_PROFILE", "other")
+	for _, args := range [][]string{{"issue", "list", "--profile", "other"}, {"--profile", "nope", "issue", "list"}, {"issue", "list"}} {
+		out.Reset()
+		if err := c.run(ctx, args); err != nil || !strings.Contains(out.String(), "from run") {
+			t.Fatalf("%v: %v %q", args, err, out.String())
+		}
+	}
+	if len(seenOther()) != 0 {
+		t.Fatalf("the profile server was reached: %q", seenOther())
+	}
+	for _, token := range seenRun() {
+		if token != "Bearer run-token" {
+			t.Fatalf("token %q", token)
+		}
+	}
+}
+
+func TestProfileCommands(t *testing.T) {
+	c, out := profileCLI(t)
+	ctx := context.Background()
+	run := func(args ...string) error {
+		out.Reset()
+		return c.run(ctx, args)
+	}
+	for _, args := range [][]string{
+		{"login", "--profile", "personal", "--url", "https://ticket.example.test", "--token", "secret-one"},
+		{"login", "--profile", "work", "--url", "http://localhost:8123", "--token", "secret-two"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workDir := filepath.Join(c.home, "Dev", "work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("profile", "dir", "~/Dev/work", "work"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run("profile", "list"); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{"personal  ticket.example.test  [기본]\n", "work  localhost:8123  폴더: ~/Dev/work\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("list %q missing %q", text, want)
+		}
+	}
+	if err := run("profile", "list", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret-one", "secret-two", "token"} {
+		if strings.Contains(text+out.String(), secret) {
+			t.Fatalf("list shows %q", secret)
+		}
+	}
+	var rows []struct {
+		Name, Host string
+		Default    bool
+		Dirs       []string
+	}
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || !rows[0].Default || rows[1].Default || len(rows[1].Dirs) != 1 || rows[0].Host != "ticket.example.test" {
+		t.Fatalf("json %v %+v", err, rows)
+	}
+
+	// A rule for the same folder is replaced, however the folder is spelled.
+	if err := run("profile", "dir", workDir+"/", "personal"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := c.readProfiles(); len(f.Dirs) != 1 || f.Dirs[0].Profile != "personal" {
+		t.Fatalf("%+v", f.Dirs)
+	}
+	if err := run("profile", "dir", "~/Dev/work", "work"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The default profile cannot be removed; others can, with their rules.
+	if err := run("profile", "remove", "personal"); err == nil || !strings.Contains(err.Error(), "기본 프로필") {
+		t.Fatalf("removed the default: %v", err)
+	}
+	if err := run("profile", "use", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("profile", "remove", "work"); err == nil {
+		t.Fatal("removed the new default")
+	}
+	if err := run("profile", "use", "personal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("profile", "remove", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := c.readProfiles(); len(f.Dirs) != 0 || len(f.Names) != 1 || f.Default != "personal" {
+		t.Fatalf("%+v", f)
+	}
+
+	// Rules can be removed by folder.
+	if err := run("profile", "dir", workDir, "personal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("profile", "dir", "~/Dev/work", "--remove"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("profile", "dir", "--remove", "~/Dev/work"); err == nil {
+		t.Fatal("removed a rule that is not there")
+	}
+	if f, _ := c.readProfiles(); len(f.Dirs) != 0 {
+		t.Fatalf("%+v", f.Dirs)
+	}
+	for _, args := range [][]string{{"profile"}, {"profile", "list", "x"}, {"profile", "use"}, {"profile", "dir", "x"}, {"profile", "dir", "x", "personal", "--remove"}, {"profile", "list", "--bad", "1"}} {
+		if err := run(args...); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if err := run("profile"); err == nil || !strings.Contains(err.Error(), "폴더 규칙은 mt가 어느 프로필로 요청을 보낼지") {
+		t.Fatalf("usage: %v", err)
+	}
+	if info, err := os.Stat(c.configPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions %v %v", info, err)
+	}
+	// No profiles at all is not an error for list.
+	empty, emptyOut := profileCLI(t)
+	if err := empty.run(ctx, []string{"profile", "list", "--json"}); err != nil || strings.TrimSpace(emptyOut.String()) != "[]" {
+		t.Fatalf("%v %q", err, emptyOut.String())
+	}
+}
+
+func TestSkillShowsTheProfile(t *testing.T) {
+	c, out := profileCLI(t)
+	ctx := context.Background()
+	// One profile or none: no line, no login needed.
+	if err := c.run(ctx, []string{"skill"}); err != nil || strings.HasPrefix(out.String(), "프로필:") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	login := func(name string) {
+		t.Helper()
+		if err := c.run(ctx, []string{"login", "--profile", name, "--url", "https://" + name + ".example.test", "--token", "t-" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login("personal")
+	out.Reset()
+	if err := c.run(ctx, []string{"skill"}); err != nil || strings.HasPrefix(out.String(), "프로필:") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	login("work")
+	workDir := filepath.Join(c.home, "Dev", "work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"profile", "dir", "~/Dev/work", "work"}); err != nil {
+		t.Fatal(err)
+	}
+	first := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if err := c.run(ctx, args); err != nil {
+			t.Fatal(err)
+		}
+		return strings.SplitN(out.String(), "\n", 2)[0]
+	}
+	t.Chdir(c.home)
+	if got := first("skill"); got != "프로필: personal (기본)" {
+		t.Fatal(got)
+	}
+	t.Chdir(workDir)
+	if got := first("skill"); got != "프로필: work (폴더 규칙 ~/Dev/work)" {
+		t.Fatal(got)
+	}
+	if got := first("skill", "--profile", "personal"); got != "프로필: personal (--profile)" {
+		t.Fatal(got)
+	}
+	t.Setenv("MT_PROFILE", "personal")
+	if got := first("skill"); got != "프로필: personal (MT_PROFILE)" {
+		t.Fatal(got)
+	}
+	if err := c.run(ctx, []string{"skill", "--profile", "nope"}); err == nil || !strings.Contains(err.Error(), "personal, work") {
+		t.Fatalf("unknown profile: %v", err)
+	}
+}

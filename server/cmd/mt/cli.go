@@ -72,33 +72,6 @@ func newCLI() (*cli, error) {
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
-func (c *cli) load() (config, error) {
-	data, err := os.ReadFile(c.configPath)
-	if err != nil {
-		return config{}, errors.New("not logged in; run mt login")
-	}
-	var cfg config
-	for _, line := range strings.Split(string(data), "\n") {
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		s, e := strconv.Unquote(strings.TrimSpace(v))
-		if e != nil {
-			return cfg, errors.New("invalid config; run mt login")
-		}
-		switch strings.TrimSpace(k) {
-		case "url":
-			cfg.URL = s
-		case "token":
-			cfg.Token = s
-		}
-	}
-	if cfg.URL == "" || cfg.Token == "" {
-		return cfg, errors.New("not logged in; run mt login")
-	}
-	return cfg, nil
-}
 func validURL(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -107,30 +80,6 @@ func validURL(value string) bool {
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	return u.Scheme == "https" || u.Scheme == "http" && (host == "localhost" || ip != nil && ip.IsLoopback())
-}
-func (c *cli) save(cfg config) error {
-	if !validURL(cfg.URL) || cfg.Token == "" {
-		return errors.New("invalid server URL or token; use HTTPS and a valid token")
-	}
-	if err := os.MkdirAll(filepath.Dir(c.configPath), 0700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
-	}
-	f, err := os.CreateTemp(filepath.Dir(c.configPath), ".config-*")
-	if err != nil {
-		return fmt.Errorf("open config: %w", err)
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if _, err = fmt.Fprintf(f, "url = %s\ntoken = %s\n", strconv.Quote(strings.TrimRight(cfg.URL, "/")), strconv.Quote(cfg.Token)); err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err = f.Close(); err != nil {
-		return fmt.Errorf("close config: %w", err)
-	}
-	if err = os.Rename(f.Name(), c.configPath); err != nil {
-		return fmt.Errorf("replace config: %w", err)
-	}
-	return nil
 }
 func (c *cli) call(ctx context.Context, cfg config, method, path string, body any, cookie *http.Cookie) (json.RawMessage, *http.Response, error) {
 	var data io.Reader
@@ -191,6 +140,10 @@ func parse(args []string) ([]string, map[string]string, bool, error) {
 			continue
 		}
 		key, val, has := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		if !has && key == "remove" {
+			// A switch, not an option with a value.
+			val, has = "true", true
+		}
 		if !has {
 			i++
 			if i >= len(args) {
@@ -207,9 +160,13 @@ func parse(args []string) ([]string, map[string]string, bool, error) {
 }
 func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) error {
 	for k := range opts {
-		if k != "url" && k != "token" {
+		if k != "url" && k != "token" && k != "profile" {
 			return fmt.Errorf("unknown option --%s", k)
 		}
+	}
+	name := opts["profile"]
+	if _, ok := opts["profile"]; ok && !validProfileName(name) {
+		return errors.New("프로필 이름은 영문 소문자, 숫자, -만 쓴다")
 	}
 	r := bufio.NewReader(c.in)
 	cfg := config{URL: opts["url"], Token: opts["token"]}
@@ -290,7 +247,7 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 		}
 		cfg.Token = token.Token
 	}
-	if err := c.save(cfg); err != nil {
+	if err := c.saveProfile(name, cfg); err != nil {
 		return err
 	}
 	if jsonOut {
@@ -309,15 +266,26 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	}
 	if p[0] == "login" {
 		if len(p) != 1 {
-			return errors.New("usage: mt login --url URL --token TOKEN")
+			return errors.New("usage: mt login [--profile NAME] --url URL --token TOKEN")
 		}
 		return c.login(ctx, opts, jsonOut)
 	}
+	if p[0] == "profile" {
+		return c.profileCommand(p, opts, jsonOut)
+	}
+	// MY-87 gives mt runner its own --profile.
 	if p[0] == "runner" {
 		return c.runnerCommand(ctx, p, opts, jsonOut)
 	}
+	// --profile works before or after any command. A run's worktree ignores
+	// it: there the run's own token decides.
+	profileFlag, hasProfile := opts["profile"]
+	delete(opts, "profile")
+	if hasProfile && profileFlag == "" {
+		return errors.New("--profile needs a profile name")
+	}
 	if p[0] == "skill" {
-		return c.skillCommand(p, opts, jsonOut)
+		return c.skillCommand(p, opts, jsonOut, profileFlag)
 	}
 	if agentCommands[p[0]] {
 		return c.agent(ctx, p, opts, jsonOut)
@@ -334,9 +302,11 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	case inRunWorktree():
 		return errRunGone
 	default:
-		if cfg, err = c.load(); err != nil {
+		choice, err := c.pick(profileFlag)
+		if err != nil {
 			return err
 		}
+		cfg = choice.Config
 	}
 	if !validURL(cfg.URL) {
 		return errors.New("invalid server URL; run mt login")
