@@ -477,3 +477,59 @@ func TestOrchestratorHearsThatSubIssuesCannotRun(t *testing.T) {
 		})
 	}, func() string { return fmt.Sprintf("no second stall news: %q", f.terminal(address).Delivered) })
 }
+
+// The cases that leave an orchestrator waiting with nothing to wake it.
+func TestOrchestratorHearsOfEachStall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// stall makes the only sub-issue stop moving; it returns the line expected.
+		// The agent reads any news it causes before it ends its turn.
+		stall func(f *runnerFixture, token, address string) string
+	}{
+		{"left to the person", func(f *runnerFixture, token, _ string) string {
+			f.subIssue(token, map[string]any{"title": "디자인 검토", "assignee_id": mutate.SeedActorID})
+			return "- TEST-2 담당자가 사람"
+		}},
+		{"queued run canceled by the person", func(f *runnerFixture, token, address string) string {
+			// The orchestrator holds the only run slot, so the sub-issue waits in the queue.
+			child := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+			if got := f.run(child).State; got != "queued" {
+				f.t.Fatalf("child %s", got)
+			}
+			f.mutate("run.cancel", map[string]any{"id": f.run(child).ID})
+			f.heard(address, "하위 이슈 TEST-2: 사람이 실행을 취소했다.")
+			return "- TEST-2 실행 취소됨"
+		}},
+		{"waits for the orchestrator's review", func(f *runnerFixture, token, address string) string {
+			f.mutate("setting.set", map[string]any{"key": "max_running", "value": 2})
+			child := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+			run := f.waitState(child, "running")
+			f.done(f.runToken(run.ID), f.state.Worktree("TEST-2"), "api.txt")
+			f.waitState(child, "reviewing")
+			f.heard(address, "하위 이슈 TEST-2 확인 필요")
+			return "- TEST-2 확인 대기: `mt approve TEST-2` 또는 `mt rework TEST-2 \"의견\"`"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunnerFixture(t, "review")
+			f.setRepo(reviewRepoPath(t))
+			f.mutate("setting.set", map[string]any{"key": "max_running", "value": 1})
+			f.startRunner([]string{"claude"}, nil)
+			parent := f.assign(orchestratorBot)
+			orch := f.waitState(parent, "running")
+			address := orch.Terminal.String
+			want := tc.stall(f, f.runToken(orch.ID), address)
+			f.endTurn(address)
+			eventually(t, func() bool {
+				return slices.ContainsFunc(f.terminal(address).Delivered, func(s string) bool {
+					return strings.HasPrefix(s, "하위 이슈가 스스로 진행되지 않는다.") && strings.Contains(s, "\n"+want+"\n")
+				})
+			}, func() string { return fmt.Sprintf("no stall news with %q: %q", want, f.terminal(address).Delivered) })
+		})
+	}
+}
+
+func reviewRepoPath(t *testing.T) string {
+	repo, _ := reviewRepo(t)
+	return repo
+}

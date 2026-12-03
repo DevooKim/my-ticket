@@ -162,8 +162,9 @@ func (h *Hub) ready() []*session {
 
 func (h *Hub) pass(ctx context.Context) error {
 	// Any write may leave an orchestrator waiting on sub-issues that send no news.
-	if err := h.service.CheckStalls(ctx, h.conn); err != nil {
-		return err
+	if err := h.service.CheckStalls(ctx, h.conn); err != nil && ctx.Err() == nil {
+		// Starting, finishing and delivering go on regardless.
+		h.Log.ErrorContext(ctx, "check waiting orchestrators", "error", err)
 	}
 	sessions := h.ready()
 	for _, s := range sessions {

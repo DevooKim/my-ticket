@@ -35,12 +35,14 @@ func (s *Service) CheckStalls(ctx context.Context, q rowsQuerier) error {
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, id := range ids {
-		if err := s.runWrite(ctx, func(m *mutation) error { return m.checkStall(id) }); err != nil {
-			return err
+		// One run that cannot be checked must not hold up the others.
+		if err := s.runWrite(ctx, func(m *mutation) error { return m.checkStall(id) }); err != nil && !IsRejected(err) {
+			failed = append(failed, fmt.Errorf("check stall of run %s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // stuckChild is an open sub-issue and, when it does not move by itself, why.
@@ -117,10 +119,13 @@ func (m *mutation) stuckChildren(issue string) (stuck []stuckChild, open int, mo
 				c.reason = "실행 취소됨"
 			case blockers != "":
 				c.reason = "선행 이슈 " + blockers
-			default:
+			case run == "":
 				// The queue starts it.
 				moving = true
 				continue
+			default:
+				// A canceled run is not queued again until the issue changes.
+				c.reason = "실행 취소됨"
 			}
 		}
 		stuck = append(stuck, c)
