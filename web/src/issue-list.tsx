@@ -9,6 +9,7 @@ import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { useIsSelected, select } from './selection'
+import { useAfterSheets } from './sheet-history'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { RunMark, StartRunButton, runMarkKind, useLatestRuns } from './run-marks'
 import { assigneeLockReason, cancelEffects, ownerMustStart, ownerMustStartText, reassignConfirm, type ReassignPrompt } from './runs'
@@ -192,6 +193,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const [filters, setFilters] = useState(noFilters)
   const [page, setPage] = useState(0)
   const [confirming, setConfirming] = useState<{ issue: Issue; id: string; prompt: ReassignPrompt }>()
+  const afterSheets = useAfterSheets()
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
   const places = useBotPlaces()
@@ -252,7 +254,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
     const nextActor = id ? actorMap.get(id) : undefined
     const childRuns = cancelEffects(issues, allRuns, issue.id).runs
     const prompt = reassignConfirm(run, nextActor, actors, childRuns)
-    if (prompt) setConfirming({ issue, id, prompt })
+    if (prompt) void afterSheets().then(() => setConfirming({ issue, id, prompt }))
     else updateIssue(issue, { assignee_id: id || null })
   }
   return <div className="issue-list" data-scoped={projectId != null || undefined}>

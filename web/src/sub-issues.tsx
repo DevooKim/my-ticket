@@ -10,6 +10,7 @@ import { actorChoice, useBotPlaces } from './issue-list'
 import { ActorName, Picker, StatusIcon, statuses, type Choice } from './issue-ui'
 import { RunLine, RunMark, useLatestRuns } from './run-marks'
 import { assigneeLockReason, reassignConfirm, type ReassignPrompt } from './runs'
+import { useAfterSheets } from './sheet-history'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -110,6 +111,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
   const latest = useLatestRuns()
   const blockers = useBlockers()
   const [confirming, setConfirming] = useState<{ issue: Issue; id: string; prompt: ReassignPrompt }>()
+  const afterSheets = useAfterSheets()
   const botChoices = useMemo<Choice[]>(() => {
     // Sub-issues go to workers: an orchestrator could not split them further (depth is one).
     const enabled = new Set(bots.filter(bot => bot.enabled !== false && bot.role !== 'orchestrator').map(bot => String(bot.actor_id)))
@@ -124,7 +126,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
     const nextActor = id ? actorMap.get(id) : undefined
     const startsOnSwap = child.status === 'in_progress' || child.status === 'in_review'
     const prompt = reassignConfirm(run, nextActor, actors, 0, startsOnSwap)
-    if (prompt) setConfirming({ issue: child, id, prompt })
+    if (prompt) void afterSheets().then(() => setConfirming({ issue: child, id, prompt }))
     else reassign(child, id)
   }
   return <section className="sub-issues">

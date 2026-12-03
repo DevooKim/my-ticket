@@ -310,6 +310,7 @@ function Timeline({ issue, actors, stickyReview, members, mentionLogins }: { iss
 
 function Properties({ issue, project, actors }: { issue: Issue; project?: Project; actors: readonly Row[] }) {
   const phone = usePhone()
+  const afterSheets = useAfterSheets()
   const projects = useRows('projects')
   const labels = useRows('labels')
   const bots = useRows('bots')
@@ -363,7 +364,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
         const nextActor = id ? actors.find(actor => actor.id === id) : undefined
         const childRuns = cancelEffects(issues, allRuns, issue.id).runs
         const prompt = reassignConfirm(openRun, nextActor, actors, childRuns)
-        if (prompt) setConfirming({ id, prompt })
+        if (prompt) void afterSheets().then(() => setConfirming({ id, prompt }))
         else applyAssignee(id)
       }} />,
     reviewer: <Picker key="reviewer" label="확인자" className={className} choices={reviewers} selected={String(issue.reviewer_id ?? '')}
