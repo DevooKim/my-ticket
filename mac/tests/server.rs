@@ -286,3 +286,48 @@ fn a_bad_token_is_reported() {
     assert!(!engine.lock().ready());
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn a_deleted_project_leaves_the_mac() {
+    let env = need_server!();
+    let path = temp_db("resync");
+    let engine = Shared::new(Engine::open(&path).unwrap());
+    let (sync, rx) = start(&env, &engine);
+    wait_event(&rx, |e| *e == SyncEvent::Online(true));
+
+    // A project of its own, so the other tests keep theirs.
+    let key: String = uuid7()
+        .bytes()
+        .filter(u8::is_ascii_hexdigit)
+        .rev()
+        .take(4)
+        .map(|b| (b'A' + b % 26) as char)
+        .collect();
+    let (project, issue) = (uuid7(), uuid7());
+    let made = phone(
+        &env,
+        "project.create",
+        json!({"id": project, "name": "지울 프로젝트", "key": key, "color": "blue"}),
+    );
+    assert_eq!(made["ok"], true, "{made}");
+    let made = phone(
+        &env,
+        "issue.create",
+        json!({"id": issue, "project_id": project, "title": "지울 이슈"}),
+    );
+    assert_eq!(made["ok"], true, "{made}");
+    wait_until("the issue reaches the Mac", Duration::from_secs(3), || {
+        engine.lock().view().get("issues", &issue).is_some()
+    });
+
+    // Deleting it changes what the account sees: the Mac starts over and the rows are gone (SPEC §7.7).
+    let deleted = phone(&env, "project.delete", json!({"id": project}));
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    wait_until("the project leaves the Mac", Duration::from_secs(5), || {
+        let view = engine.lock().view();
+        view.get("projects", &project).is_none() && view.get("issues", &issue).is_none()
+    });
+    assert!(engine.lock().ready());
+    drop(sync);
+    let _ = std::fs::remove_file(path);
+}
