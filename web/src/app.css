@@ -85,8 +85,10 @@
 .issue-title, .issue-key, .issue-project, .actor-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-key { color: var(--faint); font: 400 13px/16px var(--font-mono); }
 .issue-project { display: flex; align-items: center; color: var(--muted-foreground); font-size: 13px; }
-.issue-controls { display: grid; grid-template-columns: 58px 40px 124px 44px; align-items: center; gap: 4px; }
+.issue-controls { display: grid; grid-template-columns: 58px 40px 152px 56px; align-items: center; gap: 4px; }
 .issue-note { grid-column: 3; color: var(--muted-foreground); font-size: 13px; line-height: 16px; white-space: nowrap; }
+.row-start { justify-self: end; color: var(--foreground); }
+.row-start svg { width: 14px; height: 14px; }
 .issue-when { text-align: right; color: var(--faint); font: 400 13px/16px var(--font-mono); white-space: nowrap; }
 .row-surface:has(> .issue-line[data-status="active"]) { background: var(--glass-state); }
 .row-control, .property-badge { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; font-size: 13px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
@@ -306,6 +308,10 @@ select.field option { background: var(--background); }
   .actor-control { justify-content: end; }
   .actor-control .row-value { display: block; }
   .row-control .actor-icon { display: none; }
+  /* The owner's own bot is the assignee there; "실행" takes its place so "봇 주인이 시작해야 함" fits. */
+  .issue-controls:has(.row-start) .actor-control { display: none; }
+  /* Beside a long "봇 · 주인" tag the note wraps instead of losing its end. */
+  .issue-line .issue-note { flex-wrap: wrap; white-space: normal; }
   .property-badge { min-height: 36px; }
   .picker-options button { min-height: 44px; }
   /* Not a scroller: while dragged down the popup overflows it, and the drawer would then treat the drag as a scroll. */
@@ -357,11 +363,11 @@ select.field option { background: var(--background); }
 .detail-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .detail-badges > button { max-width: 100%; }
 .detail-props { padding: 8px 16px; border-radius: var(--radius); }
-.detail-props > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 36px; }
+.detail-props > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 36px; }
 .detail-props > div + div { border-top: 1px solid var(--hair); }
 .detail-props dt { color: var(--faint); font-size: 13px; }
 .detail-props dd { display: flex; min-width: 0; }
-.prop-value { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: 28px; margin-left: -8px; padding: 0 8px; border-radius: 8px; font-size: 13px; line-height: 16px; white-space: nowrap; }
+.prop-value { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: calc(100% + 8px); height: 28px; margin-left: -8px; padding: 0 8px; border-radius: 8px; font-size: 13px; line-height: 16px; white-space: nowrap; }
 .prop-value > :where(span:not(.actor-tag)) { overflow: hidden; text-overflow: ellipsis; }
 .prop-value svg { width: 14px; height: 14px; }
 .sub-issues { display: grid; gap: 4px; }

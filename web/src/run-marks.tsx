@@ -81,10 +81,11 @@ export function RunnerStatus() {
 
 export const toolName = (tool: unknown) => String(tool) === 'herdr' ? 'Herdr' : String(tool ?? '')
 
-// The bot owner's "실행": todo again, which allows the start (SPEC §8.2).
-export function StartRunButton({ issueId, label }: { issueId: string; label?: string }) {
-  return <Button type="button" variant="outline" size="sm" className="mobile-control" aria-label={label ? `${label} 실행` : undefined}
-    onClick={event => { event.stopPropagation(); void store.request('issue.update', { id: issueId, patch: { status: 'todo' } }) }}>
+// The bot owner's "실행": todo again, which allows the start (SPEC §8.2). In a list row it is a row control in the time's place.
+export function StartRunButton({ issueId, label, row = false }: { issueId: string; label?: string; row?: boolean }) {
+  const start = (event: React.MouseEvent) => { event.stopPropagation(); void store.request('issue.update', { id: issueId, patch: { status: 'todo' } }) }
+  if (row) return <button type="button" className="row-control row-start" aria-label={label ? `${label} 실행` : undefined} onClick={start}><Play />실행</button>
+  return <Button type="button" variant="outline" size="sm" className="mobile-control" aria-label={label ? `${label} 실행` : undefined} onClick={start}>
     <Play />실행
   </Button>
 }

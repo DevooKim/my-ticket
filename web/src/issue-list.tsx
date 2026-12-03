@@ -165,8 +165,8 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />
       <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) updateIssue(issue, { assignee_id: id || null }) }} />
-      {waits && actor?.owner_id === currentAccount() && <StartRunButton issueId={issue.id} label={issue.title} />}
-      <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>
+      {waits && actor?.owner_id === currentAccount() ? <StartRunButton row issueId={issue.id} label={issue.title} />
+        : <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>}
     </div>
     </div>
   </li>

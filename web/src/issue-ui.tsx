@@ -43,7 +43,7 @@ export function ActorName({ actor, badge = false }: { actor?: Row; badge?: boole
   if (!actor) return <span className="truncate text-faint">담당자 없음</span>
   const bot = actor.kind === 'bot'
   const name = actorLabel(actor, owner, currentAccount() ?? '')
-  return badge ? <span className={`actor-tag ${bot ? 'rounded-[6px] font-mono' : 'rounded-full'}`}>{name}</span>
+  return badge ? <span className={`actor-tag ${bot ? 'rounded-[6px] font-mono' : 'rounded-full'}`} title={name}>{name}</span>
     : <>{bot ? <Bot /> : <User />}<span className={`truncate ${bot ? 'font-mono' : ''}`}>{name}</span></>
 }
 
