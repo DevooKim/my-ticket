@@ -15,6 +15,17 @@ type Issue struct {
 	Title       string `json:"title"`
 	Status      string `json:"status"`
 	Description string `json:"description,omitempty"`
+	// Run is how a sub-issue's latest run stands, for the bot that reviews it.
+	Run *IssueRun `json:"run,omitempty"`
+}
+
+// IssueRun is the latest run of a sub-issue: its state, what it reported,
+// and the question it waits on, if any.
+type IssueRun struct {
+	State    string `json:"state"`
+	Summary  string `json:"summary,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Question string `json:"question,omitempty"`
 }
 
 type Comment struct {
@@ -221,8 +232,16 @@ func (b Brief) render(full bool) string {
 	}
 	if len(b.Children) > 0 {
 		out.WriteString("\n## 하위 이슈\n")
+		if b.Role == "orchestrator" && b.Previous != nil {
+			// The news went to the ended attempt, or nowhere while none was open.
+			out.WriteString("지난 시도 뒤의 하위 이슈 소식은 이 터미널에 오지 않았다. 아래 상태를 보고 이어서 한다.\n")
+		}
 		for _, c := range b.Children {
-			out.WriteString("- " + line(c) + "\n")
+			out.WriteString("- " + line(c))
+			if c.Run != nil {
+				out.WriteString(childRun(c.Key, *c.Run))
+			}
+			out.WriteString("\n")
 		}
 	}
 	if full && len(b.Siblings) > 0 {
@@ -388,6 +407,36 @@ func Rules(b Brief) []string {
 		rules = append(rules, "다른 에이전트를 띄우지 않는다.")
 	}
 	return rules
+}
+
+var runStates = map[string]string{
+	"queued": "대기 중", "starting": "시작 중", "running": "실행 중", "waiting": "답변 대기",
+	"waiting_children": "하위 이슈 대기", "reviewing": "확인 대기", "finishing": "마무리 중",
+	"succeeded": "완료", "failed": "실패", "canceled": "취소",
+}
+
+// childRun tells the reviewing bot how a sub-issue's latest run stands and
+// which command handles it, as the news would have.
+func childRun(key string, r IssueRun) string {
+	state := r.State
+	if name, ok := runStates[state]; ok {
+		state = name
+	}
+	text := " · 실행: " + state
+	switch {
+	case r.State == "waiting" && r.Question != "":
+		text += "\n  질문: " + indent(r.Question) + "\n  `mt answer " + key + " \"답\"`"
+	case r.State == "waiting":
+		text += "\n  터미널에서 확인 필요. 사람이 그 터미널에서 답해야 하므로 `mt ask`로 알린다."
+	case r.Error != "":
+		text += "\n  실패: " + indent(r.Error)
+	case r.Summary != "":
+		text += "\n  요약: " + indent(r.Summary)
+	}
+	if r.State == "reviewing" {
+		text += "\n  `mt approve " + key + "` 또는 `mt rework " + key + " \"의견\"`"
+	}
+	return text
 }
 
 func line(i Issue) string {

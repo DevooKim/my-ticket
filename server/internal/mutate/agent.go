@@ -82,8 +82,10 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	b.Siblings = []brief.Issue{}
 	if !parent.Valid {
 		// Only a top-level issue has sub-issues (SPEC §9).
-		b.Children, err = briefIssues(ctx, q, `i.parent_id = ?`, issueID)
-		return b, err
+		if b.Children, err = briefIssues(ctx, q, `i.parent_id = ?`, issueID); err != nil {
+			return b, err
+		}
+		return b, childRuns(ctx, q, issueID, b.Children)
 	}
 	b.Children = []brief.Issue{}
 	issues, err := briefIssues(ctx, q, `i.id = ?`, parent.String)
@@ -99,6 +101,56 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	}
 	b.Siblings = siblings
 	return b, nil
+}
+
+// childRuns adds each sub-issue's latest run to the list briefIssues made
+// for parent, in the same order: what the news would have said.
+func childRuns(ctx context.Context, q rowsQuerier, parent string, children []brief.Issue) error {
+	rows, err := q.QueryContext(ctx, `SELECT r.id, r.state, COALESCE(r.summary, ''), COALESCE(r.error, '') FROM issues i
+		LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE issue_id = i.id AND deleted_at IS NULL ORDER BY attempt DESC LIMIT 1)
+		WHERE i.deleted_at IS NULL AND i.parent_id = ? ORDER BY i.number, i.created_at, i.id`, parent)
+	if err != nil {
+		return fmt.Errorf("read sub-issue runs: %w", err)
+	}
+	type latest struct {
+		id  sql.NullString
+		run brief.IssueRun
+	}
+	var list []latest
+	for rows.Next() {
+		var l latest
+		var state sql.NullString
+		if err := rows.Scan(&l.id, &state, &l.run.Summary, &l.run.Error); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan sub-issue run: %w", err)
+		}
+		l.run.State = state.String
+		list = append(list, l)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate sub-issue runs: %w", err)
+	}
+	if len(list) != len(children) {
+		return fmt.Errorf("read sub-issue runs: %d runs for %d sub-issues", len(list), len(children))
+	}
+	for i, l := range list {
+		if !l.id.Valid {
+			continue
+		}
+		if l.run.State == "waiting" {
+			var question sql.NullString
+			// The asks still waiting for an answer, one per line.
+			if err := q.QueryRowContext(ctx, `SELECT group_concat(e.body, char(10)) FROM run_asks a JOIN run_events e ON e.id = a.event_id
+				WHERE a.run_id = ? AND a.answer_id IS NULL`, l.id.String).Scan(&question); err != nil {
+				return fmt.Errorf("read sub-issue question: %w", err)
+			}
+			l.run.Question = question.String
+		}
+		run := l.run
+		children[i].Run = &run
+	}
+	return nil
 }
 
 func briefIssues(ctx context.Context, q rowsQuerier, filter string, args ...any) ([]brief.Issue, error) {

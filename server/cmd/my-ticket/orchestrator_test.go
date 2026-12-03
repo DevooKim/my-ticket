@@ -385,3 +385,38 @@ func TestPersonStepsInOnSubIssues(t *testing.T) {
 		t.Fatalf("parent activities %q, want %q", got, want)
 	}
 }
+
+// News of sub-issues is lost while the orchestrator's run is failed; the
+// next attempt reads where each sub-issue stands in its first message.
+func TestRetriedOrchestratorHearsWhereSubIssuesStand(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	token := f.runToken(orch.ID)
+	a := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+	b := f.subIssue(token, map[string]any{"title": "목록 화면", "assignee_id": "claude-opus"})
+	f.tool.Exit(orch.Terminal.String)
+	f.waitState(parent, "failed")
+
+	runA := f.waitState(a, "running")
+	f.done(f.runToken(runA.ID), f.state.Worktree("TEST-2"), "api.txt")
+	f.waitState(a, "reviewing")
+	runB := f.waitState(b, "running")
+	f.call(http.MethodPost, "/api/agent/ask", f.runToken(runB.ID), map[string]string{"body": "정렬 기준?"}, nil, http.StatusNoContent)
+	f.waitState(b, "waiting")
+
+	f.mutate("run.retry", map[string]any{"id": orch.ID})
+	next := f.waitState(parent, "running")
+	first := f.terminal(next.Terminal.String).Job.Message
+	for _, want := range []string{
+		"## 하위 이슈\n지난 시도 뒤의 하위 이슈 소식은 이 터미널에 오지 않았다.",
+		"- TEST-2 목록 API [확인 필요] · 실행: 확인 대기\n  요약: 파일 추가\n  `mt approve TEST-2` 또는 `mt rework TEST-2 \"의견\"`",
+		"- TEST-3 목록 화면 [진행 중] · 실행: 답변 대기\n  질문: 정렬 기준?\n  `mt answer TEST-3 \"답\"`",
+	} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("retried orchestrator's first message lacks %q:\n%s", want, first)
+		}
+	}
+}
