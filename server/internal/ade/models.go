@@ -44,6 +44,7 @@ const (
 var (
 	claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	piEfforts     = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+	codexEfforts  = []string{"low", "medium", "high", "xhigh", "max"}
 	// claudeAliases stand in for a model list, which `claude` cannot print.
 	claudeAliases = []string{"fable", "opus", "sonnet", "haiku"}
 )
@@ -96,7 +97,9 @@ func Detect(ctx context.Context, name string, prefix []string, run Exec) Catalog
 		err = fmt.Errorf("unknown ADE %q", name)
 	}
 	if err != nil {
-		return Catalog{ADE: name, Models: []Model{}, Efforts: []string{}, Error: oneLine(err.Error())}
+		// The models are unknown, but the efforts an ADE takes are not, so the effort field stays.
+		efforts := map[string][]string{"claude": claudeEfforts, "pi": piEfforts, "codex": codexEfforts}[name]
+		return Catalog{ADE: name, Models: []Model{}, Efforts: append([]string{}, efforts...), Error: oneLine(err.Error())}
 	}
 	return out
 }

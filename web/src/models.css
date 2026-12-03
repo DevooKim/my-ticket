@@ -1,0 +1,7 @@
+/* Model and effort pickers: a boxed field in forms, a badge elsewhere. */
+.picker-field { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; color: var(--foreground); cursor: pointer; }
+.picker-field svg { width: 14px; height: 14px; flex: none; color: var(--faint); }
+.model-unlisted { flex: none; font-size: 13px; }
+.model-runners { margin-left: auto; flex: none; font-size: 13px; }
+.model-note { font-size: 13px; line-height: 16px; overflow-wrap: anywhere; }
+.model-sources { font-size: 13px; line-height: 16px; border-top: 1px solid var(--hair); margin-top: 2px; }

@@ -1,49 +1,25 @@
-import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ChoiceField, showsEffort, useADEChoices } from './model-fields'
 import { botBlank } from './runs'
-import { useRows } from './store/hooks'
 import type { Row } from './store/model'
 
-export function Suggestions({ id, values }: { id: string; values: readonly string[] }) {
-  return <datalist id={id}>{values.map(value => <option key={value} value={value} />)}</datalist>
-}
-
-// Models and efforts already in use are offered as suggestions, since the set depends on each ADE.
-export function useSuggestions() {
-  const bots = useRows('bots')
-  const issues = useRows('issues')
-  const runs = useRows('runs')
-  return useMemo(() => {
-    const collect = (...pairs: [readonly Row[], string][]) => [...new Set(pairs.flatMap(([rows, field]) => rows.map(row => row[field]).filter(value => typeof value === 'string' && value !== '')))].sort() as string[]
-    return {
-      models: collect([bots, 'model'], [issues, 'assign_model'], [runs, 'model']),
-      efforts: collect([bots, 'effort'], [issues, 'assign_effort'], [runs, 'effort']),
-    }
-  }, [bots, issues, runs])
-}
-
-
-const enterToBlur = (event: KeyboardEvent<HTMLInputElement>) => {
-  if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
-}
-
-// Model and effort for an issue whose bot leaves them open. Typing is optional; empty means the ADE's default.
-// `wrap` lets the caller place each input in its own row.
-export function AssignFields({ bot, model, effort, onModel, onEffort, onBlur, wrap = (_, node) => node }: {
-  bot: Row; model: string; effort: string; onModel: (value: string) => void; onEffort: (value: string) => void; onBlur?: () => void
+// Model and effort for an issue whose bot leaves them open. Both come from what the runners detected on the
+// bot's ADE; empty means the ADE's default. `wrap` lets the caller place each field in its own row.
+export function AssignFields({ bot, model, effort, onModel, onEffort, onBlur, pickerClass, wrap = (_, node) => node }: {
+  bot: Row; model: string; effort: string; onModel: (value: string, picked: boolean) => void; onEffort: (value: string, picked: boolean) => void; onBlur?: () => void
+  pickerClass?: string
   wrap?: (label: string, node: ReactNode) => ReactNode
 }) {
-  const id = useId()
-  const { models, efforts } = useSuggestions()
+  const ade = String(bot.ade)
+  const choices = useADEChoices(ade)
   return <>
-    {botBlank(bot, 'model') && wrap('모델', <input key="model" className="field" aria-label="모델" placeholder="모델은 실행할 때 선택" list={`${id}-models`} autoComplete="off" value={model} onChange={event => onModel(event.target.value)} onBlur={onBlur} onKeyDown={enterToBlur} />)}
-    {botBlank(bot, 'effort') && wrap('Effort', <input key="effort" className="field" aria-label="Effort" placeholder="Effort는 실행할 때 선택" list={`${id}-efforts`} autoComplete="off" value={effort} onChange={event => onEffort(event.target.value)} onBlur={onBlur} onKeyDown={enterToBlur} />)}
-    <Suggestions id={`${id}-models`} values={models} />
-    <Suggestions id={`${id}-efforts`} values={efforts} />
+    {botBlank(bot, 'model') && wrap('모델', <ChoiceField key="model" kind="model" ade={ade} value={model} className={pickerClass} onChange={onModel} onBlur={onBlur} />)}
+    {botBlank(bot, 'effort') && showsEffort(choices, model) && wrap('Effort', <ChoiceField key="effort" kind="effort" ade={ade} model={model} value={effort} className={pickerClass} onChange={onEffort} onBlur={onBlur} />)}
   </>
 }
 
 // Saves on blur or Enter; used for the properties of an issue that already has a bot.
-export function AssignOverrides({ issue, bot, update, wrap }: { issue: Row; bot: Row; update: (fields: Row) => void; wrap?: (label: string, node: ReactNode) => ReactNode }) {
+export function AssignOverrides({ issue, bot, update, wrap, pickerClass }: { issue: Row; bot: Row; update: (fields: Row) => void; wrap?: (label: string, node: ReactNode) => ReactNode; pickerClass?: string }) {
   const [draft, setDraft] = useState<{ model?: string; effort?: string }>({})
   const model = draft.model ?? String(issue.assign_model ?? '')
   const effort = draft.effort ?? String(issue.assign_effort ?? '')
@@ -55,6 +31,13 @@ export function AssignOverrides({ issue, bot, update, wrap }: { issue: Row; bot:
     setDraft({})
     if (Object.keys(patch).length) update(patch)
   }
-  return <AssignFields bot={bot} model={model} effort={effort} wrap={wrap}
-    onModel={value => setDraft({ ...draft, model: value })} onEffort={value => setDraft({ ...draft, effort: value })} onBlur={commit} />
+  // A pick saves at once; typed text waits for blur.
+  const pick = (field: 'model' | 'effort', value: string) => {
+    const key = field === 'model' ? 'assign_model' : 'assign_effort'
+    setDraft({})
+    if (value !== String(issue[key] ?? '')) update({ [key]: value || null })
+  }
+  return <AssignFields bot={bot} model={model} effort={effort} wrap={wrap} pickerClass={pickerClass}
+    onModel={(value, picked) => picked ? pick('model', value) : setDraft({ ...draft, model: value })}
+    onEffort={(value, picked) => picked ? pick('effort', value) : setDraft({ ...draft, effort: value })} onBlur={commit} />
 }

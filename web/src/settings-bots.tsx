@@ -1,8 +1,8 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
-import { Suggestions, useSuggestions } from './assign-fields'
+import { ChoiceField, MissingBots, showsEffort, useADEChoices } from './model-fields'
 import { ActorName } from './issue-ui'
 import { adeName, adeNames, botSpec, maxRunning, runnerADEs } from './runs'
 import { store, useRows } from './store/hooks'
@@ -19,11 +19,13 @@ function adeChoices(runners: readonly Row[], current: string | undefined): strin
 function BotForm({ bot, actor, onDone }: { bot?: Row; actor?: Row; onDone?: () => void }) {
   const runners = useRows('runners')
   const actors = useRows('actors')
-  const { models, efforts } = useSuggestions()
-  const id = useId()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const ades = adeChoices(runners, bot ? String(bot.ade) : undefined)
+  const [ade, setAde] = useState(String(bot?.ade ?? ades[0] ?? ''))
+  const [model, setModel] = useState(String(bot?.model ?? ''))
+  const [effort, setEffort] = useState(String(bot?.effort ?? ''))
+  const choices = useADEChoices(ade)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
@@ -37,7 +39,7 @@ function BotForm({ bot, actor, onDone }: { bot?: Row; actor?: Row; onDone?: () =
     }
     setError(undefined)
     const next = {
-      name, ade: text('ade'), model: text('model'), effort: text('effort'), role: text('role'),
+      name, ade, model: model.trim(), effort: showsEffort(choices, model) ? effort.trim() : '', role: text('role'),
       scope: data.get('deploy') === 'on' ? 'deploy' : 'commit', instructions: String(data.get('instructions') ?? ''),
       enabled: data.get('enabled') === 'on',
     }
@@ -51,19 +53,20 @@ function BotForm({ bot, actor, onDone }: { bot?: Row; actor?: Row; onDone?: () =
       id: uuid7(), ...next, model: next.model || undefined, effort: next.effort || undefined,
     })) {
       form.reset()
+      setAde(ades[0] ?? '')
+      setModel('')
+      setEffort('')
     }
     setBusy(false)
     onDone?.()
   }
   return <form onSubmit={submit} className="bot-form">
     <label>이름<input className="field font-mono" name="name" defaultValue={String(actor?.name ?? '')} autoComplete="off" required /></label>
-    <label>ADE<select className="field" name="ade" defaultValue={String(bot?.ade ?? ades[0] ?? '')}>
-      {ades.map(ade => <option key={ade} value={ade}>{adeName(ade)}</option>)}
+    <label>ADE<select className="field" name="ade" value={ade} onChange={event => { setAde(event.target.value); setModel(''); setEffort('') }}>
+      {ades.map(name => <option key={name} value={name}>{adeName(name)}</option>)}
     </select></label>
-    <label>모델<input className="field" name="model" list={`${id}-models`} defaultValue={String(bot?.model ?? '')} placeholder="모델은 실행할 때 선택" autoComplete="off" /></label>
-    <label>Effort<input className="field" name="effort" list={`${id}-efforts`} defaultValue={String(bot?.effort ?? '')} placeholder="Effort는 실행할 때 선택" autoComplete="off" /></label>
-    <Suggestions id={`${id}-models`} values={models} />
-    <Suggestions id={`${id}-efforts`} values={efforts} />
+    <label>모델<ChoiceField kind="model" ade={ade} value={model} boxed onChange={value => setModel(value)} /></label>
+    {showsEffort(choices, model) && <label>Effort<ChoiceField kind="effort" ade={ade} model={model} value={effort} boxed onChange={value => setEffort(value)} /></label>}
     <label>역할<select className="field" name="role" defaultValue={String(bot?.role ?? 'worker')}>
       <option value="worker">워커</option><option value="orchestrator">오케스트레이터</option>
     </select></label>
@@ -105,6 +108,7 @@ export function BotSettings() {
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
   return <section id="bots" className="glass-panel settings-section">
     <h2>봇</h2>
+    <MissingBots />
     <div className="grid">{bots.map(bot => <BotItem key={String(bot.actor_id)} bot={bot} actor={actorMap.get(String(bot.actor_id))} />)}</div>
     <div className="grid gap-3 border-t border-hair pt-4">
       <h3>새 봇</h3>

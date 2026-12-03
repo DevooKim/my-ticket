@@ -295,7 +295,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
       }}>지정</Button>
     </div>
   </div>
-  const overrides = bot && open(bot) && <AssignOverrides issue={issue} bot={bot} update={update}
+  const overrides = bot && open(bot) && <AssignOverrides issue={issue} bot={bot} update={update} pickerClass={className}
     wrap={phone ? (label, node) => <span key={label} className="assign-field">{node}</span> : (label, node) => <div key={label}><dt>{label}</dt><dd>{node}</dd></div>} />
   if (phone) return <><div className="detail-badges">{[pick.status, pick.assignee, pick.priority, pick.project, pick.reviewer, pick.labels]}</div>{overrides && <div className="assign-fields">{overrides}</div>}{panel}</>
   return <>

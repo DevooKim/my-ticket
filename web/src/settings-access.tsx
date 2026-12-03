@@ -5,6 +5,7 @@ import { copyText } from './clipboard'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
 import { ActorName } from './issue-ui'
+import { DetectButton, RunnerModels } from './model-fields'
 import { toolName } from './run-marks'
 import { adeName, runnerADEs, runnerConnected } from './runs'
 import { useNow } from './run-block'
@@ -80,7 +81,9 @@ export function RunnerSettings() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3"><span className="font-medium">{String(runner.name)}</span><span className="text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span></div>
           <div className="bots-spec">{[runner.tool ? toolName(runner.tool) : '', ades.map(adeName).join(', ')].filter(Boolean).join(' · ') || '아직 연결되지 않음'}</div>
+          <RunnerModels runner={runner} now={now} />
         </div>
+        {on && <DetectButton runnerId={String(runner.id)} />}
         <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" onConfirm={() => void remove(String(runner.id))}
           trigger={<Button type="button" variant="ghost" className="mobile-control">삭제</Button>}>
           <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · 이 러너에서 진행 중인 실행은 실패로 끝납니다</p>

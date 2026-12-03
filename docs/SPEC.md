@@ -193,7 +193,7 @@ my-ticket/
 | `runs` | id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, feedback(이 시도를 만든 수정 요청 의견), started_at, ended_at | 예 |
 | `run_events` | id, run_id, n, type, body | 아니오 (실행을 열 때 받는다) |
 | `notices` | id, type(`review`\|`question`\|`failed`), issue_id, run_id, body(요약, 질문, 실패 이유), in_terminal(터미널 창의 질문이라 터미널에서만 답할 수 있음), created_at, read_at, resolved_at | 예 |
-| `runners` | id, name, tool, ades, version, last_seen_at | 예 (토큰 제외) |
+| `runners` | id, name, tool, ades, models(ADE별로 쓸 수 있는 모델과 effort, JSON), models_at(감지한 시각), version, last_seen_at | 예 (토큰 제외) |
 | `settings` | key, value | 예 |
 | `api_tokens`, `sessions` | 해시만 저장 | 아니오 |
 | `push_subscriptions` | id, hash(endpoint의 SHA-256), endpoint, p256dh, auth, created_at. 푸시를 보내려면 endpoint와 키가 있어야 하므로 그대로 저장한다. 동기화하지 않고 API 응답에도 싣지 않는다. 만료되면 지운다 | 아니오 |
@@ -349,6 +349,7 @@ queued → starting → running ⇄ waiting(질문 대기)
 - 상태 폴더(`~/.local/state/my-ticket/`): 워크트리, 실행별 토큰과 맥락 파일(권한 0600).
 - **실행 도구는 러너마다 하나**를 쓴다. 러너 설정(`~/.config/my-ticket/runner.toml`)의 `tool = "herdr"`로 정하고, 서버에 알린다. 봇에는 실행 도구를 적지 않는다. v1은 러너가 한 대라 my-ticket 전체에 하나다.
 - 러너는 자기 기기에 깔린 ADE 목록을 서버에 알린다. 없는 ADE의 봇은 그 러너로 가지 않는다.
+- 러너는 ADE마다 쓸 수 있는 모델과 effort도 감지해 알린다(§8.5). 연결한 직후와 다시 붙을 때 `models`로 알리고(`hello`를 늦추지 않도록 따로 보낸다), 서버가 `detect`를 보내면 다시 감지한다. 서버는 `runners.models`에 적어 동기화한다. 러너가 꺼져 있어도 마지막 목록이 남고 `models_at`이 감지한 시각이다.
 - 자동 시작: `mt runner install`이 launchd 항목을 만든다.
   - 항목에는 `PATH`와 설정·상태 폴더(`MT_CONFIG_DIR`, `MT_STATE_DIR`)만 넘긴다. `XDG_*`는 넘기지 않는다. 실행 도구(`hc`)도 이 값을 읽어 다른 Herdr 코어를 찾을 수 있다.
 
@@ -390,7 +391,16 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `agy` | `agy --model <모델> --mode auto -i "<첫 메시지>"` | effort가 모델 이름에 들어 있다 |
 | `codex` | `codex --approve-for-me --model <모델> -c model_reasoning_effort="<effort>" "<첫 메시지>"` | hc 문서는 `--no-daemon`을 요구하지만 codex 0.154.0은 이 옵션을 거절한다 |
 
-- 실행 파일 경로와 환경은 기기마다 다르다. 러너 설정에서 ADE별로 명령 앞부분을 바꿀 수 있다(예: `pi`의 PATH).
+- 실행 파일 경로와 환경은 기기마다 다르다. 러너 설정에서 ADE별로 명령 앞부분을 바꿀 수 있다(예: `pi`의 PATH). 모델 감지 명령도 같은 앞부분을 쓴다.
+
+**모델 감지.** 사용량을 쓰지 않는 조회 명령만 쓴다. 명령마다 30초 안에 끝나야 하고, 실패하면 그 ADE만 `error`와 함께 모델 없이 알리며 나머지는 그대로다.
+
+| ADE | 감지 | 모델 이름 | effort |
+|---|---|---|---|
+| `claude` | 목록 명령이 없어 알려진 별칭(`fable`, `opus`, `sonnet`, `haiku`) | 별칭 | low, medium, high, xhigh, max |
+| `pi` | `pi --list-models`의 표(첫 두 칸) | `공급자/이름` | minimal, low, medium, high, xhigh, max |
+| `agy` | `agy models`의 `<이름>⇥<표시 이름>` 줄 | 이름 그대로. effort가 이름에 들어 있다 | 없음. effort 칸을 숨긴다 |
+| `codex` | `codex debug models`의 JSON에서 `visibility`가 `list`인 것 | `slug` | 모델마다 `supported_reasoning_levels` |
 - ADE는 권한 확인 없이 돌 수 있는 모드로 띄운다. 사람이 터미널에서 눌러 줘야 하는 상태가 되면 실행 도구가 `blocked`로 알려 주고, 러너는 확인함에 질문으로 올린다.
 
 ### 8.6 완료 단계와 봇의 범위
@@ -436,7 +446,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `mt issue create --project K --title … [--desc …] [--parent KEY] [--assign 봇] [--model m] [--effort e] [--status todo] [--blocked-by KEY]` | 등록. `--model`, `--effort`는 자율인 봇에만 쓴다 |
 | `mt issue update KEY [--status …] [--assign …] [--model m] [--effort e] [--title …] [--priority n]` | 수정 |
 | `mt comment KEY "글"` | 댓글 |
-| `mt bot list` | 봇 목록. 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위 |
+| `mt bot list` | 봇 목록. 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위. 비어 있는 값은 `-`. 모델이나 effort를 비워 둔 봇은 러너들이 감지한 고를 수 있는 값(`models`, `efforts`, `--json`에서는 `available_models`, `available_efforts`)도 보인다. 감지에 실패한 ADE는 `models: not detected (…)` |
 | `mt context` | 지금 실행의 이슈, 댓글, 부모와 형제 이슈, 규칙 |
 | `mt log thought\|action "글"` | 실행 기록 남기기 |
 | `mt ask "질문"` | 질문을 남기고 바로 돌아온다. 답은 터미널로 전달된다 |
@@ -639,6 +649,9 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | 봇의 역할 | 워커, 오케스트레이터 |
 | 봇의 범위 `deploy` | 봇 설정의 "배포까지 수행" |
 | 모델을 비워 둔 봇 | "모델은 실행할 때 선택" |
+| 감지한 모델·effort 목록 | 검색 목록에 "모델은 실행할 때 선택"(비움), 감지한 값, 검색어를 그대로 쓰는 "직접 입력: <값>". 목록에 없는 값에는 "목록에 없음". 러너가 둘 이상이면 값 옆에 러너 이름 |
+| 감지 상태 | 목록 아래에 "5분 전 감지", 러너가 꺼져 있으면 "5분 전 감지 · 러너 연결 끊김", 러너가 둘 이상이면 앞에 러너 이름. 감지에 실패하면 "감지 실패"(모델은 입력 칸이 되고 이유가 그 아래에 보인다). 러너 설정 줄에는 "Claude Code 모델 4개 · pi 감지 실패 · 5분 전 감지", 단추는 "다시 감지"(진행 중에는 "감지 중", 실패하면 토스트 "실패: 모델 감지") |
+| 러너에 있는데 봇이 없는 ADE | 봇 설정 위에 "Antigravity 봇 없음"과 단추 "봇 만들기". 누르면 ADE 이름으로 워커 봇을 만든다 |
 | `max_running` | 동시 실행 |
 | 담당자가 없음 | 담당자 없음 |
 | 속성 이름 | 프로젝트, 담당자, 상태, 우선순위, 라벨, 모델, Effort |

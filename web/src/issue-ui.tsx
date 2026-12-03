@@ -80,9 +80,13 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
 
 export type Choice = { id: string; label: string; content?: ReactNode }
 
-export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange }: {
+export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange, extra, footer }: {
   label: string; choices: readonly Choice[]; selected: string | readonly string[]; onSelect: (id: string) => void;
   trigger: ReactNode; className?: string; multiple?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void
+  // A choice made from what was typed in the search box, for values the list does not have.
+  extra?: (query: string) => Choice | undefined
+  // Below the options: where the list came from.
+  footer?: ReactNode
 }) {
   const phone = usePhone()
   const [inner, setOpen] = useState(false)
@@ -91,7 +95,8 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
   const id = useId()
   const search = useRef<HTMLInputElement>(null)
   const needle = query.trim().toLowerCase()
-  const results = open ? choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle)) : []
+  const typed = open && extra ? extra(query.trim()) : undefined
+  const results = open ? [...choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle)), ...(typed ? [typed] : [])] : []
   const setVisible = (visible: boolean) => {
     setOpen(visible)
     onOpenChange?.(visible)
@@ -116,6 +121,7 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
       }}>{choice.content ?? choice.label}{isSelected(choice.id) && <Check className="ml-auto" />}</button>)}
       {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
     </div>
+    {footer}
   </>
   return phone ? <Sheet title={label} open={open} onOpenChange={setVisible} trigger={button} panelClass="picker-sheet">{content}</Sheet>
     : <Popover.Root open={open} onOpenChange={setVisible}>

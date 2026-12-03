@@ -104,6 +104,10 @@ func TestDetectFailuresStayInTheCatalog(t *testing.T) {
 			if got.Error == "" || len(got.Models) != 0 || got.Models == nil || got.Efforts == nil {
 				t.Fatalf("catalog %+v", got)
 			}
+			// What an ADE takes as effort does not depend on the list, so a failure keeps it.
+			if want := tt.ade != "agy" && tt.ade != "vim"; want != (len(got.Efforts) > 0) {
+				t.Fatalf("efforts after a failure: %+v", got)
+			}
 		})
 	}
 }
