@@ -384,8 +384,10 @@ func TestRemovingAMember(t *testing.T) {
 	f.must(a, "issue.create", map[string]any{"id": assigned, "project_id": s.id, "title": "B에게", "assignee_id": b.id})
 	comment := newID(t)
 	f.must(b, "comment.create", map[string]any{"id": comment, "issue_id": s.issueA, "body": "B가 남긴 말"})
-	f.call(http.MethodPost, "/api/agent/ask", f.machineToken(b, s.runB), map[string]string{"body": "어느 쪽으로 할까요?"}, nil, http.StatusNoContent)
+	tokenB := f.machineToken(b, s.runB)
+	f.call(http.MethodPost, "/api/agent/ask", tokenB, map[string]string{"body": "어느 쪽으로 할까요?"}, nil, http.StatusNoContent)
 	f.waitState(s.botIssueB, "waiting")
+	f.must(b, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "make deploy"}})
 
 	boot := f.bootstrapOf(b)
 	ws := f.dialSync(b, viaPerson, boot.Seq)
@@ -399,6 +401,11 @@ func TestRemovingAMember(t *testing.T) {
 	}
 	if run := f.run(s.botIssueA); run.State != "running" {
 		t.Errorf("A's bot's run is %s", run.State)
+	}
+	f.call(http.MethodGet, "/api/agent/context", tokenB, nil, nil, http.StatusUnauthorized)
+	if got := f.column(`SELECT deleted_at IS NOT NULL AND finish = 'review' AND deploy_cmd IS NULL
+		FROM run_settings WHERE project_id = ? AND account_id = ?`, s.id, b.id); got != "1" {
+		t.Errorf("B's run settings after removal: %q", got)
 	}
 	for _, issue := range []string{s.botIssueB, assigned} {
 		if got := f.column(`SELECT assignee_id FROM issues WHERE id = ?`, issue); got != "" {
@@ -433,10 +440,9 @@ func TestRemovingAMember(t *testing.T) {
 
 	// B's devices start over without the project; A still sees B's name.
 	after := f.bootstrapOf(b)
-	// B's own rows may still name the project's IDs (its deleted path, its
-	// closed notices); no row of the project itself comes.
+	// B's own tombstones and closed notices can still name the project's IDs.
 	for table, rows := range after.Rows {
-		if table == "project_repos" || table == "notices" {
+		if table == "project_repos" || table == "notices" || table == "run_settings" {
 			continue
 		}
 		for _, row := range rows {
@@ -448,11 +454,11 @@ func TestRemovingAMember(t *testing.T) {
 			}
 		}
 	}
-	for _, table := range []string{"project_repos", "notices"} {
+	for _, table := range []string{"project_repos", "notices", "run_settings"} {
 		for _, row := range after.Rows[table] {
 			live := strings.Contains(string(row), `"deleted_at":null`)
-			if table == "project_repos" && strings.Contains(string(row), s.id) && live {
-				t.Errorf("B keeps a live path for the project: %s", row)
+			if table != "notices" && strings.Contains(string(row), s.id) && live {
+				t.Errorf("B keeps a live %s row for the project: %s", table, row)
 			}
 			if table == "notices" && strings.Contains(string(row), s.botIssueB) && strings.Contains(string(row), `"resolved_at":null`) {
 				t.Errorf("B keeps an open notice of the project: %s", row)
@@ -496,6 +502,7 @@ func TestRemovingAMember(t *testing.T) {
 		t.Errorf("A changing the project after the handover: %q", got)
 	}
 	ws = f.dialSync(a, viaPerson, f.bootstrapOf(a).Seq)
+	tokenA := f.machineToken(a, s.runA)
 	if got := f.try(a, "project.leave", map[string]any{"id": s.id}); got != "" {
 		t.Fatalf("A leaving: %q", got)
 	}
@@ -503,6 +510,7 @@ func TestRemovingAMember(t *testing.T) {
 	if run := f.run(s.botIssueA); run.State != "canceled" {
 		t.Errorf("A's bot's run after A left is %s", run.State)
 	}
+	f.call(http.MethodGet, "/api/agent/context", tokenA, nil, nil, http.StatusUnauthorized)
 	if got := f.column(`SELECT deleted_at FROM project_repos WHERE id = ?`, s.repoA); got == "" {
 		t.Error("A's repository path is kept after leaving")
 	}
