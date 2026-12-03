@@ -88,6 +88,8 @@ func TestPushReachesTheDeviceForInboxNotices(t *testing.T) {
 	issue, _, token := f.agentRun()
 	f.call(http.MethodPost, "/api/agent/ask", token, map[string]string{"body": "정렬 기준은?"}, nil, http.StatusNoContent)
 	f.waitState(issue, "waiting")
+	// The watcher reads the setting when it sends, so it must see the question before the setting flips back.
+	time.Sleep(300 * time.Millisecond)
 	f.mutate("setting.set", map[string]any{"key": "push_question", "value": true})
 	issue, _, token = f.agentRun()
 	f.call(http.MethodPost, "/api/agent/ask", token, map[string]string{"body": "색은 어떻게?"}, nil, http.StatusNoContent)
