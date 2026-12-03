@@ -144,7 +144,7 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, r, fmt.Errorf("write attachment file: %w", err))
 		return
 	}
-	found := true
+	found, taken := true, false
 	err = f.store.Write(r.Context(), func(tx *sql.Tx) (bool, error) {
 		// Only into an issue of the account's projects (SPEC §13.3).
 		_, role, err := access.IssueRole(r.Context(), tx, auth.AccountID(r.Context()), issueID)
@@ -154,6 +154,11 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 		if !role.Sees() {
 			found = false
 			return false, nil
+		}
+		// A deleted attachment keeps its row after the sweeper removed its
+		// file, so the exclusive create above does not catch its id.
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?)`, out.ID).Scan(&taken); err != nil || taken {
+			return false, err
 		}
 		if err := db.New(tx).CreateAttachment(r.Context(), db.CreateAttachmentParams{
 			ID: out.ID, IssueID: issueID, Filename: out.Filename, Mime: out.Mime, Size: out.Size,
@@ -166,13 +171,16 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		return true, nil
 	})
-	if err != nil || !found {
+	if err != nil || !found || taken {
 		_ = os.Remove(f.path(out.ID))
-		if err != nil {
+		switch {
+		case err != nil:
 			f.fail(w, r, err)
-			return
+		case taken:
+			http.Error(w, "attachment id already used", http.StatusConflict)
+		default:
+			http.Error(w, "issue not found", http.StatusNotFound)
 		}
-		http.Error(w, "issue not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

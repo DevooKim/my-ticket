@@ -230,6 +230,13 @@ func TestAttachments(t *testing.T) {
 	if rec := download(made.ID, cookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("download after delete: %d", rec.Code)
 	}
+	// The id of a deleted attachment whose file is gone is taken like a live one (SPEC §13.4).
+	if rec := upload(issueID, "again.png", pngData.Bytes(), cookie, made.ID); rec.Code != http.StatusConflict {
+		t.Fatalf("deleted attachment's id: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, made.ID)); !os.IsNotExist(err) {
+		t.Fatalf("refused upload left its file: %v", err)
+	}
 
 	// An image the description also quotes outlives the comment; deleting the issue removes everything.
 	second := upload(issueID, "b.png", pngData.Bytes(), cookie)
