@@ -15,21 +15,22 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 test('remembers the newest issues first and keeps eight', () => {
   stubStorage()
-  for (let index = 0; index < 10; index += 1) pushRecent(`issue-${index}`)
-  pushRecent('issue-5')
-  expect(readRecent()).toEqual(['issue-5', 'issue-9', 'issue-8', 'issue-7', 'issue-6', 'issue-4', 'issue-3', 'issue-2'])
+  for (let index = 0; index < 10; index += 1) pushRecent(`issue-${index}`, 'a')
+  pushRecent('issue-5', 'a')
+  expect(readRecent('a')).toEqual(['issue-5', 'issue-9', 'issue-8', 'issue-7', 'issue-6', 'issue-4', 'issue-3', 'issue-2'])
 })
 
 test('logging out forgets which issues were opened on this device', () => {
-  const data = stubStorage()
-  pushRecent('issue-1')
-  clearRecent()
-  expect(readRecent()).toEqual([])
-  expect(data.size).toBe(0)
+  stubStorage()
+  pushRecent('issue-1', 'a')
+  pushRecent('issue-2', 'b')
+  clearRecent('a')
+  expect(readRecent('a')).toEqual([])
+  expect(readRecent('b')).toEqual(['issue-2'])
 })
 
 test('blocked storage is not an error', () => {
   vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } })
-  expect(() => { pushRecent('x'); clearRecent() }).not.toThrow()
+  expect(() => { pushRecent('x', 'a'); clearRecent('a') }).not.toThrow()
   expect(readRecent()).toEqual([])
 })

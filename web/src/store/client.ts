@@ -1,5 +1,6 @@
-import { accountHeaders, currentAccount, meStore, readMe, setCurrentAccount, withAccount, type Me } from '../account'
-import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
+import { accountHeaders, readMe, withAccount, type Me } from '../account'
+import { countOutbox, deleteCache, enqueue, loadCache, migrateOutbox, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
+import { forgetProfile, listProfiles, logoutKey, rememberProfile, selectProfile, type Profile } from '../profiles'
 import {
   applyChanges, isResync, makeRows, object, pingCursor, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
@@ -9,7 +10,6 @@ import { clearRecent } from '../recent'
 import { RunEvents } from './run-events'
 import { abandon, SilenceWatch } from './silence'
 
-const lockKey = 'my-ticket:logged-out'
 const storageError = '기기 저장소를 사용할 수 없습니다'
 
 type Snapshot = {
@@ -25,11 +25,12 @@ type Snapshot = {
 
 class LoginRequired extends Error {}
 
-async function json(path: string, signal: AbortSignal, body?: { mutations: Mutation[] }): Promise<unknown> {
+export async function syncJSON(account: string, path: string, signal: AbortSignal, body?: { mutations: Mutation[] }): Promise<unknown> {
+  if (!account) throw new LoginRequired()
   const response = await fetch(path, {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    headers: { ...accountHeaders(), ...(body && { 'Content-Type': 'application/json' }) },
+    headers: { ...accountHeaders(account), ...(body && { 'Content-Type': 'application/json' }) },
     ...(body && { method: 'POST', body: JSON.stringify(body) }),
   })
   if (response.status === 401) throw new LoginRequired()
@@ -74,8 +75,9 @@ export class LocalStore {
   private lastSeq: number | undefined
   private outbox = new Map<string, Pending>()
   private accepted = new Map<string, number>()
+  private account = ''
   private state: Snapshot = {
-    rows: this.base, ready: false, loginRequired: localStorage.getItem(lockKey) !== null,
+    rows: this.base, ready: false, loginRequired: false,
     online: false, pending: 0, toast: undefined, toastInfo: false,
   }
   private listeners = new Set<() => void>()
@@ -93,7 +95,7 @@ export class LocalStore {
       this.ws.send(JSON.stringify(message))
       return true
     },
-    page: (run, after) => json(`/api/runs/${encodeURIComponent(run)}/events?after=${after}`, this.session.signal),
+    page: (run, after) => syncJSON(this.account, `/api/runs/${encodeURIComponent(run)}/events?after=${after}`, this.session.signal),
   })
 
   getSnapshot = () => this.state
@@ -110,11 +112,16 @@ export class LocalStore {
     for (const listener of this.listeners) listener()
   }
 
-  async start() {
+  async start(profile?: Profile) {
     const { signal } = this.session
-    if (this.state.loginRequired) return
+    if (!profile || profile.expired || localStorage.getItem(logoutKey(profile.id))) {
+      this.stop(true)
+      return
+    }
+    const account = profile.id
+    this.account = account
     window.addEventListener('storage', event => {
-      if (event.key === lockKey && event.newValue !== null) this.stop(true)
+      if (event.key === logoutKey(account) && event.newValue !== null) this.stop(true)
     }, { signal })
     window.addEventListener('offline', () => this.ws?.close(), { signal })
     // Regaining the network should not wait out the backoff timer.
@@ -126,10 +133,12 @@ export class LocalStore {
       void this.connect()
     }, { signal })
     try {
-      const db = await openCache()
+      const db = await openCache(account)
       if (signal.aborted) { db.close(); return }
       this.db = db
       db.onversionchange = () => this.stop(true)
+      await migrateOutbox(account, profile.admin, db)
+      if (signal.aborted) return
       const { lastSeq, outbox, rows } = await loadCache(db)
       if (signal.aborted) return
       this.lastSeq = lastSeq
@@ -158,7 +167,7 @@ export class LocalStore {
     if (!navigator.onLine) { this.reconnect(); return }
     try {
       if (this.lastSeq === undefined) {
-        const { seq, rows } = bootstrap(await json('/api/sync/bootstrap', signal))
+        const { seq, rows } = bootstrap(await syncJSON(this.account, '/api/sync/bootstrap', signal))
         if (signal.aborted) return
         await saveBootstrap(this.db, seq, rows)
         if (signal.aborted) return
@@ -169,11 +178,10 @@ export class LocalStore {
         this.base = base
         this.publish({ ready: true }, true)
       }
-      const url = new URL(withAccount(`/api/sync/ws?since=${this.lastSeq}`), location.href)
+      const url = new URL(withAccount(`/api/sync/ws?since=${this.lastSeq}`, this.account), location.href)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new WebSocket(url)
       this.ws = ws
-      let opened = false
       this.silence?.stop()
       const silence = new SilenceWatch(() => {
         if (this.ws !== ws || signal.aborted) return
@@ -194,7 +202,6 @@ export class LocalStore {
       let resyncing = false
       ws.onopen = () => {
         if (signal.aborted) return
-        opened = true
         this.delay = 1000
         this.publish({ online: true })
         this.runEvents.socketOpened()
@@ -242,7 +249,7 @@ export class LocalStore {
         this.runEvents.socketClosed()
         this.reconnect()
         // Browsers do not expose the HTTP status of a failed WebSocket handshake.
-        if (!opened) void json(`/api/sync/changes?since=${this.lastSeq}&limit=1`, signal).catch(error => {
+        void syncJSON(this.account, `/api/sync/changes?since=${this.lastSeq}&limit=1`, signal).catch(error => {
           if (error instanceof LoginRequired && this.ws === ws) this.stop(true)
         })
       }
@@ -302,11 +309,13 @@ export class LocalStore {
     const entry = { request: { id, name, args: structuredClone(args) }, at: new Date().toISOString() }
     try {
       await this.write(async () => {
-        if (!this.db || !this.state.ready) throw new Error('Store is not ready')
-        await enqueue(this.db, entry)
-        if (this.session.signal.aborted) return
-        this.outbox.set(id, entry)
-        this.publish({}, true)
+        await navigator.locks.request(logoutKey(this.account), async () => {
+          if (!this.db || !this.state.ready || localStorage.getItem(logoutKey(this.account))) throw new Error('Store is not ready')
+          await enqueue(this.db, entry)
+          if (this.session.signal.aborted) return
+          this.outbox.set(id, entry)
+          this.publish({}, true)
+        })
       })
     } catch {
       return false
@@ -327,7 +336,7 @@ export class LocalStore {
           if (mutations.length === 100) break
         }
         if (!mutations.length) break
-        const results = readResults(await json('/api/mutations', signal, { mutations }), mutations)
+        const results = readResults(await syncJSON(this.account, '/api/mutations', signal, { mutations }), mutations)
         await this.write(async () => {
           if (!this.db) return
           const seq = this.lastSeq ?? 0
@@ -348,6 +357,8 @@ export class LocalStore {
   notify = (message: string, info = false) => this.publish({ toast: message, toastInfo: info })
   dismissToast = () => this.publish({ toast: undefined, toastInfo: false })
 
+  requireLogin = () => this.stop(true)
+
   private stop(loginRequired: boolean) {
     this.session.abort()
     clearTimeout(this.retry)
@@ -362,9 +373,11 @@ export class LocalStore {
   }
 
   async logout() {
-    // Other tabs queue into the same database, and this tab's memory does not know about it. Deleting the database
-    // would drop what they have not sent.
-    if (this.db) {
+    const account = this.account
+    if (!account || !this.db) return
+    // Check the shared outbox while other tabs of this account cannot enqueue.
+    await navigator.locks.request(logoutKey(account), async () => {
+      if (this.session.signal.aborted || !this.db) return
       try {
         const waiting = Math.max(this.outbox.size, await countOutbox(this.db))
         if (waiting > 0) {
@@ -375,27 +388,25 @@ export class LocalStore {
         this.publish({ toast: storageError })
         return
       }
-    }
-    // This needs the session, so it comes before the logout request.
-    if (!await leavePush()) {
-      this.publish({ toast: '로그아웃 실패' })
-      return
-    }
-    try {
-      const response = await fetch('/api/logout', { method: 'POST', headers: accountHeaders() })
-      if (!response.ok) throw new Error('Logout failed')
-    } catch {
-      this.publish({ toast: '로그아웃 실패' })
-      return
-    }
-    localStorage.setItem(lockKey, '1')
-    clearRecent()
-    this.stop(true)
-    try {
-      await deleteCache()
-    } catch {
-      this.publish({ toast: storageError })
-    }
+      try {
+        if (!await leavePush()) throw new Error('Unsubscribe failed')
+        const response = await fetch('/api/logout', { method: 'POST', headers: accountHeaders(account), signal: AbortSignal.timeout(15_000) })
+        if (!response.ok) throw new Error('Logout failed')
+      } catch {
+        this.publish({ toast: '로그아웃 실패' })
+        return
+      }
+      localStorage.setItem(logoutKey(account), '1')
+      clearRecent(account)
+      this.stop(true)
+      try {
+        await deleteCache(account)
+        await forgetProfile(account)
+        selectProfile((await listProfiles())[0]?.id)
+      } catch {
+        this.publish({ toast: storageError })
+      }
+    })
   }
 }
 
@@ -409,22 +420,6 @@ export async function login(name: string, password: string): Promise<SignIn> {
   if (!response.ok) return { status: response.status, reason: (await response.text().catch(() => '')).trim() }
   const me = readMe(await response.json())
   if (!me) return { status: 500, reason: '' }
-  await enterAccount(me)
+  await rememberProfile(me)
   return { me }
-}
-
-// After a login or a new account this browser acts for that account. The data it holds belongs to the
-// account it used before, so a different account starts from an empty device store.
-export async function enterAccount(me: Me) {
-  const previous = currentAccount()
-  setCurrentAccount(me.id)
-  meStore.set(me)
-  localStorage.removeItem(lockKey)
-  if (previous === undefined || previous === me.id) return
-  clearRecent()
-  try {
-    await deleteCache()
-  } catch {
-    // A blocked delete leaves the old rows until the next sync replaces them.
-  }
 }

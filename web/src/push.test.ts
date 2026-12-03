@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { dropSubscription, keyBytes, pushKindOn, type PushWorker } from './push'
 
 test('a kind is on unless its setting says false', () => {
@@ -25,6 +25,14 @@ test('leaving push at logout tells the server first, then the browser', async ()
   const ok = await dropSubscription(worker(subscription), async (method, path, body) => { calls.push(`${method} ${path} ${JSON.stringify(body)}`) })
   expect(ok).toBe(true)
   expect(calls).toEqual(['POST /api/push/unsubscribe {"endpoint":"https://push.example/abc"}', 'browser'])
+})
+
+test('leaving one of several profiles keeps the browser endpoint', async () => {
+  const unsubscribe = vi.fn(async () => true)
+  const call = vi.fn(async () => undefined)
+  expect(await dropSubscription(worker({ endpoint: 'https://push.example/abc', unsubscribe }), call, true)).toBe(true)
+  expect(call).toHaveBeenCalledWith('POST', '/api/push/unsubscribe', { endpoint: 'https://push.example/abc' })
+  expect(unsubscribe).not.toHaveBeenCalled()
 })
 
 test('a device with no subscription, or no worker, has nothing to leave', async () => {

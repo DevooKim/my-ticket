@@ -9,6 +9,8 @@ import { Markdown } from './markdown'
 import { Confirm } from './confirm'
 import { usePhone } from './issue-ui'
 import { usePush } from './push'
+import { logoutDescription, ProfileDot } from './profile-switcher'
+import { profileColors, saveProfile, useCurrentProfile } from './profiles'
 import { useNow } from './run-block'
 import { runnerGroup } from './bot-runners'
 import { useTokenList } from './settings-access'
@@ -208,11 +210,38 @@ function AccountGroup() {
   </>
 }
 
+function ProfileGroup() {
+  const profile = useCurrentProfile()
+  const [label, setLabel] = useState<string>()
+  const [color, setColor] = useState<string>()
+  if (!profile) return null
+  const picked = color ?? profile.color
+  const dirty = (label !== undefined && label.trim() !== (profile.label ?? '')) || picked !== profile.color
+  return <Group title="프로필 · 이 기기" dirty={dirty} onSave={async () => {
+    try {
+      await saveProfile(profile.id, label ?? profile.label ?? '', picked)
+      setLabel(undefined)
+      setColor(undefined)
+    } catch { store.notify('기기 저장소를 사용할 수 없습니다') }
+  }}>
+    <div className="set-fields">
+      <label className="set-field">프로필 이름<input className="field" value={label ?? profile.label ?? profile.name} maxLength={40} onChange={event => setLabel(event.target.value)} /></label>
+      <fieldset className="set-field"><legend>색</legend><div className="profile-colors">
+        {profileColors.map((option, index) => <label key={option} className="profile-color">
+          <input className="sr-only" type="radio" name="profile-color" aria-label={`색 ${index + 1}`} checked={picked === option} onChange={() => setColor(option)} />
+          <ProfileDot color={option} />
+        </label>)}
+      </div></fieldset>
+    </div>
+  </Group>
+}
+
 export function AccountSettings() {
   const { pending, online } = useStore()
   const [busy, setBusy] = useState(false)
   return <div className="settings-stack">
     <AreaHead title="계정" />
+    <ProfileGroup />
     <AccountGroup />
     <Group>
       <div className="set-row">
@@ -225,7 +254,7 @@ export function AccountSettings() {
           await store.logout()
           setBusy(false)
         }} trigger={<Button type="button" variant="outline" className="mobile-control" disabled={busy || pending > 0}>로그아웃</Button>}>
-          <p className="text-muted-foreground">이 기기의 알림 구독, 받아 둔 데이터, 최근 연 이슈 목록을 지웁니다.</p>
+          <p className="text-muted-foreground">{logoutDescription}</p>
         </Confirm>
       </div>
     </Group>

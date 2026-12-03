@@ -7,6 +7,9 @@ import { actorChoices, priorityChoices, statusChoices, updateIssue, useBotPlaces
 import { ProjectName, StatusIcon, type Choice } from './issue-ui'
 import { shortcutList } from './keys'
 import { readRecent } from './recent'
+import { currentAccount } from './account'
+import { profileName, selectProfile, useProfiles } from './profiles'
+import { ProfileDot } from './profile-switcher'
 import { buildIndex, search } from './search'
 import { select } from './selection'
 import type { PaletteMode } from './shortcuts'
@@ -32,6 +35,7 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
   const comments = useRows('comments')
   const actors = useRows('actors')
   const places = useBotPlaces()
+  const profiles = useProfiles()
   const [text, setText] = useState('')
   // Hangul is composed jamo by jamo; results follow finished text only, so the list does not jump under the cursor.
   const [query, setQuery] = useState('')
@@ -92,6 +96,8 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
     { label: '봇', icon: <Bot />, to: '/bots' as const }, { label: '검색', icon: <Search />, to: '/search' as const },
     { label: '설정', icon: <Settings />, to: '/settings' as const },
   ].filter(command => matches(command.label))
+  const otherProfiles = profiles.filter(profile => profile.id !== currentAccount() &&
+    (matches('프로필 전환') || matches(profileName(profile)) || matches(profile.login ?? '')))
   const projectList = projects.filter(project => matches(project.name) || matches(project.key))
   const commands = [
     { label: '새 이슈', icon: <Plus />, run: onCreate, keys: hint('새 이슈') },
@@ -111,6 +117,12 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
       </Command.Group>}
       {nav.length > 0 && <Command.Group heading="이동">
         {nav.map(command => <Item key={command.to} value={`nav:${command.to}`} onSelect={go(command.to)}>{command.icon}{command.label}</Item>)}
+      </Command.Group>}
+      {(otherProfiles.length > 0 || matches('프로필 추가') || matches('프로필 전환')) && <Command.Group heading="프로필 전환">
+        {otherProfiles.map(profile => <Item key={profile.id} value={`profile:${profile.id}`} onSelect={() => selectProfile(profile.id)}>
+          <ProfileDot color={profile.color} />{profileName(profile)}{profile.expired && <span className="ml-auto text-faint">로그인 필요</span>}
+        </Item>)}
+        {(matches('프로필 추가') || matches('프로필 전환')) && <Item value="profile:add" onSelect={() => location.assign('/login')}><Plus />프로필 추가</Item>}
       </Command.Group>}
       {commands.length > 0 && <Command.Group heading="명령">
         {commands.map(command => <Item key={command.label} value={`cmd:${command.label}`} keys={command.keys} onSelect={() => { onClose(); command.run() }}>{command.icon}{command.label}</Item>)}

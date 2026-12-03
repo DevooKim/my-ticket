@@ -1,34 +1,23 @@
 import { useSyncExternalStore } from 'react'
 
-// The account this browser acts for. Every request names it, because a browser that has
-// logged in to two accounts holds a session cookie for each (SPEC §13.1).
-const accountKey = 'mt.account'
+export const accountKey = 'mt.account'
 export const accountHeader = 'X-MT-Account'
 
-export function currentAccount(): string | undefined {
-  try {
-    return localStorage.getItem(accountKey) ?? undefined
-  } catch {
-    return undefined
-  }
+// A document never changes accounts. Old async handlers cannot pick up a new profile's session.
+let account: string | undefined
+export const currentAccount = () => account
+
+export function pinAccount(id: string) {
+  if (account !== undefined && account !== id) throw new Error('Account already selected')
+  account = id
 }
 
-export function setCurrentAccount(id: string) {
-  try {
-    localStorage.setItem(accountKey, id)
-  } catch {
-    // Without storage the only session cookie still picks the account.
-  }
-}
-
-export function accountHeaders(): Record<string, string> {
-  const id = currentAccount()
+export function accountHeaders(id = currentAccount()): Record<string, string> {
   return id ? { [accountHeader]: id } : {}
 }
 
 // WebSockets and <img> cannot send headers, so they name the account in the query.
-export function withAccount(path: string): string {
-  const id = currentAccount()
+export function withAccount(path: string, id = currentAccount()): string {
   if (!id) return path
   return `${path}${path.includes('?') ? '&' : '?'}account=${encodeURIComponent(id)}`
 }
@@ -64,14 +53,13 @@ export function useMe(): Me | undefined {
   return useSyncExternalStore(meStore.subscribe, meStore.get, meStore.get)
 }
 
-export async function loadMe(): Promise<Me | undefined> {
-  const response = await fetch('/api/me', { cache: 'no-store', headers: accountHeaders(), signal: AbortSignal.timeout(15_000) })
+// null means the session ended, while a network failure must leave the profile alone.
+export async function readSession(id = currentAccount()): Promise<Me | null> {
+  const response = await fetch('/api/me', { cache: 'no-store', headers: accountHeaders(id), signal: AbortSignal.timeout(15_000) })
+  if (response.status === 401) return null
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const me = readMe(await response.json())
-  if (!me) throw new Error('Invalid account')
-  // A browser that upgraded from 0.1.0 learns its account here, from the one cookie it has.
-  if (currentAccount() === undefined) setCurrentAccount(me.id)
-  meStore.set(me)
+  if (!me || (id && me.id !== id)) throw new Error('Invalid account')
   return me
 }
 

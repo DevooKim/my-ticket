@@ -4,11 +4,12 @@ import { Bot, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-re
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
 import { ChooseLogin, JoinPage, Login, ResetPage } from './account-pages'
-import { loadMe, useMe } from './account'
+import { currentAccount, useMe } from './account'
+import { ProfileSwitcher } from './profile-switcher'
+import { refreshProfiles, touchProfile, updateInbox, useCurrentProfile } from './profiles'
 import { ConnectionStatus, MutationToast, UpdatePrompt } from './session-ui'
-import { ProjectName } from './issue-ui'
+import { ProjectName, usePhone } from './issue-ui'
 import { QuickCreate } from './quick-create'
-import { useAppBadge } from './push'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
 import { settingsTitle } from './settings'
@@ -16,7 +17,7 @@ import { Shortcuts, type PaletteMode } from './shortcuts'
 import { useInbox } from './inbox'
 import { RunnerStatus } from './run-marks'
 import { isWorkingRun } from './runs'
-import { useIssues, useRows, useStore } from './store/hooks'
+import { store, useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
 import { announced, useServerVersionWatch } from './version'
 
@@ -62,18 +63,42 @@ export function App() {
     const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help') }, 1500)
     return () => clearTimeout(timer)
   }, [ready])
-  // Before the first sync the list is empty, which would wipe the badge a push just set.
-  useAppBadge(ready ? count : undefined)
+  const phone = usePhone()
+  const profile = useCurrentProfile()
   const me = useMe()
-  // Read again on every reconnect: the login and the admin flag change outside this tab.
   useEffect(() => {
-    if (!loginRequired && online) void loadMe().catch(() => {})
-  }, [loginRequired, online])
+    const refresh = () => { void refreshProfiles().catch(() => {}) }
+    const visible = () => {
+      if (document.visibilityState !== 'visible') return
+      void touchProfile().catch(() => {})
+      refresh()
+    }
+    const used = () => { void touchProfile().catch(() => {}) }
+    refresh()
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('focus', used)
+    window.addEventListener('online', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('focus', used)
+      window.removeEventListener('online', refresh)
+    }
+  }, [])
+  useEffect(() => {
+    if (!loginRequired && profile?.expired) store.requireLogin()
+  }, [loginRequired, profile?.expired])
+  useEffect(() => {
+    const id = currentAccount()
+    if (id && ready && online) void updateInbox(id, count).catch(() => {})
+  }, [count, online, ready])
 
   // Invite and reset links open whether or not this browser is logged in.
   if (pathname === '/join') return <><JoinPage /><MutationToast /></>
   if (pathname === '/reset') return <><ResetPage /><MutationToast /></>
-  if (loginRequired) return <><Login /><UpdatePrompt /><MutationToast /></>
+  if (pathname === '/login') return <><Login adding /><UpdatePrompt /><MutationToast /></>
+  if (loginRequired || profile?.expired) return <><Login /><UpdatePrompt /><MutationToast /></>
   if (me?.login === null) return <><ChooseLogin me={me} /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
@@ -92,6 +117,7 @@ export function App() {
         <RunnerStatus />
         <ConnectionStatus />
         <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
+        {!phone && <ProfileSwitcher phone={false} />}
       </div>
     </aside>
     <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || undefined}>
@@ -102,8 +128,9 @@ export function App() {
           {pathname === '/' && count > 0 && <span className="font-mono text-[13px] text-brand md:hidden">{count}</span>}
         </h1>
         <div className="mobile-header-actions">
-          <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
           <Button render={<Link to="/settings" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="설정"><Settings /></Button>
+          <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
+          {phone && tabs.some(tab => pathname === tab.to) && <ProfileSwitcher phone />}
         </div>
         {ready && <QuickCreate open={createOpen} onOpenChange={setCreateOpen} preferredProject={project?.id} onCreated={() => setListVersion(version => version + 1)} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span><kbd className="kbd">C</kbd></Button>} />}
       </header>

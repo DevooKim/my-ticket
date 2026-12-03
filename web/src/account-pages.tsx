@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { api, ApiError } from './api'
-import { meStore, readMe, type Me } from './account'
+import { currentAccount, meStore, readMe, type Me } from './account'
+import { refreshProfiles, rememberProfile, selectProfile, useProfiles } from './profiles'
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
-import { enterAccount, login } from './store/client'
+import { login } from './store/client'
 import { store } from './store/hooks'
 import { rejectionText } from './store/model'
 
@@ -30,7 +31,11 @@ function reasonOf(error: unknown) {
 }
 
 // The first account has no login until it chooses one, so the login field may stay empty (SPEC §13.1).
-export function Login() {
+export function Login({ adding = false }: { adding?: boolean }) {
+  const profiles = useProfiles()
+  const account = currentAccount()
+  const profile = adding ? undefined : profiles.find(item => item.id === account)
+  const fallback = adding ? account : profiles.find(item => item.id !== account && !item.expired)?.id
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -40,7 +45,7 @@ export function Login() {
     try {
       const result = await login(field(event.currentTarget, 'login').trim(), field(event.currentTarget, 'password'))
       if ('me' in result) {
-        location.reload()
+        selectProfile(result.me.id, !adding && result.me.id === account ? location.pathname + location.search : '/')
         return
       }
       setError(result.status === 429 ? rejectionText('too many attempts') : '로그인 실패')
@@ -51,11 +56,15 @@ export function Login() {
     setBusy(false)
   }
   return <AccountPanel title="로그인">
+    {profile?.login && <p className="text-muted-foreground">{profile.login}로 로그인하세요</p>}
     <form className="grid gap-4" onSubmit={submit}>
-      <label className="grid gap-2">아이디<input className="field" name="login" autoComplete="username" autoCapitalize="none" spellCheck={false} /></label>
+      <label className="grid gap-2">아이디<input className="field" name="login" defaultValue={profile?.login ?? ''} autoComplete="username" autoCapitalize="none" spellCheck={false} /></label>
       <label className="grid gap-2">비밀번호<input className="field" name="password" type="password" autoComplete="current-password" required /></label>
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <Button type="submit" size="lg" className="justify-self-end" disabled={busy}>로그인</Button>
+      <div className="flex justify-end gap-2">
+        {(adding || fallback) && <Button type="button" size="lg" variant="outline" disabled={busy} onClick={() => selectProfile(fallback)}>취소</Button>}
+        <Button type="submit" size="lg" disabled={busy}>로그인</Button>
+      </div>
     </form>
   </AccountPanel>
 }
@@ -70,7 +79,10 @@ export function ChooseLogin({ me }: { me: Me }) {
     setError(undefined)
     try {
       const next = readMe(await api('POST', '/api/me/login', { login: field(event.currentTarget, 'login').trim(), name: field(event.currentTarget, 'name') }))
-      if (next) meStore.set(next)
+      if (next) {
+        meStore.set(next)
+        await refreshProfiles()
+      }
     } catch (err) {
       setError(reasonOf(err))
     }
@@ -135,8 +147,8 @@ export function JoinPage() {
         token, login: field(form, 'login').trim(), name: field(form, 'name'), password: field(form, 'password'),
       }))
       if (!me) throw new Error('Invalid account')
-      await enterAccount(me)
-      location.replace('/')
+      await rememberProfile(me)
+      selectProfile(me.id)
       return
     } catch (err) {
       setError(reasonOf(err))

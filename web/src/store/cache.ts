@@ -1,16 +1,17 @@
 import { changeRow, rowID, tables, type Change, type Pending, type Row, type Table } from './model'
 
-const database = 'my-ticket'
+const legacyDatabase = 'my-ticket'
+const database = (account: string) => `my-ticket:${account}`
 const cursor = 'lastSeq'
 
-function result<T>(request: IDBRequest<T>): Promise<T> {
+export function result<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
 }
 
-function committed(tx: IDBTransaction): Promise<void> {
+export function committed(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
@@ -22,8 +23,8 @@ function committed(tx: IDBTransaction): Promise<void> {
 // sent stay.
 const version = 2
 
-export async function openCache() {
-  const request = indexedDB.open(database, version)
+export async function openCache(account: string) {
+  const request = indexedDB.open(database(account), version)
   request.onupgradeneeded = () => {
     const db = request.result
     const tx = request.transaction
@@ -40,8 +41,48 @@ export async function openCache() {
   return result(request)
 }
 
-export function deleteCache() {
-  return result(indexedDB.deleteDatabase(database))
+export function deleteCache(account: string) {
+  return result(indexedDB.deleteDatabase(database(account)))
+}
+
+// Only the original administrator can inherit the old cache. The marker and copied
+// requests commit together so an interrupted deletion cannot resurrect sent requests.
+export async function migrateOutbox(account: string, admin: boolean, db: IDBDatabase) {
+  if (!admin) return
+  await navigator.locks.request(legacyDatabase, async () => {
+    const request = indexedDB.open(legacyDatabase)
+    request.onupgradeneeded = () => request.transaction?.abort()
+    let existing: IDBDatabase
+    try { existing = await result(request) } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      throw error
+    }
+    existing.close()
+    // Force old v1/v2 tabs to close their handles before reading the final outbox.
+    const old = await result(indexedDB.open(legacyDatabase, 3))
+    try {
+      if (old.objectStoreNames.contains('outbox')) {
+        const entries: Pending[] = await result(old.transaction('outbox').objectStore('outbox').getAll())
+        const tx = db.transaction(['meta', 'outbox'], 'readwrite')
+        const meta = tx.objectStore('meta')
+        const outbox = tx.objectStore('outbox')
+        const imported = meta.get('legacyOutbox')
+        imported.onsuccess = () => {
+          if (imported.result) return
+          for (const entry of entries) {
+            const exists = outbox.index('id').getKey(entry.request.id)
+            exists.onsuccess = () => { if (exists.result === undefined) outbox.add(entry) }
+          }
+          meta.put(true, 'legacyOutbox')
+        }
+        await committed(tx)
+      }
+    } finally { old.close() }
+    await result(indexedDB.deleteDatabase(legacyDatabase))
+    if (localStorage.getItem('mt.account') === account) localStorage.removeItem('mt.account')
+    localStorage.removeItem('my-ticket:logged-out')
+    localStorage.removeItem('my-ticket:recent-issues')
+  })
 }
 
 export async function loadCache(db: IDBDatabase) {

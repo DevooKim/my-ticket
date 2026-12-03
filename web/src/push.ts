@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
+import { currentAccount } from './account'
+import { listProfiles } from './profiles'
 import { object, type Row } from './store/model'
 
 // Notice kinds that can be pushed, in the order the settings screen lists them (SPEC §11).
@@ -108,7 +110,7 @@ export function usePush() {
       if (subscription) {
         // Tell the server first: a failed unsubscribe in the browser must not leave the server sending.
         await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint })
-        await subscription.unsubscribe()
+        if (!(await listProfiles()).some(profile => profile.id !== currentAccount())) await subscription.unsubscribe()
       }
       setState({ kind: 'ready', on: false, busy: false })
       return true
@@ -126,13 +128,13 @@ export type PushWorker = { pushManager: { getSubscription: () => Promise<Subscri
 
 // Ends this device's push subscription before a logout. After the session is gone the server can no longer be asked,
 // and a subscription left behind would keep showing issue titles on a device nobody is signed in on.
-export async function dropSubscription(worker: PushWorker | undefined, call: typeof api = api): Promise<boolean> {
+export async function dropSubscription(worker: PushWorker | undefined, call: typeof api = api, shared = false): Promise<boolean> {
   try {
     const subscription = await worker?.pushManager.getSubscription()
     if (!subscription) return true
     // Server first, as in disable(): once it has forgotten the endpoint nothing is sent, whatever the browser does next.
     await call('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint })
-    await subscription.unsubscribe().catch(() => false)
+    if (!shared) await subscription.unsubscribe().catch(() => false)
     return true
   } catch {
     return false
@@ -143,29 +145,21 @@ export async function dropSubscription(worker: PushWorker | undefined, call: typ
 export async function leavePush(): Promise<boolean> {
   if (!supported()) return true
   try {
-    return await dropSubscription(await navigator.serviceWorker.getRegistration())
+    const shared = (await listProfiles()).some(profile => profile.id !== currentAccount())
+    return await dropSubscription(await navigator.serviceWorker.getRegistration(), api, shared)
   } catch {
     return false
   }
 }
 
-type BadgeNavigator = Navigator & { setAppBadge?: (count?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
-
-// Shows the number of open inbox items on the app icon, on devices that have an app badge.
-export function useAppBadge(count: number | undefined) {
-  useEffect(() => {
-    if (count === undefined) return
-    const nav: BadgeNavigator = navigator
-    const done = count > 0 ? nav.setAppBadge?.(count) : nav.clearAppBadge?.()
-    done?.catch(() => undefined)
-  }, [count])
-}
-
-// The worker asks an open window to route in place instead of reloading it.
-export function watchOpenUrl(go: (path: string) => void) {
+// A worker can restart at any time, so ask the live document which account it serves.
+export function watchOpenUrl(account: () => string | undefined, go: (path: string) => void) {
   if (!('serviceWorker' in navigator)) return
   navigator.serviceWorker.addEventListener('message', event => {
     const data: unknown = event.data
-    if (object(data) && data.type === 'open-url' && typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) go(data.url)
+    if (!object(data)) return
+    if (data.type === 'which-account') event.ports[0]?.postMessage(account())
+    if (data.type === 'open-url' && (data.account === undefined || data.account === account()) &&
+      typeof data.url === 'string' && data.url.startsWith('/') && new URL(data.url, location.href).origin === location.origin) go(data.url)
   })
 }

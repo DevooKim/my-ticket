@@ -19,6 +19,8 @@ import { BotSettings } from './settings-bots'
 import { LabelSettings } from './settings-labels'
 import { NotificationSettings } from './settings-push'
 import { watchOpenUrl } from './push'
+import { currentAccount } from './account'
+import { initializeProfile, takeAccountQuery } from './profiles'
 import { registerServiceWorker } from './pwa'
 import { SearchPage } from './search-page'
 import { viewTransition } from './transitions'
@@ -39,6 +41,7 @@ const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: '/proj
 const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', component: Bots })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 // The app frame draws these two itself, logged in or not.
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: () => null })
 const joinRoute = createRoute({ getParentRoute: () => rootRoute, path: '/join', component: () => null })
 const resetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/reset', component: () => null })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsLayout })
@@ -78,7 +81,7 @@ const legacyProjectSettingsRoute = createRoute({
 })
 const settingsTree = settingsRoute.addChildren([settingsIndexRoute, settingsProjectsRoute, settingsProjectRoute, settingsBotsRoute, newBotRoute, botSettingsRoute, settingsLabelsRoute,
   settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsAccountsRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
-const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, joinRoute, resetRoute, settingsTree]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, loginRoute, joinRoute, resetRoute, settingsTree]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {
@@ -88,7 +91,14 @@ declare module '@tanstack/react-router' {
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
-void store.start()
+const requested = takeAccountQuery()
+void initializeProfile(requested).then(profile => {
+  if (location.pathname === '/login') return
+  void store.start(profile)
+  watchOpenUrl(() => store.getSnapshot().loginRequired || ['/join', '/reset'].includes(location.pathname) ? undefined : currentAccount(), path => router.history.push(path))
+}).catch(() => {
+  store.requireLogin()
+  store.notify('기기 저장소를 사용할 수 없습니다')
+})
 registerServiceWorker()
-watchOpenUrl(path => router.history.push(path))
 createRoot(root).render(<RouterProvider router={router} />)

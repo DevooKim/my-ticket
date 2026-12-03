@@ -16,6 +16,30 @@
 .side-projects nav { overflow: auto; }
 .side-projects nav a { color: var(--foreground); }
 .side-footer { margin-top: auto; padding-top: 8px; }
+.profile-trigger, .profile-row { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: start; border-radius: var(--radius-control); padding: 0 8px; }
+.profile-trigger { width: 100%; height: 36px; margin-top: 4px; background: var(--glass-state); }
+.profile-trigger svg { margin-left: auto; color: var(--faint); }
+.profile-trigger:hover, .profile-row:hover, .profile-row[aria-current] { background: var(--glass-state); }
+.profile-popover { width: 224px; border-radius: var(--radius); font-size: 14px; line-height: 20px; }
+.profile-menu { display: grid; gap: 4px; max-height: min(60dvh, 400px); overflow: auto; padding: 8px; }
+.profile-row { width: 100%; min-height: 44px; padding-block: 4px; }
+.profile-row .font-mono { font-size: 13px; }
+.profile-menu svg { width: 16px; height: 16px; flex: none; }
+.profile-dot {
+  --profile-mint: oklch(0.74 0.1 166);
+  --profile-blue: oklch(0.74 0.1 250);
+  --profile-amber: oklch(0.74 0.1 75);
+  --profile-violet: oklch(0.74 0.1 300);
+  --profile-rose: oklch(0.74 0.1 15);
+  --profile-teal: oklch(0.74 0.1 205);
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none;
+}
+.profile-actions { border-top: 1px solid var(--hair); padding-top: 4px; }
+.profile-colors { display: flex; flex-wrap: wrap; gap: 4px; }
+.profile-color { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid transparent; border-radius: var(--radius-control); cursor: pointer; }
+.profile-color .profile-dot { width: 18px; height: 18px; }
+.profile-color:has(:checked) { border-color: var(--ring); }
+.profile-color:has(:focus-visible), .profile-row:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .app-main { min-width: 0; position: relative; }
 .app-header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 24px; }
 .app-header h1 { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 1; font-size: 20px; line-height: 28px; font-weight: 500; }
@@ -242,7 +266,9 @@ select.field option { background: var(--background); }
   .app-sidebar { display: none; }
   .app-header { height: 72px; padding: 12px 16px 8px; gap: 8px; }
   .app-header h1 { font-size: 28px; line-height: 36px; }
-  .mobile-header-actions { display: flex; gap: 8px; }
+  .mobile-header-actions { display: flex; align-items: center; gap: 8px; }
+  .mobile-header-actions .profile-trigger { height: 32px; max-width: 136px; margin: 0; font-size: 13px; }
+  .profile-row { min-height: 52px; }
   .app-content { padding: 4px 16px calc(148px + env(safe-area-inset-bottom)); }
   .mobile-control { min-height: 36px; }
   .segmented button { height: 32px; }
