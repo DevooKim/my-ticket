@@ -389,6 +389,15 @@ func crossMutations(t *testing.T) []crossMutation {
 		{name: "issue.update", args: func(them, me *party) map[string]any {
 			return map[string]any{"id": me.other, "patch": map[string]any{"blocked_by": []string{them.issue}}}
 		}},
+		{name: "issue.update", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": me.other, "patch": map[string]any{"parent_id": them.issue}}
+		}},
+		{name: "issue.update", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": me.other, "patch": map[string]any{"reviewer_id": them.id}}
+		}},
+		{name: "issue.update", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": me.other, "patch": map[string]any{"assignee_id": them.id}}
+		}},
 		{name: "issue.delete", args: func(them, me *party) map[string]any { return map[string]any{"id": them.issue} }},
 		{name: "issue.approve", args: func(them, me *party) map[string]any { return map[string]any{"id": them.issue} }},
 		{name: "issue.rework", args: func(them, me *party) map[string]any { return map[string]any{"id": them.issue, "body": "다시"} }},
