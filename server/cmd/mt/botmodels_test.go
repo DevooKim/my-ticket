@@ -15,9 +15,9 @@ import (
 const botListRows = `{"rows":{
  "actors":[{"id":"a","name":"open-pi","deleted_at":null},{"id":"b","name":"fixed-pi","deleted_at":null},{"id":"c","name":"agy-bot","deleted_at":null},{"id":"d","name":"codex-bot","deleted_at":null}],
  "bots":[
-  {"actor_id":"a","ade":"pi","model":null,"effort":null,"role":"worker","scope":"commit","deleted_at":null},
+  {"actor_id":"a","ade":"pi","model":null,"effort":null,"enabled":true,"role":"worker","scope":"commit","deleted_at":null},
   {"actor_id":"b","ade":"pi","model":"acme/fast-1","effort":"high","role":"worker","scope":"commit","deleted_at":null},
-  {"actor_id":"c","ade":"agy","model":"","effort":"","role":"worker","scope":"commit","deleted_at":null},
+  {"actor_id":"c","ade":"agy","model":"","effort":"","enabled":false,"role":"worker","scope":"commit","deleted_at":null},
   {"actor_id":"d","ade":"codex","model":"","effort":"","role":"worker","scope":"commit","deleted_at":null}],
  "runners":[
   {"id":"r1","deleted_at":null,"models":"[{\"ade\":\"pi\",\"models\":[{\"id\":\"acme/fast-1\"},{\"id\":\"acme/slow-1\"}],\"efforts\":[\"low\",\"high\"]},{\"ade\":\"agy\",\"models\":[{\"id\":\"gemini-4-neon-high\"}],\"efforts\":[]}]"},
@@ -61,6 +61,14 @@ func TestBotListShowsWhatEachADECanRun(t *testing.T) {
 			t.Fatalf("found %q in:\n%s", bad, text)
 		}
 	}
+	// Only the bot that was switched off says so; one with no flag counts as on.
+	for name, want := range map[string]string{"open-pi": "enabled: true", "fixed-pi": "enabled: true", "agy-bot": "enabled: false"} {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, name+"  ") && !strings.HasSuffix(line, want) {
+				t.Fatalf("%s line should end with %q: %s", name, want, line)
+			}
+		}
+	}
 	// A bot with a fixed model and effort has nothing left to choose; agy takes no effort.
 	if strings.Count(text, "  models:") != 3 || strings.Count(text, "  efforts:") != 1 {
 		t.Fatalf("choices listed for the wrong bots:\n%s", text)
@@ -72,11 +80,15 @@ func TestBotListShowsWhatEachADECanRun(t *testing.T) {
 	}
 	var bots []struct {
 		Name             string   `json:"name"`
+		Enabled          *bool    `json:"enabled"`
 		AvailableModels  []string `json:"available_models"`
 		AvailableEfforts []string `json:"available_efforts"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &bots); err != nil || len(bots) != 4 {
 		t.Fatalf("json %v: %s", err, out.String())
+	}
+	if bots[2].Enabled == nil || *bots[2].Enabled {
+		t.Fatalf("json enabled %+v", bots)
 	}
 	if len(bots[0].AvailableModels) != 3 || len(bots[1].AvailableModels) != 0 || len(bots[1].AvailableEfforts) != 0 {
 		t.Fatalf("json choices %+v", bots)

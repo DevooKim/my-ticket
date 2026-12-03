@@ -157,3 +157,9 @@ func TestSkillTiesEachOverrideToItsEmptyField(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillKeepsWorkAwayFromDisabledBots(t *testing.T) {
+	if !strings.Contains(Skill, "꺼진 봇(enabled: false)에는 맡기지 않는다") {
+		t.Error("skill does not tell an orchestrator to skip disabled bots")
+	}
+}
