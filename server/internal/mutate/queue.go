@@ -3,12 +3,10 @@ package mutate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
-
-	"my-ticket/server/internal/db"
 )
 
 const openRun = `deleted_at IS NULL AND state NOT IN ('succeeded', 'failed', 'canceled')`
@@ -121,14 +119,63 @@ func (m *mutation) slots() (int64, error) {
 	return free, nil
 }
 
+// reachable matches a run of issue i whose bot b can start now: its runner
+// is connected, or the runner has no repository path for the project, which
+// fails the run at dispatch whether or not the runner is there (SPEC §8.4).
+const reachable = `(b.runner_id IN (SELECT value FROM json_each(?)) OR (b.runner_id IS NOT NULL AND NOT EXISTS (
+	SELECT 1 FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = b.runner_id AND pr.deleted_at IS NULL)))`
+
+// online is the JSON list of connected runners for reachable, or false when
+// the service has no presence and every runner counts as connected.
+func (m *mutation) online() (string, bool, error) {
+	if m.presence == nil {
+		return "", false, nil
+	}
+	ids := m.presence.Connected()
+	if ids == nil {
+		ids = []string{}
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return "", false, fmt.Errorf("encode connected runners: %w", err)
+	}
+	return string(data), true, nil
+}
+
+// promote starts queued runs while slots are free (SPEC §8.2). A run whose
+// bot's runner is away waits in the queue without a slot, so the runs of
+// other runners go first; one that reached starting before its runner took
+// it goes back to the queue. A run the runner took keeps its slot until the
+// runner's next hello settles it.
 func (m *mutation) promote() error {
+	online, known, err := m.online()
+	if err != nil {
+		return err
+	}
+	filter, args := "", []any{}
+	if known {
+		filter, args = ` AND `+reachable, []any{online}
+		away, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id JOIN bots b ON b.actor_id = r.bot_id
+			WHERE r.state = 'starting' AND r.runner_id IS NULL AND r.deleted_at IS NULL AND NOT `+reachable, online)
+		if err != nil {
+			return err
+		}
+		for _, id := range away {
+			if err := m.update("runs", id, map[string]any{"state": "queued"}); err != nil {
+				return err
+			}
+			if err := m.record("runs", id, "put"); err != nil {
+				return err
+			}
+		}
+	}
 	free, err := m.slots()
 	if err != nil || free <= 0 {
 		return err
 	}
 	ids, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
-		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND `+startableRun+`
-		ORDER BY r.created_at, r.id LIMIT ?`, free)
+		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND `+startableRun+filter+`
+		ORDER BY r.created_at, r.id LIMIT ?`, append(args, free)...)
 	if err != nil {
 		return err
 	}
@@ -146,7 +193,7 @@ func (s *Service) ResumeQueue(ctx context.Context) error {
 
 func (s *Service) runWrite(ctx context.Context, apply func(*mutation) error) error {
 	return s.store.Write(ctx, func(tx *sql.Tx) (bool, error) {
-		m := mutation{ctx: ctx, tx: tx, q: db.New(tx), now: time.Now().UTC().Format(db.TimestampLayout)}
+		m := s.mutation(ctx, tx)
 		if err := apply(&m); err != nil {
 			return false, err
 		}

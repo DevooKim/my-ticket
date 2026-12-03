@@ -59,12 +59,12 @@ func TestBotsRunOnlyOnTheirRunner(t *testing.T) {
 		t.Fatalf("terminals: first runner %v, home server %v", f.tool.Terminals(), home.tool.Terminals())
 	}
 
-	// While its runner is away the run waits; the other runner never takes it.
+	// While its runner is away the run waits in the queue; the other runner never takes it.
 	stopHome()
 	waiting := f.assign(homeBot)
-	eventually(t, func() bool { return f.run(waiting).State == "starting" }, func() string { return "run did not reach starting" })
+	f.waitState(waiting, "queued")
 	time.Sleep(300 * time.Millisecond)
-	if run := f.run(waiting); run.State != "starting" || run.RunnerID.Valid {
+	if run := f.run(waiting); run.State != "queued" || run.RunnerID.Valid {
 		t.Fatalf("run of an away runner's bot: %s on %q", run.State, run.RunnerID.String)
 	}
 	f.startMachine(home, []string{"claude"}, make(chan finishCall, 1))
@@ -214,5 +214,79 @@ func TestFirstRunnerTakesTheBotsOfANewInstall(t *testing.T) {
 	}
 	if unplaced() != 0 || onFirst != 2 || logged != 2 {
 		t.Fatalf("after the first runner: %d unplaced, %d on it, %d logged", unplaced(), onFirst, logged)
+	}
+}
+
+// An away runner's runs wait in the queue without a slot, so the other
+// runner's bots still start up to max_running (SPEC §8.2).
+func TestAwayRunnerLeavesSlotsToOthers(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 2})
+	home := f.addMachine("home-server")
+	f.setRepo(gitRepo(t))
+	f.mutate("project.repo.set", map[string]any{"id": newID(t), "project_id": f.project, "runner_id": home.id, "path": gitRepo(t)})
+	homeBot := newID(t)
+	f.mutate("bot.create", map[string]any{"id": homeBot, "name": "server-opus", "ade": "claude", "role": "worker", "scope": "commit", "runner_id": home.id})
+	f.startRunner([]string{"claude"}, nil)
+
+	queued := func(issues ...string) {
+		t.Helper()
+		for _, issue := range issues {
+			if run := f.run(issue); run.State != "queued" || run.RunnerID.Valid {
+				t.Fatalf("run %s: %s on %q, want queued", issue, run.State, run.RunnerID.String)
+			}
+		}
+	}
+	h1, h2 := f.assign(homeBot), f.assign(homeBot)
+	m1 := f.waitState(f.assign(seedBot), "running")
+	m2 := f.waitState(f.assign(seedBot), "running")
+	m3 := f.assign(seedBot)
+	time.Sleep(300 * time.Millisecond)
+	queued(h1, h2, m3)
+
+	// A run that reached starting before its runner took it gives the slot back.
+	if _, err := f.conn.Exec(`UPDATE runs SET state = 'starting' WHERE issue_id = ?`, h1); err != nil {
+		t.Fatal(err)
+	}
+	f.mutate("label.create", map[string]any{"id": newID(t), "name": "wake", "color": "blue"})
+	f.waitState(h1, "queued")
+
+	// Back on line, the home server waits for a slot like everyone else, and
+	// takes them in queue order: its runs came before m3.
+	stopHome := f.startMachine(home, []string{"claude"}, nil)
+	time.Sleep(300 * time.Millisecond)
+	queued(h1, h2, m3)
+	f.mutate("run.cancel", map[string]any{"id": m1.ID})
+	if run := f.waitState(h1, "running"); run.RunnerID.String != home.id {
+		t.Fatalf("h1 started on %q", run.RunnerID.String)
+	}
+	f.mutate("run.cancel", map[string]any{"id": m2.ID})
+	f.waitState(h2, "running")
+	time.Sleep(300 * time.Millisecond)
+	queued(m3)
+
+	// Running agents keep their slots while their runner is away: they still
+	// work on that machine.
+	stopHome()
+	time.Sleep(300 * time.Millisecond)
+	queued(m3)
+	if f.run(h1).State != "running" || f.run(h2).State != "running" {
+		t.Fatalf("away runner's runs: %s, %s", f.run(h1).State, f.run(h2).State)
+	}
+
+	f.mutate("run.cancel", map[string]any{"id": f.run(h1).ID})
+	f.waitState(m3, "running")
+
+	// Without a repository path on the away runner the run fails as soon as
+	// it gets a slot, as when the runner is there.
+	other := newID(t)
+	f.mutate("project.create", map[string]any{"id": other, "name": "Other", "key": "OTH", "color": "blue"})
+	issue := newID(t)
+	f.mutate("issue.create", map[string]any{"id": issue, "project_id": other, "title": "x", "status": "todo", "assignee_id": homeBot})
+	time.Sleep(300 * time.Millisecond)
+	queued(issue)
+	f.mutate("run.cancel", map[string]any{"id": f.run(h2).ID})
+	if run := f.waitState(issue, "failed"); run.Error.String != mutate.ReasonNoRepo+": home-server" {
+		t.Fatalf("error %q", run.Error.String)
 	}
 }

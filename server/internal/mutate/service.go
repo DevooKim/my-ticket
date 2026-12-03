@@ -41,11 +41,29 @@ type Result struct {
 }
 
 type Service struct {
-	store *mtsync.Store
+	store    *mtsync.Store
+	presence Presence
 }
 
 func New(store *mtsync.Store) *Service {
 	return &Service{store: store}
+}
+
+// Presence names the runners connected now. Only the runner hub knows it.
+// Connected must not write to the store: it is asked inside a write.
+type Presence interface {
+	Connected() []string
+}
+
+// WithPresence returns a service whose run queue starts runs only for bots
+// whose runner is connected (SPEC §8.2). Without it every runner counts as
+// connected.
+func (s *Service) WithPresence(p Presence) *Service {
+	return &Service{store: s.store, presence: p}
+}
+
+func (s *Service) mutation(ctx context.Context, tx *sql.Tx) mutation {
+	return mutation{ctx: ctx, tx: tx, q: db.New(tx), presence: s.presence, now: time.Now().UTC().Format(db.TimestampLayout)}
 }
 
 type rejected string
@@ -80,7 +98,8 @@ func (s *Service) Apply(ctx context.Context, req Request) (Result, error) {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT mutation_apply"); err != nil {
 			return false, fmt.Errorf("open mutation savepoint: %w", err)
 		}
-		m := mutation{ctx: ctx, tx: tx, q: q, id: req.ID, actor: actorID(ctx), now: time.Now().UTC().Format(db.TimestampLayout)}
+		m := s.mutation(ctx, tx)
+		m.id, m.actor = req.ID, actorID(ctx)
 		err = m.apply(req.Name, req.Args)
 		message, permanent := rejection(err)
 		if err != nil {
@@ -131,6 +150,7 @@ type mutation struct {
 	id, actor, now string
 	seq            int64
 	eventWritten   bool
+	presence       Presence
 	// skipSlots lets a run whose agent is already working leave waiting
 	// without a free run slot.
 	skipSlots bool

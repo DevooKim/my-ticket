@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
 
@@ -21,8 +22,8 @@ func TestV1Issues(t *testing.T) {
 	router := chi.NewRouter()
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
-	RegisterSync(router, schema, store)
-	RegisterV1(schema, store)
+	RegisterSync(router, schema, store, mutate.New(store))
+	RegisterV1(schema, store, mutate.New(store))
 	project := id(t)
 	expectOK(t, send(t, router, request(t, "project.create", map[string]any{"id": project, "name": "Example", "key": "TEST", "color": "blue"}))...)
 	var created map[string]any

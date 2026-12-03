@@ -30,8 +30,7 @@ type mutationResponse struct {
 	}
 }
 
-func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store) {
-	service := mutate.New(store)
+func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store, service *mutate.Service) {
 	huma.Get(api, "/api/sync/bootstrap", func(ctx context.Context, _ *struct{}) (*struct{ Body mtsync.Snapshot }, error) {
 		snapshot, err := store.Bootstrap(ctx)
 		if err != nil {

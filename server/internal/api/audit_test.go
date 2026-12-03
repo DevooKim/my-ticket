@@ -106,8 +106,8 @@ func TestV1UpdateIsAllOrNothing(t *testing.T) {
 	router := chi.NewRouter()
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
-	RegisterSync(router, schema, store)
-	RegisterV1(schema, store)
+	RegisterSync(router, schema, store, mutate.New(store))
+	RegisterV1(schema, store, mutate.New(store))
 	newProject(t, router, "ATM")
 	var first, second map[string]any
 	jsonCall(t, router, http.MethodPost, "/api/v1/issues", map[string]any{"project_id": "ATM", "title": "First"}, &first)

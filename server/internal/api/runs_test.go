@@ -118,7 +118,7 @@ func TestRunQueuePersistsAndPromotesFIFO(t *testing.T) {
 			t.Fatal(err)
 		}
 		router := chi.NewRouter()
-		RegisterSync(router, Register(router, testBuild), store)
+		RegisterSync(router, Register(router, testBuild), store, mutate.New(store))
 		return conn, service, router
 	}
 	conn, _, router := open()

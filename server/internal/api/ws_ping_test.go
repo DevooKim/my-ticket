@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
 
@@ -27,7 +28,7 @@ func TestWebSocketPingsWhenIdleAndStillDeliversChanges(t *testing.T) {
 	router := chi.NewRouter()
 	store := mtsync.New(conn)
 	store.SetPingInterval(20 * time.Millisecond)
-	RegisterSync(router, Register(router, testBuild), store)
+	RegisterSync(router, Register(router, testBuild), store, mutate.New(store))
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 

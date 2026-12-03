@@ -55,12 +55,24 @@ type Hub struct {
 
 // New builds a hub that shares the API's store, so commits wake it.
 func New(conn *sql.DB, store *mtsync.Store, hash func(string) []byte) *Hub {
-	return &Hub{
-		conn: conn, store: store, service: mutate.New(store), hash: hash,
+	h := &Hub{
+		conn: conn, store: store, hash: hash,
 		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, RetryAfter: 30 * time.Second, RetryLimit: 5, Log: slog.Default(),
 		sessions: map[string]*session{}, remotes: map[string]remoteQuery{},
 		terminalInputs: map[string]*terminalInputQuery{}, kick: make(chan struct{}, 1),
 	}
+	h.service = mutate.New(store).WithPresence(h)
+	return h
+}
+
+// Connected lists the runners that said hello on a live connection
+// (mutate.Presence). It reads only the hub's own sessions.
+func (h *Hub) Connected() []string {
+	ids := []string{}
+	for _, s := range h.ready() {
+		ids = append(ids, s.runner)
+	}
+	return ids
 }
 
 type session struct {
@@ -166,13 +178,16 @@ func (h *Hub) pass(ctx context.Context) error {
 		// Starting, finishing and delivering go on regardless.
 		h.Log.ErrorContext(ctx, "check waiting orchestrators", "error", err)
 	}
+	// A runner that came or went changes which queued runs may take a slot.
+	if err := h.service.ResumeQueue(ctx); err != nil {
+		return err
+	}
 	sessions := h.ready()
 	for _, s := range sessions {
 		if err := h.follow(ctx, s); err != nil {
 			return err
 		}
 	}
-	// Runs wait in `starting` until their bot's runner connects.
 	return h.dispatch(ctx, sessions)
 }
 
@@ -370,8 +385,8 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 }
 
 // dispatch hands each starting run to its bot's runner (SPEC §3). A bot runs
-// on that one runner only: while it is away its runs wait, and nothing moves
-// them elsewhere. The runner is matched by its token, not by what it reports,
+// on that one runner only: while it is away its runs wait in the queue
+// (mutate's promote), and nothing moves them elsewhere. The runner is matched by its token, not by what it reports,
 // so a runner from before bots had runners is routed the same way.
 func (h *Hub) dispatch(ctx context.Context, sessions []*session) error {
 	rows, err := h.conn.QueryContext(ctx, `SELECT r.id, r.ade, COALESCE(b.runner_id, ''),
@@ -524,6 +539,8 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			delete(h.sessions, id)
 		}
 		h.mu.Unlock()
+		// Its runs that have not started give their slots back.
+		h.wake()
 	}()
 
 	for {

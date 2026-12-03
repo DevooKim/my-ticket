@@ -31,7 +31,8 @@ func syncFixture(t testing.TB) (*sql.DB, *chi.Mux) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	router := chi.NewRouter()
-	RegisterSync(router, Register(router, testBuild), mtsync.New(conn))
+	store := mtsync.New(conn)
+	RegisterSync(router, Register(router, testBuild), store, mutate.New(store))
 	return conn, router
 }
 

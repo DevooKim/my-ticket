@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
 
@@ -168,8 +169,8 @@ func TestV1BlockedBy(t *testing.T) {
 	router := chi.NewRouter()
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
-	RegisterSync(router, schema, store)
-	RegisterV1(schema, store)
+	RegisterSync(router, schema, store, mutate.New(store))
+	RegisterV1(schema, store, mutate.New(store))
 	newProject(t, router, "VB")
 	var first, second, third map[string]any
 	jsonCall(t, router, http.MethodPost, "/api/v1/issues", map[string]any{"project_id": "VB", "title": "First", "status": "in_progress"}, &first)

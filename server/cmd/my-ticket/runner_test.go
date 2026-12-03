@@ -468,8 +468,9 @@ func TestRunnerRestartKeepsRunStates(t *testing.T) {
 	if !f.terminal(canceledRun.Terminal.String).Alive {
 		t.Fatal("cancel reached a stopped runner")
 	}
+	// Its runner is away, so the run waits in the queue (SPEC §8.2).
 	later := f.assign(seedBot)
-	if run := f.waitState(later, "starting"); run.RunnerID.Valid {
+	if run := f.waitState(later, "queued"); run.RunnerID.Valid {
 		t.Fatalf("run assigned without a runner: %+v", run)
 	}
 

@@ -80,9 +80,6 @@ func run(ctx context.Context, openAPI bool) error {
 	defer stop()
 	// One store for every writer, so each commit wakes sync sockets and the runner hub.
 	store := mtsync.New(conn)
-	if err := mutate.New(store).ResumeQueue(ctx); err != nil {
-		return fmt.Errorf("resume run queue: %w", err)
-	}
 	pusher := push.New(conn, push.ConfigFromEnv(), nil)
 	if !pusher.Enabled() {
 		log.Print("Web push is off: set MT_VAPID_PUBLIC and MT_VAPID_PRIVATE to turn it on")
@@ -190,12 +187,14 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, file
 			"403": {Description: "Only the human actor may list tokens"},
 		},
 	})
-	api.RegisterSync(router, schema, store)
-	api.RegisterV1(schema, store)
+	runners := hub.New(conn, store, hash)
+	// Every write starts runs, and only the hub knows which runners are there.
+	service := mutate.New(store).WithPresence(runners)
+	api.RegisterSync(router, schema, store, service)
+	api.RegisterV1(schema, store, service)
 	files := attach.New(store, conn, filesDir)
 	files.Register(router)
-	api.RegisterAgent(schema, store)
-	runners := hub.New(conn, store, hash)
+	api.RegisterAgent(schema, store, service)
 	hub.Register(router, schema, runners)
 	return router, schema, runners
 }

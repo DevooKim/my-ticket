@@ -52,7 +52,7 @@ func v1Lookup(ctx context.Context, store *mtsync.Store, kind, value string) (str
 	}
 	return id, nil
 }
-func v1Apply(ctx context.Context, store *mtsync.Store, name string, args map[string]any) error {
+func v1Apply(ctx context.Context, service *mutate.Service, name string, args map[string]any) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return syncError(ctx, err)
@@ -61,7 +61,7 @@ func v1Apply(ctx context.Context, store *mtsync.Store, name string, args map[str
 	if err != nil {
 		return huma.Error400BadRequest("invalid request")
 	}
-	result, err := mutate.New(store).Apply(ctx, mutate.Request{ID: id.String(), Name: name, Args: data})
+	result, err := service.Apply(ctx, mutate.Request{ID: id.String(), Name: name, Args: data})
 	if err != nil {
 		return syncError(ctx, err)
 	}
@@ -121,7 +121,7 @@ func v1Blockers(ctx context.Context, store *mtsync.Store, values map[string]any)
 	return ids, nil
 }
 
-func RegisterV1(api huma.API, store *mtsync.Store) {
+func RegisterV1(api huma.API, store *mtsync.Store, service *mutate.Service) {
 	huma.Get(api, "/api/v1/issues", func(ctx context.Context, in *v1List) (*v1Rows, error) {
 		rows, err := store.ListIssues(ctx, mtsync.IssueFilter{Project: in.Project, Status: in.Status, Assignee: in.Assignee, Parent: in.Parent})
 		if err != nil {
@@ -161,7 +161,7 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 			// Created with the issue so a blocked issue never gets a run first.
 			in.Body["blocked_by"] = blockers
 		}
-		if err = v1Apply(ctx, store, "issue.create", in.Body); err != nil {
+		if err = v1Apply(ctx, service, "issue.create", in.Body); err != nil {
 			return nil, err
 		}
 		created, err := store.IssueByID(ctx, id.String())
@@ -193,7 +193,7 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 			in.Body["blocked_by"] = blockers
 		}
 		if len(in.Body) > 0 {
-			if err = v1Apply(ctx, store, "issue.update", map[string]any{"id": issueID, "patch": in.Body}); err != nil {
+			if err = v1Apply(ctx, service, "issue.update", map[string]any{"id": issueID, "patch": in.Body}); err != nil {
 				return nil, err
 			}
 		}
@@ -220,7 +220,7 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 		if err != nil {
 			return nil, err
 		}
-		if err = v1Apply(ctx, store, name, values); err != nil {
+		if err = v1Apply(ctx, service, name, values); err != nil {
 			return nil, err
 		}
 		row, err := store.IssueByID(ctx, issueID)
@@ -267,7 +267,7 @@ func RegisterV1(api huma.API, store *mtsync.Store) {
 			return nil, huma.Error400BadRequest("comment requires only body")
 		}
 		args := map[string]any{"id": id.String(), "issue_id": issueID, "body": in.Body["body"]}
-		if err = v1Apply(ctx, store, "comment.create", args); err != nil {
+		if err = v1Apply(ctx, service, "comment.create", args); err != nil {
 			return nil, err
 		}
 		return &v1Issue{Body: args}, nil

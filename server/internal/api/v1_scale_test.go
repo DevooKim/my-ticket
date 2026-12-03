@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
 
@@ -28,8 +29,8 @@ func TestV1ReadsStayFastAtScale(t *testing.T) {
 	router := chi.NewRouter()
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
-	RegisterSync(router, schema, store)
-	RegisterV1(schema, store)
+	RegisterSync(router, schema, store, mutate.New(store))
+	RegisterV1(schema, store, mutate.New(store))
 
 	const human = "01938240-6c00-7000-8000-000000000001"
 	tx, err := conn.BeginTx(t.Context(), nil)

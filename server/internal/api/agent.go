@@ -40,8 +40,7 @@ type agentState struct {
 
 // RegisterAgent mounts the endpoints `mt` calls from inside a run. Only a run
 // token reaches them, and it acts on its own run as that run's bot.
-func RegisterAgent(api huma.API, store *mtsync.Store) {
-	service := mutate.New(store)
+func RegisterAgent(api huma.API, store *mtsync.Store, service *mutate.Service) {
 	op := func(id string) func(*huma.Operation) {
 		return func(o *huma.Operation) {
 			o.OperationID = id
