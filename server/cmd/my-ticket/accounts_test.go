@@ -949,3 +949,68 @@ func TestTokensStayWithTheirAccount(t *testing.T) {
 	f.expect(creds{token: adminToken}, http.MethodGet, "/api/accounts", nil, http.StatusOK)
 	f.expect(creds{token: mine}, http.MethodGet, "/api/accounts", nil, http.StatusForbidden)
 }
+
+// Deleting a project resolves open notices on its issues (recorded in the
+// change log), and /api/me does not count open notices left on already-deleted
+// projects.
+func TestDeleteProjectResolvesNoticesAndExcludesFromMeInbox(t *testing.T) {
+	f := newAccountsFixture(t, freshDatabase(t))
+	admin, _ := f.login("", adminPassword)
+	session := creds{cookies: []*http.Cookie{admin}}
+
+	mutateOne := func(name string, args map[string]any) mutate.Result {
+		t.Helper()
+		var out struct{ Results []mutate.Result }
+		body := map[string]any{"mutations": []map[string]any{{"id": newID(t), "name": name, "args": args}}}
+		if err := json.Unmarshal([]byte(f.expect(session, http.MethodPost, "/api/mutations", body, http.StatusOK)), &out); err != nil || len(out.Results) != 1 {
+			t.Fatalf("%s: %+v %v", name, out, err)
+		}
+		if !out.Results[0].OK {
+			t.Fatalf("%s rejected: %+v", name, out.Results[0])
+		}
+		return out.Results[0]
+	}
+	makeNotice := func(key, title string) (projectID, noticeID string) {
+		t.Helper()
+		projectID = newID(t)
+		mutateOne("project.create", map[string]any{"id": projectID, "name": key, "key": key, "color": "#2563eb"})
+		issueID := newID(t)
+		mutateOne("issue.create", map[string]any{"id": issueID, "project_id": projectID, "title": title})
+		noticeID = newID(t)
+		if _, err := f.conn.ExecContext(t.Context(), `INSERT INTO notices (id, type, issue_id, account_id, body, created_at)
+			VALUES (?, 'review', ?, ?, 'done', '2026-01-01T00:00:00Z')`, noticeID, issueID, mutate.SeedActorID); err != nil {
+			t.Fatal(err)
+		}
+		return projectID, noticeID
+	}
+
+	p1, n1 := makeNotice("ONE", "first")
+	_, n2 := makeNotice("TWO", "second")
+	p3, _ := makeNotice("OLD", "legacy deleted")
+
+	// Simulate a project deleted before this fix, whose notice stayed open.
+	if _, err := f.conn.ExecContext(t.Context(), `UPDATE projects SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = ?`, p3); err != nil {
+		t.Fatal(err)
+	}
+	var got meBody
+	if err := json.Unmarshal([]byte(f.expect(session, http.MethodGet, "/api/me", nil, http.StatusOK)), &got); err != nil || got.Inbox != 2 {
+		t.Fatalf("inbox with legacy deleted project: %+v %v", got, err)
+	}
+
+	// Deleting p1 resolves n1 in the same transaction and logs it before resync.
+	del := mutateOne("project.delete", map[string]any{"id": p1})
+	var n1Resolved, n2Resolved sql.NullString
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT resolved_at FROM notices WHERE id = ?`, n1).Scan(&n1Resolved); err != nil || !n1Resolved.Valid {
+		t.Fatalf("n1 not resolved: %v %v", n1Resolved, err)
+	}
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT resolved_at FROM notices WHERE id = ?`, n2).Scan(&n2Resolved); err != nil || n2Resolved.Valid {
+		t.Fatalf("n2 should stay open: %v %v", n2Resolved, err)
+	}
+	var changeSeq int64
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT seq FROM changes WHERE entity = 'notices' AND entity_id = ? AND json_extract(row, '$.resolved_at') IS NOT NULL ORDER BY seq DESC LIMIT 1`, n1).Scan(&changeSeq); err != nil || changeSeq > del.Seq {
+		t.Fatalf("notice resolve change not recorded before resync: seq=%d del=%d err=%v", changeSeq, del.Seq, err)
+	}
+	if err := json.Unmarshal([]byte(f.expect(session, http.MethodGet, "/api/me", nil, http.StatusOK)), &got); err != nil || got.Inbox != 1 {
+		t.Fatalf("inbox after project.delete: %+v %v", got, err)
+	}
+}

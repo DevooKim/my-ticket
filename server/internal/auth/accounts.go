@@ -68,7 +68,10 @@ func (x *Accounts) me(ctx context.Context, id string) (me, error) {
 		return me{}, fmt.Errorf("read account: %w", err)
 	}
 	out := me{account: acc}
-	if err := x.a.db.QueryRowContext(ctx, `SELECT count(*) FROM notices WHERE account_id = ? AND resolved_at IS NULL AND deleted_at IS NULL`, id).Scan(&out.Inbox); err != nil {
+	if err := x.a.db.QueryRowContext(ctx, `SELECT count(*) FROM notices n
+		JOIN issues i ON i.id = n.issue_id AND i.deleted_at IS NULL
+		JOIN projects p ON p.id = i.project_id AND p.deleted_at IS NULL
+		WHERE n.account_id = ? AND n.resolved_at IS NULL AND n.deleted_at IS NULL`, id).Scan(&out.Inbox); err != nil {
 		return me{}, fmt.Errorf("count inbox: %w", err)
 	}
 	return out, nil

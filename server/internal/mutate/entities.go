@@ -72,6 +72,11 @@ func (m *mutation) entity(kind, action string, args object) error {
 			return err
 		}
 		if kind == "project" {
+			// Resolve open notices on this project's issues before marking resync so
+			// the change log records them and /api/me matches the inbox view.
+			if err := m.resolveNotices(`issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, id); err != nil {
+				return err
+			}
 			// The members' devices drop everything in it (SPEC §7.7).
 			return mtsync.ResyncMembers(m.ctx, m.tx, id)
 		}
