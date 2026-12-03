@@ -601,12 +601,7 @@ impl Root {
                     facts.push(spec);
                 }
             }
-            let took = item.meta(time::now_ms());
-            if let Some(t) = took.rsplit(" · ").next().filter(|t| !t.is_empty()) {
-                if !facts.iter().any(|f| f == t) {
-                    facts.push(t.to_string());
-                }
-            }
+            facts.extend(item.review_time());
             detail = detail.child(
                 div()
                     .flex()

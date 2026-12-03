@@ -249,3 +249,24 @@ fn apply(engine: &Shared, batch: &mut Vec<Change>, events: &dyn Fn(SyncEvent)) -
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The production server is HTTPS (Tailscale). Building the TLS client must not
+    // panic for want of a crypto provider; a peer that is not TLS just fails the handshake.
+    #[test]
+    fn wss_builds_a_tls_client() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = std::io::Write::write_all(&mut stream, b"not tls\r\n\r\n");
+            }
+        });
+        let result = tungstenite::connect(format!("wss://127.0.0.1:{port}/api/sync/ws?since=0"));
+        assert!(result.is_err());
+        let _ = peer.join();
+    }
+}

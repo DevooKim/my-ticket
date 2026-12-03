@@ -203,7 +203,8 @@ impl InboxItem {
         }
     }
 
-    fn review_time(&self) -> Option<String> {
+    /// How long the bot took until it asked for review.
+    pub fn review_time(&self) -> Option<String> {
         let start = time::parse(text(self.run.as_ref()?, "started_at"))?;
         let asked = time::parse(text(&self.notice, "created_at"))?;
         Some(time::duration(asked - start))
