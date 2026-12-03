@@ -76,11 +76,16 @@ func TestBlockedDirectoryDoesNotHoldRunner(t *testing.T) {
 	defer ws.CloseNow()
 	read := func() Message {
 		t.Helper()
-		var msg Message
-		if err := wsjson.Read(ctx, ws, &msg); err != nil {
-			t.Fatal(err)
+		for {
+			var msg Message
+			if err := wsjson.Read(ctx, ws, &msg); err != nil {
+				t.Fatal(err)
+			}
+			// Model detection reports whenever it finishes.
+			if msg.T != TypeModels {
+				return msg
+			}
 		}
-		return msg
 	}
 	send := func(msg Message) {
 		t.Helper()
