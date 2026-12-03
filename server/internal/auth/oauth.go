@@ -508,7 +508,7 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!DOCTYPE htm
 <title>my-ticket 연결</title>
 <style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:oklch(0.16 0 0);color:oklch(0.985 0 0);font:14px/20px -apple-system,BlinkMacSystemFont,"SUIT",sans-serif}
-main{width:min(360px,calc(100vw - 32px));padding:24px;border-radius:14px;background:oklch(1 0 0 / 4.5%);border:1px solid oklch(1 0 0 / 11%)}
+main{box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:24px;border-radius:14px;background:oklch(1 0 0 / 4.5%);border:1px solid oklch(1 0 0 / 11%)}
 h1{margin:0 0 8px;font-size:20px;line-height:28px;font-weight:500}
 p{margin:0 0 16px;color:oklch(0.72 0 0)}
 .host{font-family:ui-monospace,monospace;color:oklch(0.6 0 0)}
