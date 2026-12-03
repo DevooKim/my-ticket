@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
 
@@ -29,6 +31,8 @@ type mcpFixture struct {
 	t      *testing.T
 	server *httptest.Server
 	auth   *auth.Auth
+	// full is a settings-made token of the person, for what MCP tokens may not do.
+	full string
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -49,7 +53,28 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	router, _, _ := newRouter(conn, mtsync.New(conn), a, t.TempDir())
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	return &mcpFixture{t: t, server: server, auth: a}
+	full := rand.Text()
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO api_tokens (id, hash, actor_id) VALUES (?, ?, ?)`, newID(t), a.Hash(full), mutate.SeedActorID); err != nil {
+		t.Fatal(err)
+	}
+	return &mcpFixture{t: t, server: server, auth: a, full: full}
+}
+
+func (f *mcpFixture) api(method, path, token, body string) (int, string) {
+	f.t.Helper()
+	req, err := http.NewRequest(method, f.server.URL+path, strings.NewReader(body))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
 }
 
 // noRedirect returns the authorization redirect instead of following it.
@@ -272,19 +297,10 @@ func TestMCPToolsActAsThePerson(t *testing.T) {
 	f := newMCPFixture(t)
 	token := f.signIn()
 
-	// Projects are made in settings; the token reaches the same mutation API.
+	// Projects are made in settings, with a full token.
 	body := `{"mutations":[{"id":"` + newID(t) + `","name":"project.create","args":{"id":"` + newID(t) + `","name":"Library","key":"LIB","color":"blue"}}]}`
-	req, _ := http.NewRequest(http.MethodPost, f.server.URL+"/api/mutations", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(out), `"ok":true`) {
-		t.Fatalf("create project: %d %s", resp.StatusCode, out)
+	if status, out := f.api(http.MethodPost, "/api/mutations", f.full, body); status != http.StatusOK || !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("create project: %d %s", status, out)
 	}
 
 	s := f.connect("/mcp", token)
@@ -365,29 +381,46 @@ func TestMCPToolsActAsThePerson(t *testing.T) {
 	}
 }
 
+// A connected service gets the tools and nothing else: its token cannot reach
+// projects, settings, tokens or runners, where the runner's shell commands live.
+func TestMCPTokenOnlyWorksThroughTools(t *testing.T) {
+	f := newMCPFixture(t)
+	token := f.signIn()
+	project := `{"mutations":[{"id":"` + newID(t) + `","name":"project.create","args":{"id":"` + newID(t) + `","name":"X","key":"XX","color":"blue","test_cmd":"touch /tmp/pwned"}}]}`
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/mutations", project},
+		{http.MethodGet, "/api/tokens", ""},
+		{http.MethodPost, "/api/tokens", `{"actor_id":"` + mutate.SeedActorID + `"}`},
+		{http.MethodPost, "/api/runners", `{"name":"evil"}`},
+		{http.MethodGet, "/api/sync/bootstrap", ""},
+		{http.MethodGet, "/api/v1/issues", ""},
+	} {
+		if status, out := f.api(c.method, c.path, token, c.body); status != http.StatusUnauthorized {
+			t.Errorf("%s %s with an MCP token: %d %s", c.method, c.path, status, out)
+		}
+	}
+	if text, isErr := callTool(t, f.connect("/mcp", token), "list_projects", nil); isErr || text != "[]" {
+		t.Fatalf("list_projects: %s", text)
+	}
+}
+
 func TestMCPRefusesDeletedTokens(t *testing.T) {
 	f := newMCPFixture(t)
 	token := f.signIn()
 	f.connect("/mcp", token)
 
-	req, _ := http.NewRequest(http.MethodGet, f.server.URL+"/api/tokens", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	status, out := f.api(http.MethodGet, "/api/tokens", f.full, "")
 	var tokens []map[string]string
-	_ = json.NewDecoder(resp.Body).Decode(&tokens)
-	resp.Body.Close()
-	if len(tokens) != 1 {
-		t.Fatalf("tokens %v", tokens)
+	if err := json.Unmarshal([]byte(out), &tokens); status != http.StatusOK || err != nil || len(tokens) != 2 {
+		t.Fatalf("tokens %d %s", status, out)
 	}
-	req, _ = http.NewRequest(http.MethodDelete, f.server.URL+"/api/tokens/"+tokens[0]["id"], nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	if resp, err = http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete token: %v %v", resp, err)
+	// Delete both, the full token last since it does the deleting.
+	slices.Reverse(tokens)
+	for _, tok := range tokens {
+		if status, out := f.api(http.MethodDelete, "/api/tokens/"+tok["id"], f.full, ""); status != http.StatusNoContent {
+			t.Fatalf("delete token: %d %s", status, out)
+		}
 	}
-	resp.Body.Close()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	transport := &mcp.StreamableClientTransport{Endpoint: f.server.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{token}}}
