@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"my-ticket/server/internal/ade"
 )
 
 // Failure reasons end up in the inbox, so they follow the UI language and
@@ -31,9 +33,11 @@ const Host = "github.com"
 // output. Tests replace it with a fake.
 type Exec func(ctx context.Context, dir, stdin string, args ...string) (string, error)
 
-// Client calls gh. The zero value runs the real gh from PATH.
+// Client calls gh. The zero value runs the real gh from PATH. Env is the
+// runner's [env], which can point gh at another account (GH_CONFIG_DIR).
 type Client struct {
 	Exec Exec
+	Env  ade.Env
 }
 
 // PR is a pull request as the runner reports it.
@@ -44,23 +48,22 @@ type PR struct {
 }
 
 func (c *Client) run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	exe := c.Exec
-	if exe == nil {
-		exe = execGH
+	if c.Exec != nil {
+		return c.Exec(ctx, dir, stdin, args...)
 	}
-	return exe(ctx, dir, stdin, args...)
+	return execGH(ctx, c.Env, dir, stdin, args...)
 }
 
 // commandTimeout bounds one gh call; a hung network must not hold a run.
 const commandTimeout = 2 * time.Minute
 
-func execGH(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+func execGH(ctx context.Context, env ade.Env, dir, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	// gh must never wait for a person, and its update check adds noise.
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Env = append(env.Environ(os.Environ()), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errout

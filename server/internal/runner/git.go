@@ -13,7 +13,7 @@ import (
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(environ(ctx), "GIT_TERMINAL_PROMPT=0")
 	var out, errout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errout
 	if err := cmd.Run(); err != nil {
@@ -128,9 +128,44 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 			return "기준 브랜치 없음: " + base
 		}
 		args = []string{"worktree", "add", "-b", branch, worktree, base}
+	} else if reason := otherOwner(ctx, repo, worktree, branch); reason != "" {
+		return reason
 	}
 	if _, err := git(ctx, repo, args...); err != nil {
 		return "워크트리 만들기 실패: " + err.Error()
+	}
+	// Recorded so another runner sharing the repository leaves the branch
+	// alone; git drops it with the branch.
+	if _, err := git(ctx, repo, "config", ownerKey(branch), worktree); err != nil {
+		return "브랜치 주인 기록 실패: " + err.Error()
+	}
+	return ""
+}
+
+// ownerKey is the git setting that names the run worktree a branch was made
+// for. Two runners on one machine (two profiles) can get the same issue key
+// from different servers, and so the same branch name in a shared repository.
+func ownerKey(branch string) string { return "branch." + branch + ".my-ticket-worktree" }
+
+// otherOwner returns a failure reason when an existing branch belongs to
+// another run worktree: one checked out elsewhere, or made for another
+// runner's worktree. A branch with no record predates it and is reused.
+func otherOwner(ctx context.Context, repo, worktree, branch string) string {
+	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "워크트리 목록 실패: " + err.Error()
+	}
+	path := ""
+	for line := range strings.SplitSeq(list, "\n") {
+		if value, ok := strings.CutPrefix(line, "worktree "); ok {
+			path = value
+		} else if line == "branch refs/heads/"+branch && resolved(path) != resolved(worktree) {
+			return "브랜치 " + branch + "를 다른 워크트리가 씀: " + path
+		}
+	}
+	owner, err := git(ctx, repo, "config", "--get", ownerKey(branch))
+	if err == nil && owner != "" && resolved(owner) != resolved(worktree) {
+		return "브랜치 " + branch + "는 다른 러너의 것: " + owner
 	}
 	return ""
 }

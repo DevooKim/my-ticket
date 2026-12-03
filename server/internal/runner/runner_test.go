@@ -99,7 +99,7 @@ func TestDirsFollowXDG(t *testing.T) {
 }
 
 func TestUnitQuotesWhatSystemdExpands(t *testing.T) {
-	got := string(Unit(`/opt/m "t"/100%/$mt`, map[string]string{"A": "x\ny", "B": `q"%h\`}))
+	got := string(Unit(`/opt/m "t"/100%/$mt`, []string{"runner", "start"}, map[string]string{"A": "x\ny", "B": `q"%h\`}))
 	for _, want := range []string{
 		`ExecStart="/opt/m \"t\"/100%%/$$mt" runner start` + "\n",
 		`Environment="A=x\ny"` + "\n",
@@ -115,7 +115,7 @@ func TestUnitQuotesWhatSystemdExpands(t *testing.T) {
 }
 
 func TestPlist(t *testing.T) {
-	data := Plist("/fake/bin/m&t", map[string]string{"PATH": "/fake/bin:/usr/bin"}, "/fake/state/runner.log")
+	data := Plist(LaunchdLabel, "/fake/bin/m&t", []string{"runner", "start"}, map[string]string{"PATH": "/fake/bin:/usr/bin"}, "/fake/state/runner.log")
 	text := string(data)
 	for _, want := range []string{
 		"<string>" + LaunchdLabel + "</string>", "<string>/fake/bin/m&amp;t</string>", "<string>runner</string>",

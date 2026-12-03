@@ -15,7 +15,13 @@ func (r *Runner) detectModels(s *session) []ade.Catalog {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			list[i] = ade.Detect(s.ctx, name, r.Commands[name], r.ModelExec)
+			prefix := r.Commands[name]
+			if len(prefix) == 0 {
+				prefix = []string{name}
+			}
+			// Asked with [env], so codex lists the models of the account its runs use.
+			list[i] = ade.Detect(s.ctx, name, r.Env.Wrap(prefix), r.ModelExec)
+			list[i].Error = r.Env.Redact(list[i].Error)
 			if list[i].Error != "" {
 				r.Log.Warn("detect models", "ade", name, "error", list[i].Error)
 			}

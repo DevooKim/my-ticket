@@ -36,7 +36,8 @@ func xdgDir(env, fallback string) (string, error) {
 // ADE to the start of its command line (`command.pi = ["env", "PATH=…", "/…/pi"]`)
 // for machines where the bare name is not enough. IdleAfter is how long an
 // agent may sit idle before the runner reports it (`idle_after = "30s"`);
-// zero leaves the default.
+// zero leaves the default. Env is the [env] table as written, before ~ is
+// expanded.
 type Config struct {
 	URL       string
 	Token     string
@@ -46,6 +47,10 @@ type Config struct {
 	ADEs      []string
 	Commands  map[string][]string
 	IdleAfter time.Duration
+	Env       ade.Env
+	// Profile is the runner profile the file belongs to, "" for the default
+	// one. mt sets it; it is not stored in the file.
+	Profile string
 }
 
 // LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
@@ -55,9 +60,20 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, errors.New("runner not registered; run mt runner register")
 	}
 	var cfg Config
+	table := ""
 	for n, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if name, ok := strings.CutPrefix(line, "["); ok {
+			if table, ok = strings.CutSuffix(name, "]"); !ok || table != "env" {
+				return cfg, fmt.Errorf("runner.toml line %d: unknown table %s; only [env] is known", n+1, line)
+			}
+			if cfg.Env != nil {
+				return cfg, fmt.Errorf("runner.toml line %d: [env] appears twice", n+1)
+			}
+			cfg.Env = ade.Env{}
 			continue
 		}
 		key, raw, ok := strings.Cut(line, "=")
@@ -65,6 +81,20 @@ func LoadConfig(path string) (Config, error) {
 			return cfg, fmt.Errorf("runner.toml line %d: expected key = value", n+1)
 		}
 		key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
+		if table == "env" {
+			if err := ade.CheckEnvKey(key); err != nil {
+				return cfg, fmt.Errorf("runner.toml line %d: %w", n+1, err)
+			}
+			if _, ok := cfg.Env[key]; ok {
+				return cfg, fmt.Errorf("runner.toml line %d: %s appears twice in [env]", n+1, key)
+			}
+			value, err := strconv.Unquote(raw)
+			if err != nil {
+				return cfg, fmt.Errorf("runner.toml line %d: value must be a quoted string", n+1)
+			}
+			cfg.Env[key] = value
+			continue
+		}
 		if name, ok := strings.CutPrefix(key, "command."); key == "ades" || ok {
 			list, err := parseList(raw)
 			if err != nil {
@@ -168,6 +198,13 @@ func SaveConfig(path string, cfg Config) error {
 			fmt.Fprintf(&b, "command.%s = %s\n", name, quoteList(command))
 		}
 	}
+	// A table holds every line after it, so it comes last.
+	if len(cfg.Env) > 0 {
+		b.WriteString("\n[env]\n")
+		for _, key := range cfg.Env.Keys() {
+			fmt.Fprintf(&b, "%s = %s\n", key, strconv.Quote(cfg.Env[key]))
+		}
+	}
 	return writePrivate(path, []byte(b.String()))
 }
 
@@ -198,9 +235,19 @@ const LaunchdLabel = "my-ticket.runner"
 // SystemdUnit names the systemd user unit that does the same on Linux.
 const SystemdUnit = "my-ticket-runner.service"
 
-// Plist builds the launchd agent for `mt runner start`. env carries PATH so
-// the agent finds ADEs that launchd's minimal PATH would miss.
-func Plist(program string, env map[string]string, logPath string) []byte {
+// ServiceNames are the launchd label and systemd unit of a runner profile.
+// The default profile ("") keeps the names runners were installed under
+// before profiles existed.
+func ServiceNames(profile string) (label, unit string) {
+	if profile == "" {
+		return LaunchdLabel, SystemdUnit
+	}
+	return LaunchdLabel + "." + profile, "my-ticket-runner-" + profile + ".service"
+}
+
+// Plist builds the launchd agent label that runs program with args. env
+// carries PATH so the agent finds ADEs that launchd's minimal PATH would miss.
+func Plist(label, program string, args []string, env map[string]string, logPath string) []byte {
 	var b strings.Builder
 	esc := func(s string) string {
 		var out strings.Builder
@@ -212,13 +259,15 @@ func Plist(program string, env map[string]string, logPath string) []byte {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + LaunchdLabel + `</string>
+	<string>` + esc(label) + `</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>` + esc(program) + `</string>
-		<string>runner</string>
-		<string>start</string>
-	</array>
+`)
+	for _, arg := range args {
+		b.WriteString("\t\t<string>" + esc(arg) + "</string>\n")
+	}
+	b.WriteString(`	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -244,10 +293,11 @@ func Plist(program string, env map[string]string, logPath string) []byte {
 	return []byte(b.String())
 }
 
-// Unit builds the systemd user unit for `mt runner start`: the same program
-// and environment as Plist, restarted when it dies. Output goes to the journal.
-// No network target: a user manager has none, and the runner reconnects on its own.
-func Unit(program string, env map[string]string) []byte {
+// Unit builds the systemd user unit for `mt runner start`: the same program,
+// arguments and environment as Plist, restarted when it dies. Output goes to
+// the journal. No network target: a user manager has none, and the runner
+// reconnects on its own.
+func Unit(program string, args []string, env map[string]string) []byte {
 	// Values sit inside double quotes; % and $ are expanded by systemd, and a
 	// newline would start another directive.
 	esc := func(s string) string {
@@ -255,7 +305,8 @@ func Unit(program string, env map[string]string) []byte {
 	}
 	var b strings.Builder
 	b.WriteString("[Unit]\nDescription=my-ticket runner\n\n[Service]\n")
-	b.WriteString("ExecStart=\"" + strings.ReplaceAll(esc(program), "$", "$$") + "\" runner start\n")
+	// The arguments are mt's own words and profile names, which need no quoting.
+	b.WriteString("ExecStart=\"" + strings.ReplaceAll(esc(program), "$", "$$") + "\" " + strings.Join(args, " ") + "\n")
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		keys = append(keys, key)

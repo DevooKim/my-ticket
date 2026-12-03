@@ -117,13 +117,17 @@ func printJSON(out interface{ Write([]byte) (int, error) }, data []byte) error {
 
 // findRun finds the run whose worktree holds the current folder. Worktrees
 // live at <state>/worktrees/<key>, so the state folder is read from the path
-// itself; an agent's terminal may not share the runner's environment.
+// itself; an agent's terminal may not share the runner's environment. The
+// state folders of every runner profile are looked in too.
 func (c *cli) findRun() (runner.RunFile, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return runner.RunFile{}, fmt.Errorf("현재 폴더를 알 수 없음: %w", err)
 	}
 	dirs := []string{c.stateDir}
+	if profiles, err := filepath.Glob(filepath.Join(c.stateDir, "profiles", "*")); err == nil {
+		dirs = append(dirs, profiles...)
+	}
 	if dir, ok := runState(cwd); ok {
 		dirs = append([]string{dir}, dirs...)
 	}

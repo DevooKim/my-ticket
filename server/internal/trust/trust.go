@@ -56,17 +56,18 @@ type Files struct {
 
 // DefaultFiles locates the files the ADEs started by this runner read:
 // $CLAUDE_CONFIG_DIR/.claude.json or ~/.claude.json, and
-// $CODEX_HOME/config.toml or ~/.codex/config.toml.
-func DefaultFiles() (Files, error) {
+// $CODEX_HOME/config.toml or ~/.codex/config.toml. getenv answers as the
+// ADEs' environment would: the runner's [env] over its own.
+func DefaultFiles(getenv func(string) string) (Files, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Files{}, fmt.Errorf("find home: %w", err)
 	}
 	files := Files{Claude: filepath.Join(home, ".claude.json"), Codex: filepath.Join(home, ".codex", "config.toml")}
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(dir) {
+	if dir := getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(dir) {
 		files.Claude = filepath.Join(dir, ".claude.json")
 	}
-	if dir := os.Getenv("CODEX_HOME"); filepath.IsAbs(dir) {
+	if dir := getenv("CODEX_HOME"); filepath.IsAbs(dir) {
 		files.Codex = filepath.Join(dir, "config.toml")
 	}
 	return files, nil

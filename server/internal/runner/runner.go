@@ -27,6 +27,10 @@ type Runner struct {
 	Name  string
 	Tool  string
 	ADEs  []string
+	// Env is runner.toml's [env] with ~ expanded. The agents, model
+	// detection, trust registration, git, gh and the project commands of this
+	// runner see it; it never reaches the server or the log.
+	Env ade.Env
 	// Version is this binary's build version, reported to the server on connect (SPEC §19).
 	Version string
 	State   State
@@ -109,11 +113,14 @@ func (r *Runner) defaults() {
 	if r.Log == nil {
 		r.Log = slog.Default()
 	}
+	if len(r.Env) > 0 {
+		r.Log = slog.New(redactHandler{r.Log.Handler(), r.Env})
+	}
 	if r.Finish == nil {
 		r.Finish = Finish
 	}
 	if r.GitHub == nil {
-		r.GitHub = &github.Client{}
+		r.GitHub = &github.Client{Env: r.Env}
 	}
 }
 
@@ -136,6 +143,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Adapter == nil {
 		return errors.New("runner has no adapter")
 	}
+	// Every git and project command below runs under this context.
+	ctx = withEnv(ctx, r.Env)
 	delay := r.Backoff
 	for {
 		connected, err := r.session(ctx)
@@ -253,6 +262,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 }
 
 func (s *session) send(msg Message) error {
+	s.r.redact(&msg)
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()
 	if err := wsjson.Write(ctx, s.ws, msg); err != nil {

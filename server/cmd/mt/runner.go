@@ -29,6 +29,7 @@ func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
 	switch cfg.Tool {
 	case "herdr":
 		tool := herdr.New(cfg.Commands, log)
+		tool.Env, tool.Runner, tool.Profile = cfg.Env, cfg.ID, cfg.Profile
 		// Agents call mt from their terminal, whose PATH comes from the hc core.
 		if exe, err := os.Executable(); err == nil {
 			if exe, err := filepath.EvalSymlinks(exe); err == nil {
@@ -57,39 +58,101 @@ func runTool(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
+// runnerPaths is where one runner profile keeps its files (SPEC §8.4). The
+// default runner ("") keeps the names it had before profiles, so a runner
+// installed then starts the same after mt is replaced.
+type runnerPaths struct {
+	profile string
+	config  string
+	state   string
+	label   string
+	unit    string
+}
+
+func (c *cli) runnerPaths(profile string) runnerPaths {
+	p := runnerPaths{profile: profile, config: c.runnerPath, state: c.stateDir}
+	if profile != "" {
+		p.config = filepath.Join(filepath.Dir(c.runnerPath), "runner."+profile+".toml")
+		p.state = filepath.Join(c.stateDir, "profiles", profile)
+	}
+	p.label, p.unit = runner.ServiceNames(profile)
+	return p
+}
+
+// flag is how a command names this runner.
+func (p runnerPaths) flag() string {
+	if p.profile == "" {
+		return ""
+	}
+	return " --profile " + p.profile
+}
+
+// runnerProfiles lists the registered runners: "" for the default one
+// first, then the profiles by name.
+func (c *cli) runnerProfiles() []string {
+	var names []string
+	if _, err := os.Stat(c.runnerPath); err == nil {
+		names = append(names, "")
+	}
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(c.runnerPath), "runner.*.toml"))
+	for _, file := range files {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "runner."), ".toml")
+		if validProfileName(name) && name != "default" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
+	usage := errors.New("usage: mt runner register|start|status|install [--profile NAME]")
 	if len(p) != 2 {
-		return errors.New("usage: mt runner register|start|status|install")
+		return usage
 	}
 	allowed := map[string][]string{
-		"register": {"url", "token", "name", "tool"},
-		"start":    {}, "status": {}, "install": {},
+		"register": {"url", "token", "name", "tool", "profile"},
+		"start":    {"profile"}, "status": {"profile"}, "install": {"profile"},
 	}
 	keys, ok := allowed[p[1]]
 	if !ok {
-		return errors.New("usage: mt runner register|start|status|install")
+		return usage
 	}
 	for k := range opts {
 		if !slices.Contains(keys, k) {
 			return fmt.Errorf("unknown option --%s", k)
 		}
 	}
+	profile, named := opts["profile"]
+	delete(opts, "profile")
+	if named && !validProfileName(profile) {
+		return errors.New("프로필 이름은 영문 소문자, 숫자, -만 쓴다")
+	}
+	// The runner of profile default is the one that had no profile.
+	paths := c.runnerPaths(profile)
+	if profile == "default" {
+		paths = c.runnerPaths("")
+	}
 	switch p[1] {
 	case "register":
-		return c.runnerRegister(ctx, opts, jsonOut)
+		return c.runnerRegister(ctx, paths, profile, opts, jsonOut)
 	case "start":
-		return c.runnerStart(ctx)
+		return c.runnerStart(ctx, paths)
 	case "status":
-		return c.runnerStatus(ctx, jsonOut)
+		if !named {
+			return c.runnerStatusAll(ctx, jsonOut)
+		}
+		return c.runnerStatus(ctx, paths, jsonOut, false)
 	default:
-		return c.runnerInstall(ctx, jsonOut)
+		return c.runnerInstall(ctx, paths, jsonOut)
 	}
 }
 
-func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOut bool) error {
+// runnerRegister writes the runner file of paths. login names the mt
+// profile whose login creates the token; without it, the default profile.
+func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login string, opts map[string]string, jsonOut bool) error {
 	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
-	if previous, err := runner.LoadConfig(c.runnerPath); err == nil {
-		cfg.ADEs, cfg.Commands, cfg.IdleAfter = previous.ADEs, previous.Commands, previous.IdleAfter
+	if previous, err := runner.LoadConfig(paths.config); err == nil {
+		cfg.ADEs, cfg.Commands, cfg.IdleAfter, cfg.Env = previous.ADEs, previous.Commands, previous.IdleAfter, previous.Env
 		if cfg.Tool == "" {
 			cfg.Tool = previous.Tool
 		}
@@ -100,6 +163,11 @@ func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOu
 	if cfg.Token == "" {
 		// Without a token, mint one with the `mt login` credentials.
 		human, err := c.load()
+		if login != "" {
+			if human, err = c.loginOf(login); err != nil {
+				return fmt.Errorf("pass --token, or run mt login --profile %s first to create one: %w", login, err)
+			}
+		}
 		if err != nil {
 			return errors.New("pass --token, or run mt login first to create one")
 		}
@@ -116,6 +184,9 @@ func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOu
 				host = "runner"
 			}
 			name = strings.TrimSuffix(host, ".local")
+			if paths.profile != "" {
+				name += "-" + paths.profile
+			}
 		}
 		data, _, err := c.call(ctx, human, "POST", "/api/runners", map[string]string{"name": name}, nil)
 		if err != nil {
@@ -139,32 +210,54 @@ func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOu
 		return fmt.Errorf("read runner: %w", err)
 	}
 	cfg.ID, cfg.Name = self.ID, self.Name
-	if err := runner.SaveConfig(c.runnerPath, cfg); err != nil {
+	if err := runner.SaveConfig(paths.config, cfg); err != nil {
 		return err
 	}
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"id": cfg.ID, "name": cfg.Name, "tool": cfg.Tool})
+		return json.NewEncoder(c.out).Encode(map[string]string{"id": cfg.ID, "name": cfg.Name, "tool": cfg.Tool, "profile": profileName(paths.profile), "config": paths.config})
 	}
-	fmt.Fprintf(c.out, "Registered runner %s (tool: %s).\n", cfg.Name, cfg.Tool)
+	fmt.Fprintf(c.out, "Registered runner %s (tool: %s, profile: %s).\n", cfg.Name, cfg.Tool, profileName(paths.profile))
 	return nil
 }
 
-func (c *cli) runnerConfig() (runner.Config, error) {
-	cfg, err := runner.LoadConfig(c.runnerPath)
+// loginOf is the login of the mt profile name, without the folder rules and
+// MT_PROFILE that pick other commands' profile.
+func (c *cli) loginOf(name string) (config, error) {
+	f, err := c.readProfiles()
+	if err != nil {
+		return config{}, err
+	}
+	p, err := f.pickProfile(name, "", "", c.homeDir())
+	return p.Config, err
+}
+
+func profileName(profile string) string {
+	if profile == "" {
+		return "default"
+	}
+	return profile
+}
+
+func (c *cli) runnerConfig(paths runnerPaths) (runner.Config, error) {
+	if _, err := os.Stat(paths.config); err != nil && paths.profile != "" {
+		return runner.Config{}, fmt.Errorf("runner of profile %s not registered; run mt runner register%s", paths.profile, paths.flag())
+	}
+	cfg, err := runner.LoadConfig(paths.config)
 	if err != nil {
 		return cfg, err
 	}
 	if !validURL(cfg.URL) {
-		return cfg, errors.New("invalid server URL in runner.toml; run mt runner register")
+		return cfg, fmt.Errorf("invalid server URL in %s; run mt runner register%s", filepath.Base(paths.config), paths.flag())
 	}
 	if cfg.ADEs == nil {
 		cfg.ADEs = runner.DetectADEs(cfg.Commands)
 	}
+	cfg.Profile, cfg.Env = paths.profile, cfg.Env.Expand(c.homeDir())
 	return cfg, nil
 }
 
-func (c *cli) runnerStart(ctx context.Context) error {
-	cfg, err := c.runnerConfig()
+func (c *cli) runnerStart(ctx context.Context, paths runnerPaths) error {
+	cfg, err := c.runnerConfig(paths)
 	if err != nil {
 		return err
 	}
@@ -173,7 +266,8 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	files, err := trust.DefaultFiles()
+	// The ADEs read their trust where [env] points them.
+	files, err := trust.DefaultFiles(cfg.Env.Getenv)
 	if err != nil {
 		return err
 	}
@@ -181,23 +275,61 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	defer stop()
 	r := &runner.Runner{
 		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Version: version.Current().String(), Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
-		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log, Trust: files,
+		Env: cfg.Env, State: runner.State{Dir: paths.state}, Adapter: tool, Log: log, Trust: files,
 	}
-	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)
+	// Only the [env] names: the values stay out of the log.
+	r.Log.Info("runner starting", "profile", profileName(paths.profile), "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "env", strings.Join(cfg.Env.Keys(), ","), "state", paths.state)
 	return r.Run(ctx)
 }
 
-func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
-	cfg, err := c.runnerConfig()
+// runnerStatusAll shows every runner registered on this machine. The JSON
+// stays the default runner's object, as before profiles, and lists the
+// profiles beside it.
+func (c *cli) runnerStatusAll(ctx context.Context, jsonOut bool) error {
+	names := c.runnerProfiles()
+	if len(names) == 0 || jsonOut && names[0] != "" {
+		if len(names) > 0 {
+			return fmt.Errorf("default runner not registered; registered profiles: %s; pass --profile NAME", strings.Join(names, ", "))
+		}
+		_, err := c.runnerConfig(c.runnerPaths(""))
+		return err
+	}
+	if jsonOut {
+		return c.runnerStatus(ctx, c.runnerPaths(""), true, len(names) > 1)
+	}
+	for i, name := range names {
+		if i > 0 {
+			fmt.Fprintln(c.out)
+		}
+		if err := c.runnerStatus(ctx, c.runnerPaths(name), false, len(names) > 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runnerStatus prints one runner. many says other runners exist, so its
+// profile is named.
+func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many bool) error {
+	cfg, err := c.runnerConfig(paths)
 	if err != nil {
 		return err
 	}
-	files, err := runner.State{Dir: c.stateDir}.List()
+	files, err := runner.State{Dir: paths.state}.List()
 	if err != nil {
 		return err
 	}
+	env := cfg.Env.Keys()
 	status := map[string]any{
-		"name": cfg.Name, "id": cfg.ID, "url": cfg.URL, "tool": cfg.Tool, "ades": cfg.ADEs, "state": c.stateDir,
+		"name": cfg.Name, "id": cfg.ID, "url": cfg.URL, "tool": cfg.Tool, "ades": cfg.ADEs, "state": paths.state,
+		"profile": profileName(paths.profile), "config": paths.config, "env": env,
+	}
+	if many {
+		profiles := []string{}
+		for _, name := range c.runnerProfiles() {
+			profiles = append(profiles, profileName(name))
+		}
+		status["profiles"] = profiles
 	}
 	var server struct {
 		Connected  bool    `json:"connected"`
@@ -222,7 +354,13 @@ func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(status)
 	}
-	fmt.Fprintf(c.out, "Runner: %s\nServer: %s\nTool: %s\nADEs: %s\nState: %s\n", cfg.Name, cfg.URL, cfg.Tool, strings.Join(cfg.ADEs, ", "), c.stateDir)
+	if many || paths.profile != "" {
+		fmt.Fprintf(c.out, "Profile: %s\n", profileName(paths.profile))
+	}
+	fmt.Fprintf(c.out, "Runner: %s\nServer: %s\nTool: %s\nADEs: %s\nState: %s\n", cfg.Name, cfg.URL, cfg.Tool, strings.Join(cfg.ADEs, ", "), paths.state)
+	if len(env) > 0 {
+		fmt.Fprintf(c.out, "Env: %s\n", strings.Join(env, ", "))
+	}
 	if callErr != nil {
 		fmt.Fprintf(c.out, "Connection: unknown (%v)\n", callErr)
 	} else {
@@ -243,11 +381,11 @@ func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
 	return nil
 }
 
-func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
+func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool) error {
 	if c.goos != "darwin" && c.goos != "linux" {
 		return fmt.Errorf("mt runner install supports macOS and Linux, not %s", c.goos)
 	}
-	cfg, err := c.runnerConfig()
+	cfg, err := c.runnerConfig(paths)
 	if err != nil {
 		return err
 	}
@@ -262,59 +400,66 @@ func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
 	if resolved, err := filepath.EvalSymlinks(program); err == nil {
 		program = resolved
 	}
-	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
+	if err := os.MkdirAll(paths.state, 0o700); err != nil {
 		return fmt.Errorf("create state folder: %w", err)
 	}
 	// The folders travel under mt's own names. XDG_* is not forwarded because hc reads it too and would find another Herdr core.
+	// They are the base folders: --profile finds the profile's files inside them.
 	env := map[string]string{
 		"PATH":       os.Getenv("PATH"),
 		configDirEnv: filepath.Dir(c.runnerPath),
 		stateDirEnv:  c.stateDir,
 	}
-	if c.goos == "linux" {
-		return c.installUnit(ctx, program, env, jsonOut)
+	args := []string{"runner", "start"}
+	if paths.profile != "" {
+		args = append(args, "--profile", paths.profile)
 	}
-	plist := runner.Plist(program, env, filepath.Join(c.stateDir, "runner.log"))
+	if c.goos == "linux" {
+		return c.installUnit(ctx, paths, program, args, env, jsonOut)
+	}
+	plist := runner.Plist(paths.label, program, args, env, filepath.Join(paths.state, "runner.log"))
 	if err := os.MkdirAll(c.agentsDir, 0o755); err != nil {
 		return fmt.Errorf("create LaunchAgents folder: %w", err)
 	}
-	path := filepath.Join(c.agentsDir, runner.LaunchdLabel+".plist")
+	path := filepath.Join(c.agentsDir, paths.label+".plist")
 	if err := os.WriteFile(path, plist, 0o644); err != nil {
 		return fmt.Errorf("write launchd plist: %w", err)
 	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	// Reinstalling replaces a loaded job; bootout fails harmlessly when none is loaded.
-	_ = c.launchctl(ctx, "bootout", domain+"/"+runner.LaunchdLabel)
+	_ = c.launchctl(ctx, "bootout", domain+"/"+paths.label)
 	if err := c.launchctl(ctx, "bootstrap", domain, path); err != nil {
 		return err
 	}
+	remove := fmt.Sprintf("launchctl bootout %s/%s && rm %s", domain, paths.label, path)
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": runner.LaunchdLabel})
+		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": paths.label, "remove": remove})
 	}
-	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\n", path)
+	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\nTo remove it: %s\n", path, remove)
 	return nil
 }
 
 // installUnit registers the runner as a systemd user unit. It starts at login,
 // or at boot once `loginctl enable-linger` is set for the user.
-func (c *cli) installUnit(ctx context.Context, program string, env map[string]string, jsonOut bool) error {
+func (c *cli) installUnit(ctx context.Context, paths runnerPaths, program string, args []string, env map[string]string, jsonOut bool) error {
 	if err := os.MkdirAll(c.unitsDir, 0o755); err != nil {
 		return fmt.Errorf("create systemd user folder: %w", err)
 	}
-	path := filepath.Join(c.unitsDir, runner.SystemdUnit)
-	if err := os.WriteFile(path, runner.Unit(program, env), 0o644); err != nil {
+	path := filepath.Join(c.unitsDir, paths.unit)
+	if err := os.WriteFile(path, runner.Unit(program, args, env), 0o644); err != nil {
 		return fmt.Errorf("write systemd unit: %w", err)
 	}
 	if err := c.systemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := c.systemctl(ctx, "enable", "--now", runner.SystemdUnit); err != nil {
+	if err := c.systemctl(ctx, "enable", "--now", paths.unit); err != nil {
 		return err
 	}
+	remove := fmt.Sprintf("systemctl --user disable --now %s && rm %s", paths.unit, path)
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"unit": path, "name": runner.SystemdUnit})
+		return json.NewEncoder(c.out).Encode(map[string]string{"unit": path, "name": paths.unit, "remove": remove})
 	}
-	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\n", path)
+	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\nTo remove it: %s\n", path, remove)
 	return nil
 }
 

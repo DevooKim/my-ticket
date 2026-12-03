@@ -1,5 +1,6 @@
 // Package herdr drives Herdr Core through its `hc` CLI (SPEC §8.5). Each run
-// is one hc terminal labeled app=my-ticket, issue=<key> and run=<id>.
+// is one hc terminal labeled app=my-ticket, issue=<key>, run=<id> and
+// runner=<runner id>; runners on one machine share the core.
 package herdr
 
 import (
@@ -34,7 +35,17 @@ type Adapter struct {
 	// Tools is put first on the terminal's PATH so the agent finds `mt`.
 	// hc terminals take the core's environment, not the runner's.
 	Tools string
-	Log   *slog.Logger
+	// Env is the runner's [env], set on the agent's command line for the
+	// same reason.
+	Env ade.Env
+	// Runner is the runner's ID, labeled on its terminals so it removes only
+	// its own. Empty labels nothing and removes any app terminal.
+	Runner string
+	// Profile is the runner profile, "" for the default one. It names the
+	// terminals apart, and the default runner also owns the terminals
+	// started before runners were labeled.
+	Profile string
+	Log     *slog.Logger
 	// Retry is the first wait before following events again after hc
 	// stopped answering; it doubles up to MaxRetry.
 	Retry    time.Duration
@@ -61,8 +72,15 @@ func New(commands map[string][]string, log *slog.Logger) *Adapter {
 	return &Adapter{Commands: commands, Log: log}
 }
 
-// Name is the hc terminal name of an issue's run.
-func Name(issue string) string { return "mt-" + strings.ToLower(issue) }
+// Name is the hc terminal name of an issue's run. hc names are unique among
+// live terminals and at most 32 characters; issue keys are at most 11, and
+// the same key can come from two servers, so a profile runner adds its name.
+func Name(profile, issue string) string {
+	if profile == "" {
+		return "mt-" + strings.ToLower(issue)
+	}
+	return "mt-" + profile[:min(len(profile), 16)] + "-" + strings.ToLower(issue)
+}
 
 // Error is a failure hc reported on stderr as {error: {kind, message}}.
 type Error struct {
@@ -132,11 +150,15 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	argv = withTools(a.Tools, argv)
+	argv = withTools(a.Tools, a.Env, argv)
 	args := []string{
-		"run", "--json", "--bg", "--no-parent", "--name", Name(job.Issue), "--cwd", job.Worktree,
-		"--label", "app=my-ticket", "--label", "issue=" + job.Issue, "--label", "run=" + job.Run, "--",
+		"run", "--json", "--bg", "--no-parent", "--name", Name(a.Profile, job.Issue), "--cwd", job.Worktree,
+		"--label", "app=my-ticket", "--label", "issue=" + job.Issue, "--label", "run=" + job.Run,
 	}
+	if a.Runner != "" {
+		args = append(args, "--label", "runner="+a.Runner)
+	}
+	args = append(args, "--")
 	out, err := a.call(ctx, append(args, argv...)...)
 	if err != nil {
 		return "", err
@@ -165,20 +187,22 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	return started.Address, nil
 }
 
-// withTools puts dir first on the PATH the ADE sees. A shell prepends it at
-// launch so the rest of the core's PATH stays; a command.<ade> that sets
-// PATH through env gets dir added there too, since env replaces it.
-func withTools(dir string, argv []string) []string {
-	if dir == "" {
-		return argv
-	}
+// withTools puts dir first on the PATH the ADE sees and applies env. A shell
+// prepends dir at launch so the rest of the core's PATH stays; a
+// command.<ade> that sets PATH through env gets dir added there too, since
+// env replaces it. The values stay separate arguments, never shell text.
+func withTools(dir string, env ade.Env, argv []string) []string {
 	argv = slices.Clone(argv)
-	if len(argv) > 0 && filepath.Base(argv[0]) == "env" {
+	if dir != "" && len(argv) > 0 && filepath.Base(argv[0]) == "env" {
 		for i := 1; i < len(argv) && strings.Contains(argv[i], "="); i++ {
 			if value, ok := strings.CutPrefix(argv[i], "PATH="); ok {
 				argv[i] = "PATH=" + dir + string(filepath.ListSeparator) + value
 			}
 		}
+	}
+	argv = env.Wrap(argv)
+	if dir == "" {
+		return argv
 	}
 	return append([]string{"/bin/sh", "-c", `PATH="$0${PATH:+:$PATH}"; export PATH; exec "$@"`, dir}, argv...)
 }
@@ -193,7 +217,12 @@ func (a *Adapter) Adopt(ctx context.Context, terminal, run string) error {
 	if json.Unmarshal(out, &info) != nil || info.State != "live" {
 		return fmt.Errorf("hc get: terminal %s is not live", terminal)
 	}
-	_, err = a.call(ctx, "label", "--json", "--", terminal, "run="+run)
+	labels := []string{"run=" + run}
+	if a.Runner != "" {
+		// A terminal from before runner labels becomes this runner's.
+		labels = append(labels, "runner="+a.Runner)
+	}
+	_, err = a.call(ctx, append([]string{"label", "--json", "--", terminal}, labels...)...)
 	return err
 }
 
@@ -271,25 +300,27 @@ func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
 }
 
 // Remove deletes the finished terminals of an issue, or of one of its runs.
-// Only terminals this app started carry these labels. Live ones are left
-// alone; for a run that is an error, since its terminal should have ended.
+// Only terminals this app started carry these labels, and only this
+// runner's are touched: another runner on the machine may run the same issue
+// key for another server. Live ones are left alone; for a run that is an
+// error, since its terminal should have ended.
 func (a *Adapter) Remove(ctx context.Context, issue, run string) error {
 	args := []string{"ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue=" + issue}
 	if run != "" {
 		args = append(args, "--label", "run="+run)
 	}
-	out, err := a.call(ctx, args...)
+	all, err := a.list(ctx, args...)
 	if err != nil {
 		return err
 	}
-	var list struct {
-		Terminals []terminalInfo `json:"terminals"`
-	}
-	if err := json.Unmarshal(out, &list); err != nil {
-		return fmt.Errorf("hc ls: unexpected output %q", clip(string(out), 200))
+	terminals := all
+	if a.Runner != "" {
+		if terminals, err = a.own(ctx, args, all); err != nil {
+			return err
+		}
 	}
 	var failed []error
-	for _, t := range list.Terminals {
+	for _, t := range terminals {
 		if t.State == "live" && run != "" {
 			failed = append(failed, fmt.Errorf("terminal %s is still live", t.Address))
 			continue
@@ -302,6 +333,51 @@ func (a *Adapter) Remove(ctx context.Context, issue, run string) error {
 		}
 	}
 	return errors.Join(failed...)
+}
+
+func (a *Adapter) list(ctx context.Context, args ...string) ([]terminalInfo, error) {
+	out, err := a.call(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Terminals []terminalInfo `json:"terminals"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, fmt.Errorf("hc ls: unexpected output %q", clip(string(out), 200))
+	}
+	return list.Terminals, nil
+}
+
+// own keeps this runner's terminals of all, which `hc ls args` listed. hc
+// ls prints no labels, so the runner label is asked of hc ls once more; the
+// default runner also checks the rest one by one for terminals with no
+// runner label, which it started before runners were labeled.
+func (a *Adapter) own(ctx context.Context, args []string, all []terminalInfo) ([]terminalInfo, error) {
+	mine, err := a.list(ctx, append(slices.Clone(args), "--label", "runner="+a.Runner)...)
+	if err != nil {
+		return nil, err
+	}
+	if a.Profile != "" {
+		return mine, nil
+	}
+	for _, t := range all {
+		if t.Address == "" || slices.ContainsFunc(mine, func(m terminalInfo) bool { return m.Address == t.Address }) {
+			continue
+		}
+		var info terminalInfo
+		out, err := a.call(ctx, "get", "--json", "--", t.Address)
+		if gone(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if json.Unmarshal(out, &info) == nil && info.Labels != nil && info.Labels["runner"] == "" {
+			mine = append(mine, t)
+		}
+	}
+	return mine, nil
 }
 
 func (a *Adapter) takePending(terminal string) (*firstMessage, bool) {
