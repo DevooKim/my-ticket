@@ -427,7 +427,12 @@ select.field option { background: var(--background); }
   white-space: pre;
 }
 .terminal-keys { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; margin-inline: -4px; }
-.terminal-note .field { min-width: 0; }
+.terminal-note .notice-answer { align-items: center; }
+.terminal-field { display: block; min-width: 0; }
+.terminal-field .field { width: 100%; }
+@media (width < 768px) {
+  .terminal-field { padding-block: 4px; }
+}
 .tab-count { position: absolute; top: 4px; left: calc(50% + 10px); font: 400 13px/16px var(--font-mono); color: var(--brand); }
 .tabbar a { position: relative; }
 /* Phone cards carry text-only buttons, as in the mockup. */

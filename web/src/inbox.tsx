@@ -173,7 +173,7 @@ function TerminalInput({ notice }: { notice: string }) {
       <Button type="button" variant="outline" size="lg" className="mobile-control" disabled={pending} onClick={() => void send({ key: 'esc' })}>Esc</Button>
     </div>
     <form className="notice-answer" onSubmit={submit}>
-      <input className="field" aria-label="터미널 입력" placeholder="터미널 입력" maxLength={200} value={text} onChange={event => setText(event.target.value)} />
+      <label className="terminal-field"><input className="field" aria-label="터미널 입력" placeholder="터미널 입력" maxLength={200} value={text} onChange={event => setText(event.target.value)} /></label>
       <Button type="submit" size="icon-lg" className="mobile-control" aria-label="보내기" disabled={pending || !text.trim()}><ArrowUp /></Button>
     </form>
     {failed && <p role="alert" className="text-destructive">터미널 입력 전송을 확인하지 못했습니다</p>}
