@@ -165,6 +165,15 @@ impl Store {
         Ok(())
     }
 
+    /// Drops the rows and `last_seq` for a resync (SPEC §7.7). The outbox stays.
+    pub fn drop_rows(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM rows", [])?;
+        tx.execute("DELETE FROM meta WHERE key='last_seq'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Forgets the synced copy (another server, or the token was replaced).
     /// The outbox goes too: its requests were meant for the old server.
     pub fn reset(&mut self) -> Result<()> {

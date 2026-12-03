@@ -1,5 +1,6 @@
 //! SPEC §7 sync on two threads: one reads the WebSocket (bootstrap first when
-//! the device has no copy), one sends the outbox. The UI only hears events.
+//! the device has no copy, or again after a resync), one sends the outbox.
+//! The UI only hears events.
 
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,7 @@ use tungstenite::http::HeaderValue;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::Message;
 
-use crate::api::{self, Client};
+use crate::api::{self, Client, Incoming};
 use crate::engine::Shared;
 use crate::model::{rejection_text, Change};
 use crate::{Error, Result};
@@ -178,62 +179,74 @@ fn read_loop(
     connected: &dyn Fn(bool),
     events: &dyn Fn(SyncEvent),
 ) -> Result<()> {
-    if !engine.lock().ready() {
-        let (seq, rows) = client.bootstrap()?;
-        engine.lock().bootstrap(seq, &rows)?;
-        events(SyncEvent::Changed);
-    }
-    let since = engine.lock().last_seq().unwrap_or(0);
-    let mut request = api::ws_url(&client.server, since).into_client_request()?;
-    request.headers_mut().insert(
-        "Authorization",
-        HeaderValue::from_str(&client.bearer()).map_err(|_| Error::Invalid("token"))?,
-    );
-    let (mut socket, _) = tungstenite::connect(request)?;
-    *backoff = Duration::from_secs(1);
-    connected(true);
-
-    let mut last = Instant::now();
-    let mut batch: Vec<Change> = Vec::new();
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            let _ = socket.close(None);
-            return Ok(());
+    'connect: loop {
+        if !engine.lock().ready() {
+            let (seq, rows) = client.bootstrap()?;
+            engine.lock().bootstrap(seq, &rows)?;
+            events(SyncEvent::Changed);
         }
-        // Idle: wake once a second to check `stop` and the silence limit.
-        // Mid-batch: a short wait gathers a burst into one write (as the web's 16ms).
-        set_timeout(
-            &mut socket,
-            if batch.is_empty() {
-                Duration::from_secs(1)
-            } else {
-                Duration::from_millis(16)
-            },
+        let since = engine.lock().last_seq().unwrap_or(0);
+        let mut request = api::ws_url(&client.server, since).into_client_request()?;
+        request.headers_mut().insert(
+            "Authorization",
+            HeaderValue::from_str(&client.bearer()).map_err(|_| Error::Invalid("token"))?,
         );
-        match socket.read() {
-            Ok(Message::Text(text)) => {
-                last = Instant::now();
-                if let Some(change) = api::parse_message(text.as_str())? {
-                    batch.push(change);
-                    if batch.len() >= 500 {
-                        apply(engine, &mut batch, events)?;
+        let (mut socket, _) = tungstenite::connect(request)?;
+        *backoff = Duration::from_secs(1);
+        connected(true);
+
+        let mut last = Instant::now();
+        let mut batch: Vec<Change> = Vec::new();
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                let _ = socket.close(None);
+                return Ok(());
+            }
+            // Idle: wake once a second to check `stop` and the silence limit.
+            // Mid-batch: a short wait gathers a burst into one write (as the web's 16ms).
+            set_timeout(
+                &mut socket,
+                if batch.is_empty() {
+                    Duration::from_secs(1)
+                } else {
+                    Duration::from_millis(16)
+                },
+            );
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    last = Instant::now();
+                    match api::parse_message(text.as_str())? {
+                        Some(Incoming::Change(change)) => {
+                            batch.push(change);
+                            if batch.len() >= 500 {
+                                apply(engine, &mut batch, events)?;
+                            }
+                        }
+                        Some(Incoming::Resync) => {
+                            // Changes still in the batch are part of the view being dropped.
+                            batch.clear();
+                            engine.lock().resync()?;
+                            let _ = socket.close(None);
+                            continue 'connect;
+                        }
+                        None => {}
                     }
                 }
-            }
-            Ok(Message::Close(_)) => return Ok(()),
-            Ok(_) => last = Instant::now(),
-            Err(tungstenite::Error::Io(err))
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                apply(engine, &mut batch, events)?;
-                if last.elapsed() > SILENCE {
-                    return Err(Error::Network("no message for 45s".into()));
+                Ok(Message::Close(_)) => return Ok(()),
+                Ok(_) => last = Instant::now(),
+                Err(tungstenite::Error::Io(err))
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    apply(engine, &mut batch, events)?;
+                    if last.elapsed() > SILENCE {
+                        return Err(Error::Network("no message for 45s".into()));
+                    }
                 }
+                Err(err) => return Err(err.into()),
             }
-            Err(err) => return Err(err.into()),
         }
     }
 }

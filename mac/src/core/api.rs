@@ -44,12 +44,22 @@ pub fn parse_bootstrap(data: &Value) -> Result<(i64, Value)> {
     Ok((seq, rows.clone()))
 }
 
+/// A WebSocket message the app acts on.
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    Change(Change),
+    /// The account's view changed: drop the rows and bootstrap again (SPEC §7.7).
+    Resync,
+}
+
 /// One WebSocket message. `Ok(None)` for messages the app ignores (ping,
 /// run events, unknown kinds); an error for a change that does not parse.
-pub fn parse_message(text: &str) -> Result<Option<Change>> {
+pub fn parse_message(text: &str) -> Result<Option<Incoming>> {
     let data: Value = serde_json::from_str(text)?;
-    if data.get("t").and_then(Value::as_str) != Some("change") {
-        return Ok(None);
+    match data.get("t").and_then(Value::as_str) {
+        Some("change") => {}
+        Some("resync") => return Ok(Some(Incoming::Resync)),
+        _ => return Ok(None),
     }
     let entity = data
         .get("entity")
@@ -77,13 +87,13 @@ pub fn parse_message(text: &str) -> Result<Option<Change>> {
     if row_id(entity, row).as_deref() != Some(id) {
         return Err(Error::Invalid("change"));
     }
-    Ok(Some(Change {
+    Ok(Some(Incoming::Change(Change {
         seq,
         entity,
         id: id.into(),
         op,
         row: row.clone(),
-    }))
+    })))
 }
 
 pub fn mutations_body(sent: &[Pending]) -> Value {
@@ -216,13 +226,18 @@ mod tests {
 
     #[test]
     fn messages() {
-        let change = parse_message(
+        let Some(Incoming::Change(change)) = parse_message(
             r#"{"t":"change","seq":3,"entity":"bots","id":"a","op":"put","row":{"actor_id":"a"}}"#,
         )
-        .unwrap()
-        .unwrap();
+        .unwrap() else {
+            panic!("not a change");
+        };
         assert_eq!((change.seq, change.entity, change.op), (3, "bots", Op::Put));
         assert_eq!(parse_message(r#"{"t":"ping"}"#).unwrap(), None);
+        assert_eq!(
+            parse_message(r#"{"t":"resync"}"#).unwrap(),
+            Some(Incoming::Resync)
+        );
         assert_eq!(
             parse_message(r#"{"t":"run_event","run":"r"}"#).unwrap(),
             None

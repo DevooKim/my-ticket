@@ -81,11 +81,31 @@ impl Engine {
         self.view = Arc::new(replay(&self.base, &self.outbox));
     }
 
+    /// Takes a bootstrap: its rows replace every row held, so what the
+    /// account no longer sees is gone. Requests the server applied by its seq
+    /// leave the outbox, since their own change may never arrive.
     pub fn bootstrap(&mut self, seq: i64, rows: &Value) -> Result<()> {
         self.store.save_bootstrap(seq, rows)?;
+        let settled: Vec<String> = self
+            .accepted
+            .iter()
+            .filter(|(_, through)| **through <= seq)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.store.remove_outbox(&settled)?;
         self.base = Rows::from_snapshot(rows);
         self.last_seq = Some(seq);
+        settle(&mut self.outbox, &mut self.accepted, seq, None);
         self.refresh();
+        Ok(())
+    }
+
+    /// The account's view changed (SPEC §7.7): drop the rows and `last_seq`
+    /// and keep the outbox; the next connection starts with a bootstrap. The
+    /// screen keeps the old rows until then.
+    pub fn resync(&mut self) -> Result<()> {
+        self.store.drop_rows()?;
+        self.last_seq = None;
         Ok(())
     }
 
@@ -259,6 +279,80 @@ mod tests {
             .unwrap();
         assert_eq!(reasons, ["issue is not waiting for review"]);
         assert!(engine.view().get("notices", "n1").unwrap()["resolved_at"].is_null());
+        assert_eq!(engine.pending(), 0);
+        drop(engine);
+        assert_eq!(Engine::open(&path).unwrap().pending(), 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_resync_drops_rows_out_of_view_and_keeps_the_outbox() {
+        let path = temp_path("engine-resync");
+        let mut engine = Engine::open(&path).unwrap();
+        engine
+            .bootstrap(
+                5,
+                &json!({
+                    "projects": [{"id": "p1"}, {"id": "p2"}],
+                    "issues": [{"id": "i1", "project_id": "p1", "title": "a"}, {"id": "i2", "project_id": "p2", "title": "b"}],
+                }),
+            )
+            .unwrap();
+        let deleted = engine
+            .request("project.delete", json!({"id": "p2"}))
+            .unwrap();
+        let edit = engine
+            .request(
+                "issue.update",
+                json!({"id": "i1", "patch": {"title": "보낼 것"}}),
+            )
+            .unwrap();
+        // The delete is accepted, but its change is out of view and never arrives.
+        engine
+            .results(&[MutationResult::Ok {
+                id: deleted,
+                seq: Some(6),
+            }])
+            .unwrap();
+        engine.resync().unwrap();
+        assert!(!engine.ready());
+        assert_eq!(engine.pending(), 2);
+        drop(engine);
+
+        // Even after a restart, the next connection bootstraps.
+        let mut engine = Engine::open(&path).unwrap();
+        assert!(!engine.ready());
+        engine
+            .bootstrap(
+                7,
+                &json!({"projects": [{"id": "p1"}], "issues": [{"id": "i1", "project_id": "p1", "title": "a"}]}),
+            )
+            .unwrap();
+        let view = engine.view();
+        assert!(view.get("projects", "p2").is_none());
+        assert!(view.get("issues", "i2").is_none());
+        assert_eq!(view.get("issues", "i1").unwrap()["title"], "보낼 것");
+        // What the server accepted is kept in memory only, so after a restart the
+        // delete goes again; the server answers it from its stored result.
+        assert!(engine.unsent(10).iter().any(|p| p.id == edit));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_bootstrap_settles_accepted_requests() {
+        let path = temp_path("engine-settle");
+        let mut engine = Engine::open(&path).unwrap();
+        engine
+            .bootstrap(1, &json!({"projects": [{"id": "p1"}]}))
+            .unwrap();
+        let id = engine
+            .request("project.delete", json!({"id": "p1"}))
+            .unwrap();
+        engine
+            .results(&[MutationResult::Ok { id, seq: Some(2) }])
+            .unwrap();
+        engine.resync().unwrap();
+        engine.bootstrap(3, &json!({})).unwrap();
         assert_eq!(engine.pending(), 0);
         drop(engine);
         assert_eq!(Engine::open(&path).unwrap().pending(), 0);
