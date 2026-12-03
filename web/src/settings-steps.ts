@@ -1,4 +1,6 @@
+import { runnerCatalogs } from './models'
 import type { PushState } from './push'
+import { adeName, formatDuration, runnerADEs, runnerState, runnerStateText } from './runs'
 import { live, type Row } from './store/model'
 
 export type SetupStep = { id: 'runner' | 'project' | 'repo' | 'push'; label: string; done: boolean; projectId?: string }
@@ -21,3 +23,21 @@ export function setupSteps(runners: readonly Row[], projects: readonly Row[], re
 
 // Hidden while loading the push state too, so the list does not flash in and out.
 export const setupVisible = (steps: readonly SetupStep[], push: PushState) => push.kind !== 'loading' && steps.some(step => !step.done)
+
+// One line under a runner's name: its state, then what it reported (tool, ADEs, models), or when it was last seen.
+export function runnerLine(runner: Row, now: number): string {
+  const state = runnerState(runner, now)
+  if (state === 'waiting') return runnerStateText.waiting
+  const ades = runnerADEs(runner)
+  const catalogs = runnerCatalogs(runner)
+  const models = catalogs.reduce((sum, catalog) => sum + catalog.models.length, 0)
+  const lastSeen = Date.parse(String(runner.last_seen_at))
+  return [
+    runnerStateText[state],
+    state === 'disconnected' && !Number.isNaN(lastSeen) ? `마지막 연결 ${formatDuration(now - lastSeen)} 전` : '',
+    runner.tool ? (String(runner.tool) === 'herdr' ? 'Herdr' : String(runner.tool)) : '',
+    ades.length ? `ADE ${ades.length}개` : '',
+    catalogs.length ? `모델 ${models}개` : '',
+    ...catalogs.filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)} 감지 실패`),
+  ].filter(Boolean).join(' · ')
+}

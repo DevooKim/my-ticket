@@ -3,12 +3,12 @@ import { ChevronsUpDown } from 'lucide-react'
 import { api } from './api'
 import { Button } from './components/ui/button'
 import { Picker, type Choice } from './issue-ui'
-import { adeChoices, adesWithoutBot, effortsFor, inList, runnerCatalogs, type ADEChoices, type DetectionSource } from './models'
+import { adeChoices, adesWithoutBot, effortsFor, inList, type ADEChoices, type DetectionSource } from './models'
 import './models.css'
 import { useNow } from './run-block'
 import { adeName, formatDuration, runnerADEs } from './runs'
 import { store, useRows } from './store/hooks'
-import { uuid7, type Row } from './store/model'
+import { uuid7 } from './store/model'
 
 export const modelPlaceholder = '모델은 실행할 때 선택'
 export const effortPlaceholder = 'Effort는 실행할 때 선택'
@@ -116,15 +116,4 @@ export function DetectButton({ runnerId, children }: { runnerId: string; childre
     }
     setBusy(false)
   }}>{busy ? '감지 중' : children ?? '다시 감지'}</Button>
-}
-
-// One line per runner in settings: how many models each ADE has, which failed, and when it was last detected.
-export function RunnerModels({ runner, now }: { runner: Row; now: number }) {
-  const catalogs = runnerCatalogs(runner)
-  if (!catalogs.length) return null
-  const at = typeof runner.models_at === 'string' ? Date.parse(runner.models_at) : Number.NaN
-  const parts = catalogs.map(catalog => `${adeName(catalog.ade)} ${catalog.error ? '감지 실패' : `모델 ${catalog.models.length}개`}`)
-  if (!Number.isNaN(at)) parts.push(`${formatDuration(now - at)} 전 감지`)
-  const failures = catalogs.filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)}: ${catalog.error}`).join('\n')
-  return <div className="bots-spec" title={failures || undefined}>{parts.join(' · ')}</div>
 }

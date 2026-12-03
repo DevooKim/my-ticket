@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { AssignFields } from './assign-fields'
-import { MissingBots, RunnerModels } from './model-fields'
+import { MissingBots } from './model-fields'
 
 let runners: Record<string, unknown>[] = []
 let bots: Record<string, unknown>[] = []
@@ -59,14 +59,6 @@ test('before any runner reported, both fields are plain text', () => {
   const html = fields('pi', '')
   expect(html.match(/<input/g)).toHaveLength(2)
   expect(html).not.toContain('감지 실패')
-})
-
-test('settings sum up each runner: models per ADE and how old the list is', () => {
-  const html = renderToStaticMarkup(<RunnerModels runner={runner({ models: detected })} now={now} />)
-  expect(html).toContain('pi 모델 1개')
-  expect(html).toContain('Claude Code 감지 실패')
-  expect(html).toContain('5분 전 감지')
-  expect(renderToStaticMarkup(<RunnerModels runner={runner({ models: '[]' })} now={now} />)).toBe('')
 })
 
 test('suggests a bot for each ADE that no bot has', () => {

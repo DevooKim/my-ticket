@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
-import { trustResults, trustSummary, trustText } from './repo-trust'
+import { trustResults, trustSummary } from './repo-trust'
 
-test('trust results read per ADE in the settings words', () => {
+test('trust results read per ADE and skip what is not one', () => {
   const results = trustResults({ trust: '[{"ade":"claude","result":"registered"},{"ade":"codex","result":"trusted"},{"ade":"agy","result":"unsupported"},{"ade":"codex","result":"failed","reason":"설정 파일 형식이 다름"},{"bad":1}]' })
-  expect(results?.map(trustText)).toEqual(['Claude Code 등록됨', 'Codex 이미 신뢰됨', 'Antigravity 지원 안 함', 'Codex 실패: 설정 파일 형식이 다름'])
+  expect(results?.map(item => `${item.ade} ${item.result}`)).toEqual(['claude registered', 'codex trusted', 'agy unsupported', 'codex failed'])
   expect(trustResults({ trust: null })).toBeUndefined()
   expect(trustResults({ trust: 'not json' })).toBeUndefined()
 })

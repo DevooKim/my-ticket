@@ -7,10 +7,10 @@ import { Confirm } from './confirm'
 import { ActorName, Sheet } from './issue-ui'
 import { DetectButton } from './model-fields'
 import { runnerCatalogs } from './models'
-import { toolName } from './run-marks'
-import { adeName, formatDuration, maxRunning, runnerADEs, runnerState, runnerStateText } from './runs'
+import { adeName, maxRunning, runnerState } from './runs'
 import { useNow } from './run-block'
 import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type TokenList } from './settings-ui'
+import { runnerLine } from './settings-steps'
 import { store, useRows } from './store/hooks'
 import { object, type Row } from './store/model'
 import { uuid7Time } from './store/run-events'
@@ -30,24 +30,6 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 function readCreated(data: unknown): { id: string; token: string } | undefined {
   return object(data) && typeof data.id === 'string' && typeof data.token === 'string' ? { id: data.id, token: data.token } : undefined
-}
-
-// One line under a runner's name: its state, then what it reported (tool, ADEs, models), or when it was last seen.
-export function runnerLine(runner: Row, now: number): string {
-  const state = runnerState(runner, now)
-  if (state === 'waiting') return runnerStateText.waiting
-  const ades = runnerADEs(runner)
-  const catalogs = runnerCatalogs(runner)
-  const models = catalogs.reduce((sum, catalog) => sum + catalog.models.length, 0)
-  const lastSeen = Date.parse(String(runner.last_seen_at))
-  return [
-    runnerStateText[state],
-    state === 'disconnected' && !Number.isNaN(lastSeen) ? `마지막 연결 ${formatDuration(now - lastSeen)} 전` : '',
-    runner.tool ? toolName(runner.tool) : '',
-    ades.length ? `ADE ${ades.length}개` : '',
-    catalogs.length ? `모델 ${models}개` : '',
-    ...catalogs.filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)} 감지 실패`),
-  ].filter(Boolean).join(' · ')
 }
 
 // Saved at once: the −/+ is the only way to change it, so there is nothing to undo before a save.
