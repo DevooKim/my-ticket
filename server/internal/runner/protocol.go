@@ -64,6 +64,11 @@ const (
 	// after a succeeded run's merge (Job: repository and branch). A runner
 	// from before it ignores it, so TypeRemove stays about terminals.
 	TypeCleanup = "cleanup"
+	// TypeCleanupClosed asks for the worktree of a canceled or failed run
+	// once its issue is closed; the branch goes only if it is merged. It is
+	// a type of its own because a runner from before 0.4.0 would take a
+	// TypeCleanup for it and delete the unmerged branch.
+	TypeCleanupClosed = "cleanup_closed"
 	// TypeWatchPRs tells the runner which open pull requests to check, a
 	// whole list each time. Empty means none, so the runner makes no gh calls.
 	TypeWatchPRs = "watch_prs"

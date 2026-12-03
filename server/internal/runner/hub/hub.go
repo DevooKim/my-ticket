@@ -407,7 +407,11 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		if err != nil {
 			return err
 		}
-		if err := s.send(runner.Message{T: runner.TypeCleanup, Run: item.Run, State: item.State, Job: wireJob(job)}); err != nil {
+		kind := runner.TypeCleanup
+		if item.State != "succeeded" {
+			kind = runner.TypeCleanupClosed
+		}
+		if err := s.send(runner.Message{T: kind, Run: item.Run, State: item.State, Job: wireJob(job)}); err != nil {
 			h.Log.WarnContext(ctx, "clean up worktree on runner", "run", item.Run, "error", err)
 		}
 	}

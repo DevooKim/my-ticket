@@ -343,6 +343,12 @@ func (s *session) handle(msg Message) {
 			s.r.Log.Warn("ignore invalid cleanup")
 			return
 		}
+		go s.tidy(*msg.Job, "")
+	case TypeCleanupClosed:
+		if !validJob(msg.Job) || (msg.State != "canceled" && msg.State != "failed") {
+			s.r.Log.Warn("ignore invalid closed cleanup")
+			return
+		}
 		go s.tidy(*msg.Job, msg.State)
 	case TypeWatchPRs:
 		s.watchPullRequests(msg.PRs)
