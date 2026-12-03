@@ -95,16 +95,6 @@ func (m *mutation) addMemberByLogin(args object) error {
 	if err := m.ownProject(project, "add members"); err != nil {
 		return err
 	}
-	// Each member works in their own clone, so only GitHub brings the work
-	// together (SPEC §8.8). This comes before the login is looked up, so it
-	// says nothing about the login.
-	var via sql.NullString
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT merge_via FROM projects WHERE id = ?`, project).Scan(&via); err != nil {
-		return fmt.Errorf("read project merge path: %w", err)
-	}
-	if via.String != "github" {
-		return rejected("projects with members merge through GitHub")
-	}
 	now := time.Now()
 	if m.lookups != nil && !m.lookups.allowed(m.account, now) {
 		return rejected("too many member lookups")
@@ -181,12 +171,8 @@ func (m *mutation) transfer(args object) error {
 	if role != access.Member {
 		return rejected("row not found in project_members")
 	}
-	// The runner runs the project's commands for the owner's bots until each
-	// member has their own run settings (MY-90). The new owner never chose
-	// the old owner's commands, so they do not come along.
-	if err := m.update("projects", id, map[string]any{
-		"owner_id": next, "finish": "review", "test_cmd": nil, "deploy_cmd": nil, "push_after_merge": false,
-	}); err != nil {
+	// Run settings stay each member's own (SPEC §6.1).
+	if err := m.update("projects", id, map[string]any{"owner_id": next}); err != nil {
 		return err
 	}
 	if err := m.record("projects", id, "put"); err != nil {
@@ -292,7 +278,21 @@ func (m *mutation) dropMember(project, account string) error {
 			return err
 		}
 	}
-	// MY-90: the member's run_settings row for the project goes here too.
+	// A member who comes back starts from the defaults, not from what they set before.
+	settings, err := m.ids(`SELECT id FROM run_settings WHERE project_id = ? AND account_id = ? AND deleted_at IS NULL`, project, account)
+	if err != nil {
+		return err
+	}
+	for _, setting := range settings {
+		if err := m.update("run_settings", setting, map[string]any{
+			"finish": "review", "test_cmd": nil, "deploy_cmd": nil, "push_after_merge": false, "deleted_at": m.now,
+		}); err != nil {
+			return err
+		}
+		if err := m.record("run_settings", setting, "delete"); err != nil {
+			return err
+		}
+	}
 	var member string
 	if err := m.tx.QueryRowContext(m.ctx, `SELECT id FROM project_members WHERE project_id = ? AND actor_id = ? AND deleted_at IS NULL`,
 		project, account).Scan(&member); err != nil {

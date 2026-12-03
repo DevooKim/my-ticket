@@ -399,7 +399,7 @@ func WatchedPullRequests(ctx context.Context, q rowsQuerier, runner string) ([]W
 // its checks pass: the project's finish mode is `merge` or `deploy` (SPEC §8.8).
 func (m *mutation) autoMerge(run string) (bool, error) {
 	var auto bool
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+ownerFinish("finish", "'review'")+` != 'review' AND `+pullRequestIssue+` FROM runs r JOIN issues i ON i.id = r.issue_id
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+runSetting("finish", "'review'")+` != 'review' AND `+pullRequestIssue+` FROM runs r JOIN issues i ON i.id = r.issue_id
 		JOIN projects p ON p.id = i.project_id JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, run).Scan(&auto); err != nil {
 		return false, fmt.Errorf("read pull request finish mode: %w", err)
 	}

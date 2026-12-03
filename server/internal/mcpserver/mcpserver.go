@@ -7,6 +7,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -214,9 +215,16 @@ func (t tools) addRead(s *mcp.Server) {
 			if err != nil {
 				return nil, nil, err
 			}
+			// finish is the caller's own run setting (SPEC §6.1): what its runners do in the project.
+			finish := map[any]any{}
+			for _, rs := range live(snap.RunSettings) {
+				finish[rs["project_id"]] = rs["finish"]
+			}
 			out := []map[string]any{}
 			for _, p := range live(snap.Projects) {
-				out = append(out, pick(p, "key", "name", "default_branch", "finish", "merge_via", "github_repo", "archived_at"))
+				row := pick(p, "key", "name", "default_branch", "merge_via", "github_repo", "archived_at")
+				row["finish"] = cmp.Or(finish[p["id"]], any("review"))
+				out = append(out, row)
 			}
 			return text(out)
 		})
@@ -369,12 +377,13 @@ func (t tools) addWrite(s *mcp.Server) {
 }
 
 type snapshot struct {
-	Projects []map[string]any `json:"projects"`
-	Actors   []map[string]any `json:"actors"`
-	Bots     []map[string]any `json:"bots"`
-	Runners  []map[string]any `json:"runners"`
-	Issues   []map[string]any `json:"issues"`
-	Notices  []map[string]any `json:"notices"`
+	Projects    []map[string]any `json:"projects"`
+	RunSettings []map[string]any `json:"run_settings"`
+	Actors      []map[string]any `json:"actors"`
+	Bots        []map[string]any `json:"bots"`
+	Runners     []map[string]any `json:"runners"`
+	Issues      []map[string]any `json:"issues"`
+	Notices     []map[string]any `json:"notices"`
 }
 
 // bootstrap reads the rows of the token's account (SPEC §7.6, §18.2).

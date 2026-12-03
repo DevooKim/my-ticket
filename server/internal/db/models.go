@@ -160,22 +160,18 @@ type Notice struct {
 }
 
 type Project struct {
-	ID             string
-	Name           string
-	Key            string
-	Color          string
-	DefaultBranch  string
-	Finish         string
-	TestCmd        sql.NullString
-	DeployCmd      sql.NullString
-	PushAfterMerge bool
-	GithubRepo     sql.NullString
-	MergeVia       string
-	MergeMethod    string
-	NextNumber     int64
-	ArchivedAt     sql.NullString
-	DeletedAt      sql.NullString
-	OwnerID        sql.NullString
+	ID            string
+	Name          string
+	Key           string
+	Color         string
+	DefaultBranch string
+	GithubRepo    sql.NullString
+	MergeVia      string
+	MergeMethod   string
+	NextNumber    int64
+	ArchivedAt    sql.NullString
+	DeletedAt     sql.NullString
+	OwnerID       sql.NullString
 }
 
 type ProjectMember struct {
@@ -286,6 +282,17 @@ type RunNews struct {
 type RunNudge struct {
 	RunID  string
 	SentAt string
+}
+
+type RunSetting struct {
+	ID             string
+	ProjectID      string
+	AccountID      string
+	Finish         string
+	TestCmd        sql.NullString
+	DeployCmd      sql.NullString
+	PushAfterMerge bool
+	DeletedAt      sql.NullString
 }
 
 type RunStall struct {

@@ -21,8 +21,7 @@ func editable(kind string) map[string]field {
 	case "project":
 		return map[string]field{
 			"name": nonempty, "key": nonempty, "color": nonempty, "default_branch": nonempty,
-			"finish": nonempty, "test_cmd": optionalText, "deploy_cmd": optionalText,
-			"push_after_merge": boolean, "github_repo": optionalText, "merge_via": nonempty, "merge_method": nonempty,
+			"github_repo": optionalText, "merge_via": nonempty, "merge_method": nonempty,
 		}
 	case "issue":
 		return map[string]field{
@@ -331,9 +330,6 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 		if err := m.checkGitHub(id, values, true); err != nil {
 			return err
 		}
-		if err := m.keepGitHub(id, values); err != nil {
-			return err
-		}
 	}
 	if err := m.update(table, id, values); err != nil {
 		return err
@@ -381,22 +377,6 @@ func (m *mutation) checkGitHub(id string, values map[string]any, stored bool) er
 	}
 	if via.String == "github" && repo.String == "" {
 		return rejected("github_repo is required to merge on GitHub")
-	}
-	return nil
-}
-
-// keepGitHub refuses a local merge for a project with members (SPEC §8.8):
-// each member's bots work in that member's own clone.
-func (m *mutation) keepGitHub(id string, values map[string]any) error {
-	if via, ok := values["merge_via"].(string); !ok || via == "github" {
-		return nil
-	}
-	var members int
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM project_members WHERE project_id = ? AND deleted_at IS NULL`, id).Scan(&members); err != nil {
-		return fmt.Errorf("count project members: %w", err)
-	}
-	if members > 1 {
-		return rejected("projects with members merge through GitHub")
 	}
 	return nil
 }
@@ -452,6 +432,56 @@ func (m *mutation) setting(args object) error {
 		return m.promote()
 	}
 	return nil
+}
+
+// setRunSettings saves the account's own run settings for a project it is in
+// (SPEC §6.1, §7.3): what its runners do after its bots finish there.
+func (m *mutation) setRunSettings(args object) error {
+	var patch object
+	if len(args) != 2 || json.Unmarshal(args["patch"], &patch) != nil || len(patch) == 0 {
+		return rejected("patch must be a nonempty object")
+	}
+	project, err := args.takeID("project_id")
+	if err != nil {
+		return err
+	}
+	fields, err := patch.fields(map[string]field{"finish": nonempty, "test_cmd": optionalText, "deploy_cmd": optionalText, "push_after_merge": boolean})
+	if err != nil {
+		return err
+	}
+	if finish, ok := fields["finish"]; ok && finish != "review" && finish != "merge" && finish != "deploy" {
+		return rejected("invalid finish")
+	}
+	if _, err := m.seeProject(project); err != nil {
+		return err
+	}
+	newID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate run settings ID: %w", err)
+	}
+	columns := sortedKeys(fields)
+	insert := []any{newID.String(), project, m.account}
+	sets := make([]string, 0, len(columns)+1)
+	for _, column := range columns {
+		insert = append(insert, fields[column])
+		sets = append(sets, column+" = excluded."+column)
+	}
+	var id string
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO run_settings (id, project_id, account_id`+prefixed(", ", columns)+`)
+		VALUES (?, ?, ?`+strings.Repeat(", ?", len(columns))+`)
+		ON CONFLICT(project_id, account_id) DO UPDATE SET `+strings.Join(append(sets, "deleted_at = NULL"), ", ")+` RETURNING id`,
+		insert...).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("set run settings: %w", err)
+	}
+	return m.record("run_settings", id, "put")
+}
+
+func prefixed(prefix string, items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return prefix + strings.Join(items, prefix)
 }
 
 func (m *mutation) issueLabel(action string, args object) error {

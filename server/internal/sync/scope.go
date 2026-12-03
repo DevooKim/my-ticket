@@ -49,6 +49,7 @@ func rules() map[string]rule {
 		"bots":            {of: lookedUp("bot owner", `SELECT owner_id FROM actors WHERE id = ?`, "actor_id"), sees: "actor_id IN (SELECT id FROM actors WHERE kind = 'bot' AND owner_id = ?1)"},
 		"projects":        project("id"),
 		"project_members": project("project_id"),
+		"run_settings":    account("account_id"),
 		"project_repos":   {of: lookedUp("runner owner", `SELECT owner_id FROM runners WHERE id = ?`, "runner_id"), sees: "runner_id IN (SELECT id FROM runners WHERE owner_id = ?1)"},
 		"issues":          project("project_id"),
 		"labels":          project("project_id"),

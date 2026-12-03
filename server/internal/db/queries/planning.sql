@@ -38,9 +38,8 @@ SELECT * FROM projects WHERE id = ?;
 
 -- name: CreateProject :exec
 INSERT INTO projects (
-    id, name, key, color, default_branch, finish, test_cmd, deploy_cmd, push_after_merge,
-    github_repo, merge_via, merge_method
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    id, name, key, color, default_branch, github_repo, merge_via, merge_method
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateProject :exec
 UPDATE projects
@@ -48,10 +47,6 @@ SET name = ?,
     key = ?,
     color = ?,
     default_branch = ?,
-    finish = ?,
-    test_cmd = ?,
-    deploy_cmd = ?,
-    push_after_merge = ?,
     github_repo = ?,
     merge_via = ?,
     merge_method = ?,

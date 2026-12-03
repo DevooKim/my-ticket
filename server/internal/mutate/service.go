@@ -188,6 +188,7 @@ func handlers() map[string]handler {
 		"issue.approve":         func(m *mutation, args object) error { return m.review("approve", args) },
 		"issue.rework":          func(m *mutation, args object) error { return m.review("rework", args) },
 		"setting.set":           func(m *mutation, args object) error { return m.setting(args) },
+		"run_setting.set":       func(m *mutation, args object) error { return m.setRunSettings(args) },
 		"account.update":        func(m *mutation, args object) error { return m.renameAccount(args) },
 		"project.member.add":    func(m *mutation, args object) error { return m.member("add", args) },
 		"project.member.remove": func(m *mutation, args object) error { return m.member("remove", args) },
@@ -249,7 +250,7 @@ func (m *mutation) humanOnly(entity, action string, args object) error {
 		return nil
 	}
 	switch {
-	case entity == "project" || entity == "setting":
+	case entity == "project" || entity == "setting" || entity == "run_setting":
 		return rejected("only the human can change " + entity + "s")
 	case entity == "issue" && action == "create":
 		if _, ok := args["reviewer_id"]; ok {

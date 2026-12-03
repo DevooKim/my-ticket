@@ -217,24 +217,19 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) error 
 
 const createProject = `-- name: CreateProject :exec
 INSERT INTO projects (
-    id, name, key, color, default_branch, finish, test_cmd, deploy_cmd, push_after_merge,
-    github_repo, merge_via, merge_method
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    id, name, key, color, default_branch, github_repo, merge_via, merge_method
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateProjectParams struct {
-	ID             string
-	Name           string
-	Key            string
-	Color          string
-	DefaultBranch  string
-	Finish         string
-	TestCmd        sql.NullString
-	DeployCmd      sql.NullString
-	PushAfterMerge bool
-	GithubRepo     sql.NullString
-	MergeVia       string
-	MergeMethod    string
+	ID            string
+	Name          string
+	Key           string
+	Color         string
+	DefaultBranch string
+	GithubRepo    sql.NullString
+	MergeVia      string
+	MergeMethod   string
 }
 
 func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) error {
@@ -244,10 +239,6 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) er
 		arg.Key,
 		arg.Color,
 		arg.DefaultBranch,
-		arg.Finish,
-		arg.TestCmd,
-		arg.DeployCmd,
-		arg.PushAfterMerge,
 		arg.GithubRepo,
 		arg.MergeVia,
 		arg.MergeMethod,
@@ -462,7 +453,7 @@ func (q *Queries) GetLabel(ctx context.Context, id string) (Label, error) {
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, "key", color, default_branch, finish, test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via, merge_method, next_number, archived_at, deleted_at, owner_id FROM projects WHERE id = ?
+SELECT id, name, "key", color, default_branch, github_repo, merge_via, merge_method, next_number, archived_at, deleted_at, owner_id FROM projects WHERE id = ?
 `
 
 func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
@@ -474,10 +465,6 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 		&i.Key,
 		&i.Color,
 		&i.DefaultBranch,
-		&i.Finish,
-		&i.TestCmd,
-		&i.DeployCmd,
-		&i.PushAfterMerge,
 		&i.GithubRepo,
 		&i.MergeVia,
 		&i.MergeMethod,
@@ -755,10 +742,6 @@ SET name = ?,
     key = ?,
     color = ?,
     default_branch = ?,
-    finish = ?,
-    test_cmd = ?,
-    deploy_cmd = ?,
-    push_after_merge = ?,
     github_repo = ?,
     merge_via = ?,
     merge_method = ?,
@@ -769,21 +752,17 @@ WHERE id = ?
 `
 
 type UpdateProjectParams struct {
-	Name           string
-	Key            string
-	Color          string
-	DefaultBranch  string
-	Finish         string
-	TestCmd        sql.NullString
-	DeployCmd      sql.NullString
-	PushAfterMerge bool
-	GithubRepo     sql.NullString
-	MergeVia       string
-	MergeMethod    string
-	NextNumber     int64
-	ArchivedAt     sql.NullString
-	DeletedAt      sql.NullString
-	ID             string
+	Name          string
+	Key           string
+	Color         string
+	DefaultBranch string
+	GithubRepo    sql.NullString
+	MergeVia      string
+	MergeMethod   string
+	NextNumber    int64
+	ArchivedAt    sql.NullString
+	DeletedAt     sql.NullString
+	ID            string
 }
 
 func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) error {
@@ -792,10 +771,6 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) er
 		arg.Key,
 		arg.Color,
 		arg.DefaultBranch,
-		arg.Finish,
-		arg.TestCmd,
-		arg.DeployCmd,
-		arg.PushAfterMerge,
 		arg.GithubRepo,
 		arg.MergeVia,
 		arg.MergeMethod,

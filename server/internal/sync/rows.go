@@ -10,7 +10,7 @@ import (
 )
 
 func tables() []string {
-	return []string{"actors", "bots", "projects", "project_members", "project_repos", "issues", "labels", "issue_labels", "relations", "comments", "attachments", "activities", "runs", "notices", "runners", "settings"}
+	return []string{"actors", "bots", "projects", "project_members", "run_settings", "project_repos", "issues", "labels", "issue_labels", "relations", "comments", "attachments", "activities", "runs", "notices", "runners", "settings"}
 }
 
 func rowQuery(entity string) (query, key string, err error) {
