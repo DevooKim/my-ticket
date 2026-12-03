@@ -141,6 +141,8 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 			`DROP TABLE settings`,
 			`CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK (json_valid(value)), deleted_at TEXT)`,
 			`INSERT INTO settings (key, value) VALUES ('max_running', '2')`,
+			`ALTER TABLE notices DROP COLUMN project_id`, // 00023
+			`ALTER TABLE notices DROP COLUMN actor_id`,
 			`DROP INDEX notices_account`,
 			`ALTER TABLE notices DROP COLUMN account_id`,
 			`DROP TABLE project_members`,

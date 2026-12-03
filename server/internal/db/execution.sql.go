@@ -19,7 +19,7 @@ INSERT INTO notices (
 type CreateNoticeParams struct {
 	ID         string
 	Type       string
-	IssueID    string
+	IssueID    sql.NullString
 	RunID      sql.NullString
 	Body       string
 	InTerminal bool
@@ -132,7 +132,7 @@ func (q *Queries) CreateRunner(ctx context.Context, arg CreateRunnerParams) erro
 }
 
 const getNotice = `-- name: GetNotice :one
-SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at, body, in_terminal, created_at, account_id FROM notices WHERE id = ?
+SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at, body, in_terminal, created_at, account_id, actor_id, project_id FROM notices WHERE id = ?
 `
 
 func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
@@ -150,6 +150,8 @@ func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
 		&i.InTerminal,
 		&i.CreatedAt,
 		&i.AccountID,
+		&i.ActorID,
+		&i.ProjectID,
 	)
 	return i, err
 }

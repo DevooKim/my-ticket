@@ -148,7 +148,7 @@ type Mutation struct {
 type Notice struct {
 	ID         string
 	Type       string
-	IssueID    string
+	IssueID    sql.NullString
 	RunID      sql.NullString
 	ReadAt     sql.NullString
 	ResolvedAt sql.NullString
@@ -157,6 +157,8 @@ type Notice struct {
 	InTerminal bool
 	CreatedAt  sql.NullString
 	AccountID  sql.NullString
+	ActorID    sql.NullString
+	ProjectID  sql.NullString
 }
 
 type Project struct {
