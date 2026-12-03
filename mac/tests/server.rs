@@ -331,3 +331,43 @@ fn a_deleted_project_leaves_the_mac() {
     drop(sync);
     let _ = std::fs::remove_file(path);
 }
+
+/// The finish steps a phone sets reach the Mac's run settings row (SPEC §6.4
+/// 0.4.0): approve, no finish, and an old device's finish mode as it reads now.
+#[test]
+fn run_settings_reach_the_mac_as_finish_steps() {
+    let env = need_server!();
+    let path = temp_db("steps");
+    let engine = Shared::new(Engine::open(&path).unwrap());
+    let (sync, rx) = start(&env, &engine);
+    wait_event(&rx, |e| *e == SyncEvent::Online(true));
+    let row = |engine: &Shared| {
+        engine
+            .lock()
+            .view()
+            .live("run_settings")
+            .find(|r| text(r, "project_id") == env.project)
+            .cloned()
+    };
+    for (patch, approve, deploy) in [
+        (
+            json!({"approve": false, "deploy_cmd": "make deploy"}),
+            false,
+            Value::from("make deploy"),
+        ),
+        (json!({"finish": "review"}), true, Value::Null),
+    ] {
+        let result = phone(
+            &env,
+            "run_setting.set",
+            json!({"project_id": env.project, "patch": patch}),
+        );
+        assert_eq!(result["ok"], true, "{result}");
+        wait_until("run settings on the Mac", Duration::from_secs(5), || {
+            row(&engine).is_some_and(|r| r["approve"] == approve && r["deploy_cmd"] == deploy)
+        });
+        assert!(row(&engine).unwrap().get("finish").is_none());
+    }
+    drop(sync);
+    let _ = std::fs::remove_file(path);
+}

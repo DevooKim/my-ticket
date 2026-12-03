@@ -777,35 +777,40 @@ impl Root {
                         }),
                     ));
                 let focused = self.rework.read(cx).focus_handle(cx).is_focused(window);
-                actions.child(row).when(self.reworking, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(field(&self.rework, focused))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_end()
-                                    .gap(px(8.))
-                                    .child(button("rework-cancel", "취소", Tone::Outline).on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.reworking = false;
-                                            cx.notify();
-                                        }),
-                                    ))
-                                    .child(
-                                        button("rework-send", "수정 요청", Tone::Primary).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                let body = this.rework.read(cx).text();
-                                                this.send_rework(body, cx);
-                                            }),
+                actions
+                    .when_some(item.approve_line.clone(), |d, line| {
+                        d.child(div().text_size(px(theme::META)).child(line))
+                    })
+                    .child(row)
+                    .when(self.reworking, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(field(&self.rework, focused))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .gap(px(8.))
+                                        .child(
+                                            button("rework-cancel", "취소", Tone::Outline)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.reworking = false;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            button("rework-send", "수정 요청", Tone::Primary)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let body = this.rework.read(cx).text();
+                                                    this.send_rework(body, cx);
+                                                })),
                                         ),
-                                    ),
-                            ),
-                    )
-                })
+                                ),
+                        )
+                    })
             }
             "failed" => {
                 let run = item.run.as_ref().map(|r| text(r, "id").to_string());

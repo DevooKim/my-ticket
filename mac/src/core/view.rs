@@ -155,6 +155,126 @@ pub struct InboxItem {
     pub project: Option<Value>,
     pub run: Option<Value>,
     pub bot: Option<Value>,
+    /// What 승인 sets off, for a review request (SPEC §10.6).
+    pub approve_line: Option<String>,
+}
+
+/// What happens when a run waiting for review is approved. The server's
+/// internal/steps and the web's finish-steps.ts say the same by the same rules.
+#[derive(Clone, Debug, Default)]
+pub struct Approval {
+    /// A sub-issue merging back into its parent's branch.
+    pub into_parent: bool,
+    /// Merged on GitHub; `pr_number` is 0 until the pull request is open.
+    pub pull_request: bool,
+    pub pr_number: i64,
+    pub squash: bool,
+    pub base: String,
+    /// A scope `deploy` bot merges a local run by itself.
+    pub bot_merges: bool,
+    /// The runner tests first: a run without approval whose checks failed.
+    pub test: bool,
+    pub push: bool,
+    pub deploy: bool,
+}
+
+/// The object particle after a number as Korean reads it: 을 after 일, 삼,
+/// 육, 칠, 팔, 영, 십, 를 after 이, 사, 오, 구.
+fn object_particle(n: i64) -> &'static str {
+    if matches!(n % 10, 2 | 4 | 5 | 9) {
+        "를"
+    } else {
+        "을"
+    }
+}
+
+impl Approval {
+    /// "승인하면 main에 머지하고 배포합니다".
+    pub fn line(&self) -> String {
+        if self.into_parent {
+            return "승인하면 상위 이슈의 브랜치에 머지합니다".to_string();
+        }
+        let merge = if self.squash {
+            "스쿼시 머지"
+        } else {
+            "머지"
+        };
+        let mut verbs = vec![];
+        if self.test {
+            verbs.push("테스트".to_string());
+        }
+        verbs.push(match (self.pull_request, self.pr_number) {
+            (true, n) if n > 0 => format!("PR #{n}{} {merge}", object_particle(n)),
+            (true, _) => format!("PR을 {merge}"),
+            _ if self.base.is_empty() => format!("기본 브랜치에 {merge}"),
+            _ => format!("{}에 {merge}", self.base),
+        });
+        if self.push && !self.pull_request {
+            verbs.push("push".to_string());
+        }
+        if self.deploy {
+            verbs.push("배포".to_string());
+        }
+        let last = verbs.len() - 1;
+        let chain: String = verbs
+            .iter()
+            .enumerate()
+            .map(|(i, verb)| {
+                let end = if i == last {
+                    "합니다"
+                } else if i + 1 == last && verbs.len() > 2 {
+                    "한 뒤 "
+                } else {
+                    "하고 "
+                };
+                format!("{verb}{end}")
+            })
+            .collect();
+        let who = if self.bot_merges { "봇이 " } else { "" };
+        format!("승인하면 {who}{chain}")
+    }
+}
+
+/// What approving a run of the rows does. The run settings are the
+/// account's own, the bot owner's when the reader owns the bot; for another's
+/// bot only the merge is told.
+pub fn approval_of(rows: &Rows, run: &Value) -> Option<Approval> {
+    let issue = rows.live_get("issues", text(run, "issue_id"))?;
+    let project = rows.live_get("projects", text(issue, "project_id"))?;
+    let base = text(run, "base_branch").trim();
+    let default = text(project, "default_branch").trim();
+    let mut a = Approval {
+        base: if base.is_empty() { default } else { base }.to_string(),
+        squash: text(project, "merge_method") == "squash",
+        ..Approval::default()
+    };
+    if issue.get("parent_id").is_some_and(|p| !p.is_null()) && !base.is_empty() && base != default {
+        a.into_parent = true;
+        return Some(a);
+    }
+    a.pull_request =
+        text(project, "merge_via") == "github" && !text(project, "github_repo").trim().is_empty();
+    a.pr_number = run.get("pr_number").and_then(Value::as_i64).unwrap_or(0);
+    let Some(bot) = rows.live_get("bots", text(run, "bot_id")) else {
+        return Some(a);
+    };
+    let settings = rows
+        .live("run_settings")
+        .find(|r| text(r, "project_id") == text(project, "id"));
+    let field = |f: &str| settings.map(|r| text(r, f).trim()).unwrap_or("");
+    let approve = settings
+        .and_then(|r| r.get("approve"))
+        .and_then(Value::as_bool)
+        != Some(false);
+    let deploy_bot = text(bot, "scope") == "deploy";
+    a.bot_merges = deploy_bot && !a.pull_request;
+    a.test = !approve && !deploy_bot && !field("test_cmd").is_empty();
+    a.push = settings
+        .and_then(|r| r.get("push_after_merge"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    a.deploy = !field("deploy_cmd").is_empty();
+    Some(a)
 }
 
 impl InboxItem {
@@ -274,6 +394,11 @@ pub fn inbox_items(rows: &Rows) -> Vec<InboxItem> {
                 .as_ref()
                 .and_then(|r| rows.get("actors", text(r, "bot_id")))
                 .cloned();
+            let approve_line = run
+                .as_ref()
+                .filter(|_| text(notice, "type") == "review")
+                .and_then(|r| approval_of(rows, r))
+                .map(|a| a.line());
             Some(InboxItem {
                 key: issue_number(rows, &issue),
                 project: rows.get("projects", text(&issue, "project_id")).cloned(),
@@ -281,6 +406,7 @@ pub fn inbox_items(rows: &Rows) -> Vec<InboxItem> {
                 issue,
                 run,
                 bot,
+                approve_line,
             })
         })
         .collect();
@@ -844,5 +970,129 @@ mod tests {
             describe_activity(&rows, rows.get("activities", "a9").unwrap()),
             "설명을 고침"
         );
+    }
+
+    // The same cases as the server's internal/steps and the web's finish-steps.test.ts (SPEC §10.6).
+    #[test]
+    fn approval_lines() {
+        let local = |f: fn(&mut Approval)| {
+            let mut a = Approval {
+                base: "main".into(),
+                ..Approval::default()
+            };
+            f(&mut a);
+            a.line()
+        };
+        let pr = |n: i64, f: fn(&mut Approval)| {
+            let mut a = Approval {
+                pull_request: true,
+                pr_number: n,
+                ..Approval::default()
+            };
+            f(&mut a);
+            a.line()
+        };
+        for (got, want) in [
+            (local(|_| {}), "승인하면 main에 머지합니다"),
+            (
+                local(|a| a.deploy = true),
+                "승인하면 main에 머지하고 배포합니다",
+            ),
+            (
+                local(|a| {
+                    a.push = true;
+                    a.deploy = true
+                }),
+                "승인하면 main에 머지하고 push한 뒤 배포합니다",
+            ),
+            (
+                local(|a| {
+                    a.base = "trunk".into();
+                    a.squash = true
+                }),
+                "승인하면 trunk에 스쿼시 머지합니다",
+            ),
+            (
+                pr(18, |a| a.squash = true),
+                "승인하면 PR #18을 스쿼시 머지합니다",
+            ),
+            (
+                pr(12, |a| a.deploy = true),
+                "승인하면 PR #12를 머지하고 배포합니다",
+            ),
+            (pr(0, |_| {}), "승인하면 PR을 머지합니다"),
+            (pr(3, |a| a.push = true), "승인하면 PR #3을 머지합니다"),
+            (
+                local(|a| {
+                    a.into_parent = true;
+                    a.deploy = true
+                }),
+                "승인하면 상위 이슈의 브랜치에 머지합니다",
+            ),
+            (
+                local(|a| {
+                    a.bot_merges = true;
+                    a.deploy = true
+                }),
+                "승인하면 봇이 main에 머지하고 배포합니다",
+            ),
+            (
+                pr(7, |a| a.test = true),
+                "승인하면 테스트하고 PR #7을 머지합니다",
+            ),
+            (
+                pr(9, |a| {
+                    a.test = true;
+                    a.deploy = true
+                }),
+                "승인하면 테스트하고 PR #9를 머지한 뒤 배포합니다",
+            ),
+            (pr(10, |_| {}), "승인하면 PR #10을 머지합니다"),
+        ] {
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn approval_of_reads_the_rows() {
+        let rows = Rows::from_snapshot(&json!({
+            "projects": [{"id": "p1", "default_branch": "main", "merge_via": "local", "merge_method": "squash"},
+                {"id": "p2", "default_branch": "main", "merge_via": "github", "github_repo": "acme/web", "merge_method": "merge"}],
+            "run_settings": [{"id": "s1", "project_id": "p1", "approve": true, "deploy_cmd": "make deploy", "push_after_merge": true},
+                {"id": "s2", "project_id": "p2", "approve": false, "test_cmd": "make test"}],
+            "bots": [{"actor_id": "b1", "scope": "commit"}, {"actor_id": "b2", "scope": "deploy"}],
+            "issues": [{"id": "i1", "project_id": "p1"}, {"id": "i2", "project_id": "p1", "parent_id": "i1"},
+                {"id": "i3", "project_id": "p2"}, {"id": "i4", "project_id": "p2", "parent_id": "i3"}]
+        }));
+        let line = |run: Value| approval_of(&rows, &run).map(|a| a.line());
+        for (run, want) in [
+            (
+                json!({"issue_id": "i1", "bot_id": "b1", "base_branch": "main"}),
+                "승인하면 main에 스쿼시 머지하고 push한 뒤 배포합니다",
+            ),
+            (
+                json!({"issue_id": "i2", "bot_id": "b1", "base_branch": "mt/web-1"}),
+                "승인하면 상위 이슈의 브랜치에 머지합니다",
+            ),
+            (
+                json!({"issue_id": "i3", "bot_id": "b1", "base_branch": "main", "pr_number": 18}),
+                "승인하면 테스트하고 PR #18을 머지합니다",
+            ),
+            (
+                json!({"issue_id": "i4", "bot_id": "b2", "base_branch": "main"}),
+                "승인하면 PR을 머지합니다",
+            ),
+            (
+                json!({"issue_id": "i1", "bot_id": "b2", "base_branch": "main"}),
+                "승인하면 봇이 main에 스쿼시 머지하고 push한 뒤 배포합니다",
+            ),
+            (
+                json!({"issue_id": "i1", "bot_id": "theirs", "base_branch": "main"}),
+                "승인하면 main에 스쿼시 머지합니다",
+            ),
+        ] {
+            assert_eq!(line(run).as_deref(), Some(want));
+        }
+        assert_eq!(line(json!({"issue_id": "gone"})), None);
     }
 }
