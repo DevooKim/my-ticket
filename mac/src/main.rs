@@ -261,6 +261,7 @@ fn start_runner(
             log: dir.join("runner.log"),
             pid_file: dir.join("runner.pid"),
             launchd_label: label,
+            recheck: Duration::from_secs(10),
         };
         eprintln!(
             "[mt] runner plan mt={:?} config={} state={}",

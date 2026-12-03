@@ -74,6 +74,8 @@ pub struct Plan {
     pub log: PathBuf,
     pub pid_file: PathBuf,
     pub launchd_label: String,
+    /// How often launchd and runner.toml are looked at again.
+    pub recheck: Duration,
 }
 
 impl Plan {
@@ -201,32 +203,33 @@ fn supervise(
     while !stop.load(Ordering::SeqCst) {
         if launchd(&plan.launchd_label) {
             report(Status::Launchd);
-            sleep_unless(stop, Duration::from_secs(10));
+            sleep_unless(stop, plan.recheck);
             continue;
         }
         let Some(mt) = plan.mt.as_deref() else {
             report(Status::NoBinary);
-            sleep_unless(stop, Duration::from_secs(10));
+            sleep_unless(stop, plan.recheck);
             continue;
         };
         if !plan.dirs.registered() {
             report(Status::NotRegistered);
-            sleep_unless(stop, Duration::from_secs(10));
+            sleep_unless(stop, plan.recheck);
             continue;
         }
         let started = Instant::now();
         let exit = match spawn(&plan, mt) {
             Ok(mut child) => {
                 report(Status::Running { pid: child.id() });
-                let exit = watch(&mut child, stop, launchd, &plan.launchd_label);
+                let exit = watch(&mut child, stop, launchd, &plan);
                 let _ = fs::remove_file(&plan.pid_file);
-                exit
+                match exit {
+                    // Ended on purpose: the app quits, or launchd took over.
+                    None => continue,
+                    Some(exit) => exit,
+                }
             }
             Err(err) => err.to_string(),
         };
-        if stop.load(Ordering::SeqCst) {
-            break;
-        }
         wait = next_wait(wait, started.elapsed());
         report(Status::Waiting {
             exit,
@@ -255,28 +258,29 @@ fn spawn(plan: &Plan, mt: &Path) -> std::io::Result<Child> {
     Ok(child)
 }
 
-/// Waits for the child to exit, for the app to quit, or for a launchd job to appear.
+/// Waits for the child to exit (its status), or ends it when the app quits or
+/// a launchd job appears (None).
 fn watch(
     child: &mut Child,
     stop: &AtomicBool,
     launchd: &dyn Fn(&str) -> bool,
-    label: &str,
-) -> String {
+    plan: &Plan,
+) -> Option<String> {
     let mut checked = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.to_string(),
+            Ok(Some(status)) => return Some(status.to_string()),
             Ok(None) => {}
-            Err(err) => return err.to_string(),
+            Err(err) => return Some(err.to_string()),
         }
         if stop.load(Ordering::SeqCst)
-            || (checked.elapsed() > Duration::from_secs(10) && {
+            || (checked.elapsed() > plan.recheck && {
                 checked = Instant::now();
-                launchd(label)
+                launchd(&plan.launchd_label)
             })
         {
             terminate(child);
-            return "stopped".into();
+            return None;
         }
         thread::sleep(Duration::from_millis(200));
     }
@@ -419,6 +423,7 @@ mod tests {
             log: "/l".into(),
             pid_file: "/pid".into(),
             launchd_label: LAUNCHD_LABEL.into(),
+            recheck: Duration::from_secs(10),
         };
         let cmd = plan.command(Path::new("/bin/mt"));
         let envs: Vec<(String, Option<String>)> = cmd
@@ -489,6 +494,7 @@ mod tests {
             log: dir.join("runner.log"),
             pid_file: dir.join("runner.pid"),
             launchd_label: "test.none".into(),
+            recheck: Duration::from_millis(200),
         }
     }
 
@@ -564,6 +570,25 @@ mod tests {
         );
         wait_for(&statuses, |s| *s == Status::Launchd);
         assert!(!plan.pid_file.exists(), "nothing started");
+
+        // The job is turned off: the app's runner starts. It is turned on again: it ends.
+        loaded.store(false, Ordering::SeqCst);
+        let Status::Running { pid } = wait_for(&statuses, |s| matches!(s, Status::Running { .. }))
+        else {
+            unreachable!()
+        };
+        loaded.store(true, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(10);
+        while alive(pid) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(pid), "never two runners");
+        wait_for(&statuses, |s| *s == Status::Launchd);
+        assert!(!statuses
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| matches!(s, Status::Waiting { .. })));
         sup.stop();
 
         // Not registered: nothing starts either.
