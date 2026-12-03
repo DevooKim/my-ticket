@@ -160,7 +160,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
   const away = runnerAway(run, runner, now)
   const summary = typeof run.error === 'string' && run.error ? run.error : typeof run.summary === 'string' ? run.summary : ''
   const spec = runSpec(run)
-  const lines = open ? linesOf(run, log.events, runner) : []
+  const lines = open && mine ? linesOf(run, log.events, runner) : []
   const label = bot ? String(bot.name) : '봇'
   return <section className="glass-panel run-block" data-state={state}>
     <h3>
