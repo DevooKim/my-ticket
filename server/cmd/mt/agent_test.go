@@ -15,6 +15,7 @@ import (
 
 	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/runner"
+	"my-ticket/server/internal/skill"
 )
 
 func git(t *testing.T, dir string, args ...string) {
@@ -80,11 +81,26 @@ func TestAgentCommands(t *testing.T) {
 		t.Fatalf("outside a worktree: %v", err)
 	}
 	out.Reset()
-	if err := c.run(ctx, []string{"skill"}); err != nil || out.String() != brief.Skill {
-		t.Fatalf("skill: %v %q", err, out.String())
+	if err := c.run(ctx, []string{"skill"}); err != nil || out.String() != skill.Manual {
+		t.Fatalf("skill outside a run: %v %q", err, out.String())
 	}
 
 	t.Chdir(filepath.Join(worktree, "src"))
+	out.Reset()
+	if err := c.run(ctx, []string{"skill"}); err != nil || out.String() != brief.Skill {
+		t.Fatalf("skill in a run: %v %q", err, out.String())
+	}
+	// A run worktree gets the bot's manual even when its run file is gone.
+	if err := os.Remove(filepath.Join(stateDir, "runs", run+".json")); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.run(ctx, []string{"skill"}); err != nil || out.String() != brief.Skill {
+		t.Fatalf("skill in an ended run: %v %q", err, out.String())
+	}
+	if err := state.Save(runner.RunFile{Run: run, Issue: "TEST-1", URL: server.URL, Token: "run-token", Worktree: worktree}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		args    []string
 		request string
@@ -135,6 +151,13 @@ func TestAgentCommands(t *testing.T) {
 		if got != tt.request || !strings.Contains(out.String(), tt.output) {
 			t.Fatalf("%v: request %q output %q", tt.args, got, out.String())
 		}
+	}
+	// The inbox is the person's, so a bot's run refuses it before asking the server.
+	mu.Lock()
+	requests = nil
+	mu.Unlock()
+	if err := c.run(ctx, []string{"inbox"}); err == nil || !strings.Contains(err.Error(), "확인함은 사람의 것") || len(requests) != 0 {
+		t.Fatalf("inbox in a run: %v %q", err, requests)
 	}
 	for _, args := range [][]string{{"approve"}, {"rework", "TEST-2"}, {"rework", "TEST-2", " "}, {"answer", "TEST-2", "a", "b"}} {
 		if err := c.run(ctx, args); err == nil || !strings.Contains(err.Error(), "사용법") {

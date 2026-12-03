@@ -37,6 +37,7 @@ type cli struct {
 	runnerPath string
 	stateDir   string
 	agentsDir  string
+	home       string
 	unitsDir   string
 	goos       string
 	newAdapter func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
@@ -63,6 +64,7 @@ func newCLI() (*cli, error) {
 		configPath: filepath.Join(configDir, "config.toml"),
 		runnerPath: filepath.Join(configDir, "runner.toml"),
 		stateDir:   stateDir,
+		home:       home,
 		agentsDir:  filepath.Join(home, "Library", "LaunchAgents"),
 		unitsDir:   filepath.Join(home, ".config", "systemd", "user"),
 		goos:       runtime.GOOS,
@@ -314,6 +316,9 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	if p[0] == "runner" {
 		return c.runnerCommand(ctx, p, opts, jsonOut)
 	}
+	if p[0] == "skill" {
+		return c.skillCommand(p, opts, jsonOut)
+	}
 	if agentCommands[p[0]] {
 		return c.agent(ctx, p, opts, jsonOut)
 	}
@@ -430,8 +435,15 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		}
 		method = "POST"
 		path = "/api/v1/issues/" + url.PathEscape(p[1]) + "/" + p[0]
-	case len(p) >= 2 && p[0] == "bot" && p[1] == "list":
+	case len(p) >= 2 && p[0] == "bot" && p[1] == "list", len(p) >= 2 && p[0] == "project" && p[1] == "list", p[0] == "inbox":
 		n = 2
+		if p[0] == "inbox" {
+			// The inbox is the person's. A bot in a run reads its own task with mt context.
+			if inRun != "" {
+				return errors.New("확인함은 사람의 것이다. 봇 실행 안에서는 mt context로 할 일을 본다")
+			}
+			n = 1
+		}
 		path = "/api/sync/bootstrap"
 	default:
 		return errors.New("unknown command; run mt --help")
@@ -449,41 +461,8 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		return err
 	}
 	if path == "/api/sync/bootstrap" {
-		var s struct {
-			Rows struct {
-				Bots    []map[string]any `json:"bots"`
-				Actors  []map[string]any `json:"actors"`
-				Runners []map[string]any `json:"runners"`
-				Runs    []map[string]any `json:"runs"`
-			} `json:"rows"`
-		}
-		if err = json.Unmarshal(data, &s); err != nil {
-			return fmt.Errorf("read bots: %w", err)
-		}
-		// An orchestrator may hand sub-issues only to bots on its own runner (SPEC §9).
-		var only any
-		for _, r := range s.Rows.Runs {
-			if inRun != "" && r["id"] == inRun {
-				only = r["runner_id"]
-			}
-		}
-		bots := []map[string]any{}
-		for _, b := range s.Rows.Bots {
-			if b["deleted_at"] != nil || only != nil && b["runner_id"] != only {
-				continue
-			}
-			for _, a := range s.Rows.Actors {
-				if a["id"] == b["actor_id"] && a["deleted_at"] == nil {
-					b["name"] = a["name"]
-					bots = append(bots, b)
-					break
-				}
-			}
-		}
-		offerChoices(bots, s.Rows.Runners)
-		data, err = json.Marshal(bots)
-		if err != nil {
-			return fmt.Errorf("encode bots: %w", err)
+		if data, err = readBootstrap(p[0], data, inRun); err != nil {
+			return err
 		}
 	}
 	if jsonOut {
@@ -503,6 +482,12 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	}[p[0]]; ok {
 		_, err = fmt.Fprintln(c.out, p[1]+" "+text)
 		return err
+	}
+	switch p[0] {
+	case "project":
+		return c.printProjects(data)
+	case "inbox":
+		return c.printInbox(data)
 	}
 	return c.printHuman(data)
 }

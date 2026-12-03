@@ -17,7 +17,7 @@ import (
 
 // agentCommands run inside a run's worktree (SPEC §8.7). Their text is for
 // the agent, so it follows the Korean of the first message.
-var agentCommands = map[string]bool{"context": true, "log": true, "ask": true, "done": true, "fail": true, "skill": true}
+var agentCommands = map[string]bool{"context": true, "log": true, "ask": true, "done": true, "fail": true}
 
 func (c *cli) agent(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
 	allowed := map[string]bool{}
@@ -30,16 +30,12 @@ func (c *cli) agent(ctx context.Context, p []string, opts map[string]string, jso
 		}
 	}
 	usage := map[string]string{
-		"context": "mt context", "skill": "mt skill", "log": `mt log thought|action "글"`,
+		"context": "mt context", "log": `mt log thought|action "글"`,
 		"ask": `mt ask "질문"`, "done": `mt done --summary "요약"`, "fail": `mt fail "이유"`,
 	}[p[0]]
-	want := map[string]int{"context": 1, "skill": 1, "log": 3, "ask": 2, "done": 1, "fail": 2}[p[0]]
+	want := map[string]int{"context": 1, "log": 3, "ask": 2, "done": 1, "fail": 2}[p[0]]
 	if len(p) != want || p[0] == "log" && p[1] != "thought" && p[1] != "action" || p[0] == "done" && strings.TrimSpace(opts["summary"]) == "" {
 		return errors.New("사용법: " + usage)
-	}
-	if p[0] == "skill" {
-		_, err := fmt.Fprint(c.out, brief.Skill)
-		return err
 	}
 	file, err := c.findRun()
 	if err != nil {

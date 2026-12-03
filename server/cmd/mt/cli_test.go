@@ -143,3 +143,74 @@ func TestPasswordLogin(t *testing.T) {
 		t.Fatal("password stored or token missing")
 	}
 }
+
+func TestProjectListAndInbox(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/sync/bootstrap" || r.Header.Get("Authorization") != "Bearer test-token" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"rows":{
+			"projects":[
+				{"id":"p2","key":"LIB","name":"공용 라이브러리","archived_at":"2026-01-02T00:00:00Z","deleted_at":null},
+				{"id":"p1","key":"WEB","name":"웹 앱","archived_at":null,"deleted_at":null},
+				{"id":"p3","key":"OLD","name":"지운 것","archived_at":null,"deleted_at":"2026-01-02T00:00:00Z"}],
+			"issues":[
+				{"id":"i1","project_id":"p1","number":12,"title":"목록 이미지 늦게 뜸","deleted_at":null},
+				{"id":"i2","project_id":"p2","number":3,"title":"날짜 함수","deleted_at":null}],
+			"notices":[
+				{"id":"n1","type":"review","issue_id":"i1","body":"썸네일 320px로 변경. 테스트 통과","in_terminal":false,"created_at":"2026-01-02T10:00:00Z","resolved_at":null,"deleted_at":null},
+				{"id":"n2","type":"question","issue_id":"i2","body":"시간대는?","in_terminal":true,"created_at":"2026-01-03T10:00:00Z","resolved_at":null,"deleted_at":null},
+				{"id":"n3","type":"failed","issue_id":"i2","body":"닫힌 것","in_terminal":false,"created_at":"2026-01-01T10:00:00Z","resolved_at":"2026-01-02T00:00:00Z","deleted_at":null}]}}`)
+	}))
+	defer server.Close()
+	var out, errout bytes.Buffer
+	c := &cli{in: strings.NewReader(""), out: &out, errout: &errout, client: server.Client(), configPath: filepath.Join(t.TempDir(), "config.toml")}
+	ctx := context.Background()
+	if err := c.save(config{URL: server.URL, Token: "test-token"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		args []string
+		text string
+		json string
+	}{
+		{[]string{"project", "list"}, "LIB  공용 라이브러리  [보관됨]\nWEB  웹 앱\n",
+			`[{"archived":true,"key":"LIB","name":"공용 라이브러리"},{"archived":false,"key":"WEB","name":"웹 앱"}]`},
+		{[]string{"inbox"}, "LIB-3  [question]  날짜 함수  (터미널에서만 답할 수 있음)\n  시간대는?\nWEB-12  [review]  목록 이미지 늦게 뜸\n  썸네일 320px로 변경. 테스트 통과\n",
+			`[{"body":"시간대는?","created_at":"2026-01-03T10:00:00Z","in_terminal":true,"issue":"LIB-3","title":"날짜 함수","type":"question"},` +
+				`{"body":"썸네일 320px로 변경. 테스트 통과","created_at":"2026-01-02T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"review"}]`},
+	} {
+		out.Reset()
+		if err := c.run(ctx, tt.args); err != nil || out.String() != tt.text {
+			t.Fatalf("%v: %v %q", tt.args, err, out.String())
+		}
+		out.Reset()
+		if err := c.run(ctx, append(tt.args, "--json")); err != nil {
+			t.Fatal(err)
+		}
+		var got, want any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || json.Unmarshal([]byte(tt.json), &want) != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("%v json: %v %s", tt.args, err, out.String())
+		}
+	}
+	for _, args := range [][]string{{"inbox", "extra"}, {"inbox", "--status", "todo"}, {"project", "list", "--json", "x"}, {"project"}} {
+		if err := c.run(ctx, args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+	// An empty inbox says so instead of printing nothing.
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"rows":{}}`) }))
+	defer empty.Close()
+	if err := c.save(config{URL: empty.URL, Token: "test-token"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.run(ctx, []string{"inbox"}); err != nil || out.String() != "확인함이 비었다\n" {
+		t.Fatalf("empty inbox: %v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.run(ctx, []string{"inbox", "--json"}); err != nil || strings.TrimSpace(out.String()) != "[]" {
+		t.Fatalf("empty inbox json: %v %q", err, out.String())
+	}
+}
