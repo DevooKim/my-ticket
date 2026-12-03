@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, uniform_list, ClickEvent, ClipboardItem, Context,
-    Entity, FocusHandle, Focusable, FontWeight, SharedString, Window,
+    actions, anchored, deferred, div, prelude::*, px, uniform_list, App, ClickEvent, ClipboardItem,
+    Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, ScrollHandle, ScrollStrategy,
+    SharedString, UniformListScrollHandle, Window,
 };
 use mtcore::model::{text, Rows};
 use mtcore::runner::Status as RunnerStatus;
@@ -20,6 +21,31 @@ use crate::widgets::{
     actor_tag, badge, button, disabled, kind_mark, meta, mono, project_dot, section_title,
     status_mark, Tone,
 };
+
+actions!(
+    main_window,
+    [
+        SelectNext,
+        SelectPrevious,
+        CloseDetail,
+        OpenStatus,
+        OpenAssignee
+    ]
+);
+
+/// The web's desktop keys (SPEC §10.4) that have a place in the Mac app. They
+/// are single letters, so not while a text field has the focus.
+pub fn bind_keys(cx: &mut App) {
+    let ctx = Some("Root && !TextInput");
+    cx.bind_keys([
+        KeyBinding::new("c", crate::NewIssue, ctx),
+        KeyBinding::new("j", SelectNext, ctx),
+        KeyBinding::new("k", SelectPrevious, ctx),
+        KeyBinding::new("s", OpenStatus, ctx),
+        KeyBinding::new("a", OpenAssignee, ctx),
+        KeyBinding::new("escape", CloseDetail, ctx),
+    ]);
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Section {
@@ -47,6 +73,8 @@ pub struct Root {
     server: Entity<TextInput>,
     token: Entity<TextInput>,
     focus: FocusHandle,
+    inbox_scroll: ScrollHandle,
+    issues_scroll: UniformListScrollHandle,
 }
 
 impl Root {
@@ -59,25 +87,27 @@ impl Root {
         if let Some(stored) = model.read(cx).server.clone() {
             server.update(cx, |input, cx| input.set_text(&stored, cx));
         }
-        cx.subscribe_in(&answer, window, |this, _, event, _, cx| {
-            if let InputEvent::Submit(body) = event {
-                this.send_answer(body.clone(), cx);
-            }
+        // Esc in a field hands the keys back to the window (J/K, S, A).
+        cx.subscribe_in(&answer, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit(body) => this.send_answer(body.clone(), cx),
+            InputEvent::Cancel => window.focus(&this.focus),
+            InputEvent::Changed => {}
         })
         .detach();
-        cx.subscribe_in(&rework, window, |this, _, event, _, cx| match event {
+        cx.subscribe_in(&rework, window, |this, _, event, window, cx| match event {
             InputEvent::Submit(body) => this.send_rework(body.clone(), cx),
             InputEvent::Cancel => {
                 this.reworking = false;
+                window.focus(&this.focus);
                 cx.notify();
             }
             InputEvent::Changed => {}
         })
         .detach();
-        cx.subscribe_in(&comment, window, |this, _, event, _, cx| {
-            if let InputEvent::Submit(body) = event {
-                this.send_comment(body.clone(), cx);
-            }
+        cx.subscribe_in(&comment, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit(body) => this.send_comment(body.clone(), cx),
+            InputEvent::Cancel => window.focus(&this.focus),
+            InputEvent::Changed => {}
         })
         .detach();
         for input in [&server, &token] {
@@ -89,6 +119,8 @@ impl Root {
             .detach();
         }
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus);
         Self {
             model,
             section: Section::Inbox,
@@ -102,8 +134,84 @@ impl Root {
             comment,
             server,
             token,
-            focus: cx.focus_handle(),
+            focus,
+            inbox_scroll: ScrollHandle::new(),
+            issues_scroll: UniformListScrollHandle::new(),
         }
+    }
+
+    /// J/K: the next or previous row of the list on screen, kept in view.
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let ids: Vec<String> = match self.section {
+            Section::Inbox => self
+                .model
+                .read(cx)
+                .inbox
+                .iter()
+                .map(|i| i.id().to_string())
+                .collect(),
+            Section::Issues => view::issue_list(&self.model.read(cx).rows)
+                .iter()
+                .map(|i| text(i, "id").to_string())
+                .collect(),
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let current = match self.section {
+            Section::Inbox => self.current_item(cx).map(|i| i.id().to_string()),
+            Section::Issues => self.issue.clone(),
+        };
+        let at = current.and_then(|id| ids.iter().position(|i| *i == id));
+        let next = match at {
+            Some(at) => at.saturating_add_signed(by).min(ids.len() - 1),
+            None => 0,
+        };
+        let id = Some(ids[next].clone());
+        match self.section {
+            Section::Inbox => {
+                self.select_notice(id, cx);
+                self.inbox_scroll.scroll_to_item(next);
+            }
+            Section::Issues => {
+                self.select_issue(id, cx);
+                self.issues_scroll.scroll_to_item(next, ScrollStrategy::Top);
+            }
+        }
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(1, cx);
+    }
+
+    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(-1, cx);
+    }
+
+    /// S and A open the pickers of the issue shown in the detail.
+    fn open_picker(&mut self, kind: Picker, cx: &mut Context<Self>) {
+        if self.section == Section::Issues && self.issue.is_some() {
+            self.picker = (self.picker != Some(kind)).then_some(kind);
+            cx.notify();
+        }
+    }
+
+    fn open_status(&mut self, _: &OpenStatus, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(Picker::Status, cx);
+    }
+
+    fn open_assignee(&mut self, _: &OpenAssignee, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(Picker::Assignee, cx);
+    }
+
+    /// Esc closes what is open, the innermost first: a picker, the rework
+    /// field, then the issue in the detail.
+    fn close_detail(&mut self, _: &CloseDetail, _: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.picker.take().is_some() || std::mem::take(&mut self.reworking);
+        if !closed && self.section == Section::Issues {
+            self.select_issue(None, cx);
+        }
+        cx.notify();
     }
 
     pub fn show(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -239,7 +347,13 @@ impl Render for Root {
             .text_color(c(theme::FOREGROUND))
             .text_size(px(theme::BODY))
             .line_height(px(20.))
-            .track_focus(&self.focus);
+            .key_context("Root")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::open_status))
+            .on_action(cx.listener(Self::open_assignee))
+            .on_action(cx.listener(Self::close_detail));
         if model.needs_login {
             return base.child(self.render_login(window, cx)).into_any_element();
         }
@@ -303,7 +417,8 @@ impl Root {
                         theme::MUTED
                     }))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus);
                         this.section = section;
                         this.picker = None;
                         cx.notify();
@@ -512,9 +627,10 @@ impl Root {
                             .text_color(c(theme::MUTED))
                             .child(summary),
                     )
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.select_notice(Some(id.clone()), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus);
+                        this.select_notice(Some(id.clone()), cx)
+                    }))
             })
             .collect();
         div()
@@ -525,6 +641,7 @@ impl Root {
             .child(
                 div()
                     .id("inbox-list")
+                    .track_scroll(&self.inbox_scroll)
                     .w(px(340.))
                     .h_full()
                     .flex_none()
@@ -867,7 +984,8 @@ impl Root {
                         let id = text(issue, "id").to_string();
                         let active = this.issue.as_deref() == Some(id.as_str());
                         issue_row(&list_rows, issue, active).on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
+                            move |this, _: &ClickEvent, window, cx| {
+                                window.focus(&this.focus);
                                 this.select_issue(Some(id.clone()), cx)
                             },
                         ))
@@ -875,6 +993,7 @@ impl Root {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(self.issues_scroll.clone())
         .h_full();
         let detail = selected
             .as_deref()
@@ -1296,6 +1415,41 @@ impl Root {
             }
         }
         cx.notify();
+    }
+}
+
+impl Root {
+    /// Test hooks (`MT_DEBUG_KEYS`): the issue list with nothing open and the
+    /// keys going to the window, the comment field focused, and what the keys did.
+    pub fn debug_show_issues(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.section = Section::Issues;
+        self.select_issue(None, cx);
+        window.focus(&self.focus);
+    }
+
+    pub fn debug_focus_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment.read(cx).focus(window);
+    }
+
+    pub fn debug_keys_state(&self, window: &Window, cx: &App) -> String {
+        let rows = &self.model.read(cx).rows;
+        let at = self.issue.as_ref().and_then(|id| {
+            view::issue_list(rows)
+                .iter()
+                .position(|i| text(i, "id") == id)
+        });
+        let picker = match self.picker {
+            Some(Picker::Status) => "status",
+            Some(Picker::Assignee) => "assignee",
+            None => "none",
+        };
+        let field = self.comment.read(cx).focus_handle(cx).is_focused(window);
+        format!(
+            "issue={} picker={picker} comment={:?}{}",
+            at.map_or("-".to_string(), |at| at.to_string()),
+            self.comment.read(cx).text(),
+            if field { " (field)" } else { "" }
+        )
     }
 }
 

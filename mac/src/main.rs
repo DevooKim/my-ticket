@@ -73,6 +73,7 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         input::bind_keys(cx);
+        ui::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-n", NewIssue, None),
@@ -105,7 +106,7 @@ fn main() {
             .detach();
         }
 
-        debug_hooks(cx, &model, tx.clone());
+        debug_hooks(cx, &model, *main.borrow(), tx.clone());
         if let Some((server, token)) = env("MT_DEBUG_SIGN_IN")
             .as_deref()
             .and_then(|v| v.split_once(' '))
@@ -336,11 +337,19 @@ fn force_draw(cx: &mut App, main: &Rc<RefCell<Option<WindowHandle<Root>>>>) {
 ///   and the panel key, tries the editing keys, then feeds the title through
 ///   the window's input handler, one composed character at a time, and presses
 ///   Enter in the app (no system keys).
+/// - `MT_DEBUG_KEYS=1` (with `MT_DEBUG_QUICK`): first presses the main
+///   window's letter keys, in the list and then in the comment field, and logs
+///   what each did.
 /// - `MT_DEBUG_EXIT_SECS=<n>`: quits after n seconds, as Cmd+Q does.
 /// - `MT_DEBUG_QUIT_FILE=<path>`: quits as Cmd+Q does once the file exists.
 /// - `MT_DEBUG_SIGN_IN="<server> <token>"`: fills the first-run screen and signs in
 ///   (with `MT_SECRETS=memory` so the token stays out of the Keychain).
-fn debug_hooks(cx: &mut App, model: &gpui::Entity<Model>, tx: async_channel::Sender<AppEvent>) {
+fn debug_hooks(
+    cx: &mut App,
+    model: &gpui::Entity<Model>,
+    main: Option<WindowHandle<Root>>,
+    tx: async_channel::Sender<AppEvent>,
+) {
     if let Some(secs) = env("MT_DEBUG_EXIT_SECS").and_then(|v| v.parse::<u64>().ok()) {
         cx.spawn(async move |cx| {
             cx.background_executor()
@@ -374,6 +383,40 @@ fn debug_hooks(cx: &mut App, model: &gpui::Entity<Model>, tx: async_channel::Sen
             if cx.update(|cx| model.read(cx).online).unwrap_or(false) {
                 break;
             }
+        }
+        if let Some(main) = main.filter(|_| env("MT_DEBUG_KEYS").is_some()) {
+            let mut steps = Vec::new();
+            for key in [
+                "issues", "j", "j", "k", "s", "escape", "escape", "j", "comment", "c", "j",
+                "escape", "j",
+            ] {
+                let pressed = cx
+                    .update(|cx| debug_main_key(cx, main, key))
+                    .unwrap_or_default();
+                if pressed.is_empty() {
+                    continue;
+                }
+                let state = cx
+                    .update(|cx| {
+                        main.update(cx, |root, window, cx| root.debug_keys_state(window, cx))
+                    })
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                steps.push(format!("{pressed}{state}"));
+            }
+            let quick = cx
+                .update(|cx| {
+                    cx.windows()
+                        .iter()
+                        .filter(|w| w.downcast::<QuickEntry>().is_some())
+                        .count()
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "[mt] main keys {} | quick windows={quick}",
+                steps.join(", ")
+            );
         }
         // As if another app were in front when the hotkey is pressed.
         let _ = cx.update(|_| platform::deactivate());
@@ -440,4 +483,29 @@ fn debug_keys(cx: &mut App, handle: WindowHandle<QuickEntry>) {
         keys.push(format!("{key}={:?}", title.read(cx).text()));
     }
     eprintln!("[mt] quick entry keys {}", keys.join(" "));
+}
+
+/// Presses one key in the main window (drawn first, so a focused field has
+/// its input handler) and returns the window's state after it. Each key is
+/// its own update, as a real key press is, so the events it emits are handled
+/// before the next one.
+fn debug_main_key(cx: &mut App, handle: WindowHandle<Root>, key: &str) -> String {
+    match key {
+        "issues" => {
+            let _ = handle.update(cx, |root, window, cx| root.debug_show_issues(window, cx));
+            return String::new();
+        }
+        "comment" => {
+            let _ = handle.update(cx, |root, window, cx| root.debug_focus_comment(window, cx));
+            return String::new();
+        }
+        _ => {}
+    }
+    let _ = cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        if let Ok(keystroke) = gpui::Keystroke::parse(key) {
+            window.dispatch_keystroke(keystroke, cx);
+        }
+    });
+    format!("{key}: ")
 }

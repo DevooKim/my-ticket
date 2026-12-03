@@ -172,7 +172,7 @@ def main():
 
         # 4. Start again: catches up, the runner comes back and starts the waiting run,
         #    and the quick entry (the hotkey's window) creates an issue.
-        app, log = launch(tmp, "app2", app_env, {"MT_DEBUG_QUICK": "목록 이미지 늦게 뜸"})
+        app, log = launch(tmp, "app2", app_env, {"MT_DEBUG_QUICK": "목록 이미지 늦게 뜸", "MT_DEBUG_KEYS": "1"})
         apps.append(app)
         pid2 = int(wait("runner running again", lambda: log_has(log, r"runner Running \{ pid: (\d+) \}"))[0].group(1))
         wait("count 1 after restart", lambda: log_has(log, r"menu bar count=1"))
@@ -195,6 +195,15 @@ def main():
                         'cmd-z="목록 이미지" ctrl-e="목록 이미지" alt-shift-left="목록 이미지" backspace="목록 "'), keys
         report.append(f"hotkey over another app: {before.group(0)} -> {shown.group(0)}; {after.group(0)}")
         report.append(f"editing keys in the quick entry: {keys}")
+        # Letter keys work in the window and are typed in a field (MY-75).
+        main_keys = log_has(log, r"main keys (.*)").group(1)
+        assert main_keys == ('j: issue=0 picker=none comment="", j: issue=1 picker=none comment="", '
+                             'k: issue=0 picker=none comment="", s: issue=0 picker=status comment="", '
+                             'escape: issue=0 picker=none comment="", escape: issue=- picker=none comment="", '
+                             'j: issue=0 picker=none comment="", c: issue=0 picker=none comment="c" (field), '
+                             'j: issue=0 picker=none comment="cj" (field), escape: issue=0 picker=none comment="cj", '
+                             'j: issue=1 picker=none comment="" | quick windows=0'), main_keys
+        report.append(f"main window keys: {main_keys}")
         wait("second run running", lambda: any(r["issue_id"] == second and r["state"] == "running" for r in rows(cookie)["runs"]))
         time.sleep(1.5)
         server_rows = rows(cookie)
