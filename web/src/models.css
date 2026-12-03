@@ -5,3 +5,5 @@
 .model-runners { margin-left: auto; flex: none; font-size: 13px; }
 .model-note { font-size: 13px; line-height: 16px; overflow-wrap: anywhere; }
 .model-sources { font-size: 13px; line-height: 16px; border-top: 1px solid var(--hair); margin-top: 2px; }
+.missing-bot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.model-plain { display: grid; gap: 4px; min-width: 0; }

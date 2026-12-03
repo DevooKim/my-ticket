@@ -65,11 +65,12 @@ export function ChoiceField({ kind, ade, model = '', value, onChange, onBlur, bo
   if (kind === 'effort' && !showsEffort(choices, model)) return null
   // Without a list there is nothing to pick from: the person types, and hears why when detection failed.
   if (!choices.reported || !options.length) {
-    return <>
+    const reason = failed[0]?.error
+    return <span className="model-plain">
       <input className="field" aria-label={label} placeholder={placeholder} autoComplete="off" value={value}
         onChange={event => onChange(event.target.value, false)} onBlur={onBlur} onKeyDown={enterToBlur} />
-      {failed.length > 0 && <span className="model-note text-faint">감지 실패{failed[0]?.error ? ` · ${failed[0].error}` : ''}</span>}
-    </>
+      {failed.length > 0 && <span className="model-note text-faint" title={reason}>감지 실패{boxed && reason ? ` · ${reason}` : ''}</span>}
+    </span>
   }
   const listed = kind === 'effort' || value === '' || inList(choices, value)
   return <Picker label={label} className={boxed ? 'field picker-field' : className} selected={value} choices={[{ id: '', label: placeholder }, ...options]}
@@ -95,7 +96,7 @@ export function MissingBots() {
     await store.request('bot.create', { id: uuid7(), name, ade, role: 'worker', scope: 'commit', instructions: '', enabled: true })
     setBusy(false)
   }
-  return <div className="grid gap-2">{missing.map(ade => <div key={ade} className="settings-row">
+  return <div className="grid gap-2">{missing.map(ade => <div key={ade} className="missing-bot">
     <span className="text-muted-foreground">{adeName(ade)} 봇 없음</span>
     <Button type="button" variant="outline" className="mobile-control" disabled={busy} onClick={() => void create(ade)}>봇 만들기</Button>
   </div>)}</div>

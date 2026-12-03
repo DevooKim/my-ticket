@@ -50,7 +50,8 @@ test('an ADE without efforts shows no Effort field', () => {
 test('a failed detection leaves a text field and says it failed', () => {
   const html = fields('claude', '')
   expect(html).toContain('<input')
-  expect(html).toContain('감지 실패 · claude: not found')
+  expect(html).toContain('>감지 실패</span>')
+  expect(html).toContain('title="claude: not found"')
 })
 
 test('before any runner reported, both fields are plain text', () => {
