@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"my-ticket/server/internal/db"
+	mtsync "my-ticket/server/internal/sync"
 )
 
 func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue) error {
@@ -287,6 +288,12 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 	}
 	if err := m.record("issues", id, "put"); err != nil {
 		return err
+	}
+	if moved, ok := values["project_id"].(string); ok && moved != old.ProjectID {
+		// Who sees the issue and its rows changed with its project (SPEC §7.7).
+		if err := mtsync.ResyncMove(m.ctx, m.tx, old.ProjectID, moved); err != nil {
+			return err
+		}
 	}
 	for _, diff := range []struct {
 		field  string

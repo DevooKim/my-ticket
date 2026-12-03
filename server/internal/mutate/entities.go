@@ -12,6 +12,7 @@ import (
 	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/github"
+	mtsync "my-ticket/server/internal/sync"
 )
 
 func editable(kind string) map[string]field {
@@ -69,6 +70,10 @@ func (m *mutation) entity(kind, action string, args object) error {
 		}
 		if err := m.delete(table, id, args); err != nil {
 			return err
+		}
+		if kind == "project" {
+			// The members' devices drop everything in it (SPEC §7.7).
+			return mtsync.ResyncMembers(m.ctx, m.tx, id)
 		}
 		if kind == "comment" {
 			issueID, err := m.commentIssue(id)

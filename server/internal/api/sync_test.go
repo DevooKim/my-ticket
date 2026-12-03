@@ -203,7 +203,6 @@ func TestSyncEntityLifecycle(t *testing.T) {
 		{"comment.delete", map[string]any{"id": comment}, "comments", "delete"},
 		{"setting.set", map[string]any{"key": "max_running", "value": 4}, "settings", "put"},
 		{"issue.delete", map[string]any{"id": issue}, "issues", "delete"},
-		{"project.delete", map[string]any{"id": project}, "projects", "delete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := send(t, router, request(t, tc.name, tc.args))[0]
@@ -232,6 +231,29 @@ func TestSyncEntityLifecycle(t *testing.T) {
 	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
 	if len(snapshot.Rows) != 16 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
 		t.Fatalf("bad bootstrap table set: %v", snapshot.Rows)
+	}
+
+	// Deleting the project changes what its members see: their devices start over (SPEC §7.7).
+	r := send(t, router, request(t, "project.delete", map[string]any{"id": project}))[0]
+	expectOK(t, r)
+	var p mtsync.Page
+	jsonCall(t, router, http.MethodGet, fmt.Sprintf("/api/sync/changes?since=%d", r.Seq-1), nil, &p)
+	if !p.Resync || len(p.Changes) != 0 || p.Seq != r.Seq-1 {
+		t.Fatalf("changes after a project delete: %+v", p)
+	}
+	p = mtsync.Page{}
+	jsonCall(t, router, http.MethodGet, fmt.Sprintf("/api/sync/changes?since=%d", r.Seq), nil, &p)
+	if p.Resync || len(p.Changes) != 0 || p.Seq != r.Seq {
+		t.Fatalf("changes from a cursor past the resync: %+v", p)
+	}
+	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
+	for _, table := range []string{"projects", "project_members", "issues", "comments", "labels", "issue_labels"} {
+		if len(snapshot.Rows[table]) != 0 {
+			t.Fatalf("bootstrap after the project is deleted has %s: %s", table, snapshot.Rows[table])
+		}
+	}
+	if snapshot.Seq < r.Seq || len(snapshot.Rows["actors"]) != 3 || len(snapshot.Rows["settings"]) != 1 {
+		t.Fatalf("bootstrap after the project is deleted: %+v", snapshot)
 	}
 }
 
