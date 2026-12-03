@@ -314,20 +314,29 @@ my-ticket/
 서버는 동기화하는 표의 모든 변경에 순번(`seq`)을 매겨 `changes`에 적는다.
 
 ```
-changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, entity, entity_id, op, row JSON, mutation_id, actor_id, at)
+changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, entity, entity_id, op, row JSON, mutation_id, actor_id, at,
+        project_id, account_id)   -- 범위, 0.2.0
 ```
 
 - `op`은 `put` 또는 `delete`. `row`는 변경 뒤의 행 전체다.
 - 변경과 `changes` 기록은 같은 트랜잭션에서 한다.
 - 변경 기록은 지우지 않는다(v1).
+- **범위**(0.2.0): 기록할 때 행마다 범위 하나를 적는다. 누가 받는지는 보낼 때 지금의 멤버 표로 정한다(§7.6).
+  - 프로젝트 범위(`project_id`): `projects`, `project_members`, `issues`, `labels`, `issue_labels`, `relations`, `comments`, `attachments`, `activities`, `runs`. 이슈에 딸린 행은 그 이슈의 프로젝트다.
+  - 계정 범위(`account_id`): `actors`(사람은 자기, 봇은 주인), `bots`(주인), `runners`(주인), `project_repos`(러너의 주인), `run_settings`, `notices`(받는 계정), `settings`.
+  - 두 이슈의 프로젝트가 다른 `relations` 행은 프로젝트마다 한 줄씩 적는다. 기기는 같은 행을 두 번 받아도 같다(`put`).
+  - 0.2.0으로 올리기 전의 행은 모두 첫 계정의 계정 범위다(§6.4).
+- `actor_id`는 지금처럼 그 변경을 한 사람이나 봇이다. 범위와 상관없다.
 
 ### 7.2 받기
 
 | 요청 | 응답 |
 |---|---|
-| `GET /api/sync/bootstrap` | `{seq, rows: {issues: [...], comments: [...], ...}}` 동기화 표 전체 |
-| `GET /api/sync/changes?since=N&limit=M` | `{changes: [...], seq}` N 뒤의 변경 |
-| `WS /api/sync/ws?since=N` | 먼저 N 뒤의 변경을 보내고, 그 뒤로 새 변경을 바로 보낸다 |
+| `GET /api/sync/bootstrap` | `{seq, rows: {issues: [...], comments: [...], ...}}` 이 계정에게 보이는 행 전체(§7.6) |
+| `GET /api/sync/changes?since=N&limit=M` | `{changes: [...], seq}` N 뒤의 변경 가운데 이 계정에게 보이는 것. 다시 받아야 하면 `{changes: [], seq: N, resync: true}`(§7.7) |
+| `WS /api/sync/ws?since=N` | 먼저 N 뒤의 변경을 보내고, 그 뒤로 새 변경을 바로 보낸다. 이 계정에게 보이는 것만 |
+
+세 요청 모두 요청한 계정(세션, 토큰)의 범위로 거른다. 웹의 세션은 어느 계정인지 밝혀야 하고(§7.4), WebSocket은 헤더를 붙일 수 없어 `?account=<계정 id>`로 밝힌다. 거르는 쪽에서 `seq`는 건너뛴 변경까지 포함한 마지막 순번이다. 그래야 보이지 않는 변경 뒤로 커서가 나아간다.
 
 WebSocket 메시지(서버 → 기기):
 
@@ -338,7 +347,10 @@ WebSocket 메시지(서버 → 기기):
 
 ```json
 {"t":"ping"}
+{"t":"resync"}
 ```
+
+`resync`(0.2.0)는 이 계정의 보이는 범위가 바뀌었다는 뜻이다. 서버는 보낸 뒤 연결을 닫는다. 기기는 §7.7대로 처음 받기를 다시 한다.
 
 서버는 연결이 조용해도 20초마다 `ping`을 보낸다. 브라우저는 프로토콜 ping을 볼 수 없으므로 이 메시지가 웹이 듣는 신호다. 기기는 모르는 `t`를 무시한다. 웹은 45초 동안 아무 메시지도 못 받으면 끊긴 것으로 보고 닫은 뒤 §7.4처럼 다시 붙는다.
 
@@ -358,6 +370,10 @@ POST /api/mutations
 - 같은 칸을 여러 기기가 고치면 서버에 나중에 닿은 것이 이긴다. 요청은 바뀐 칸만 담는다.
 - 댓글, 활동 기록, 실행 기록은 덧붙이기만 하므로 충돌하지 않는다.
 - 요청 이름(v1): `issue.create|update|delete`, `comment.create|update|delete`, `label.*`, `relation.create|delete`, `project.*`, `bot.*`, `notice.read|resolve`, `issue.approve`, `issue.rework`, `run.answer`, `run.retry`(재실행), `run.cancel`, `setting.set`.
+  - 지금 있는 것을 풀어 쓰면: `project.create|update|delete|archive|unarchive|repo.set|repo.remove|repo.trust`, `label.create|update|delete|attach|detach`, `bot.create|update|delete`.
+  - 0.2.0: `account.update`(`{patch: {name}}`, 자기 표시 이름). `label.create`는 `project_id`를 받는다(필수).
+  - 0.3.0: `project.member.add`(`{id, project_id, login}`. `id`는 새 멤버 줄의 id), `project.member.remove`(`{project_id, actor_id}`), `project.leave`(`{id}`), `project.transfer`(`{id, actor_id}`), `run_setting.set`(`{project_id, patch}`. patch는 finish, test_cmd, deploy_cmd, push_after_merge).
+  - 누가 어느 요청을 할 수 있는지는 §13.3이다. 계정, 초대, 비밀번호처럼 동기화하는 표를 바꾸지 않거나 비밀값을 다루는 일은 요청이 아니라 REST다(§13.1).
 - `issue.create`와 `issue.update`는 `blocked_by`(막는 이슈 ID 목록)를 받아 같은 요청 안에서 `blocks` 관계를 만든다. 요청의 다른 칸이 거절되면 관계도 남지 않는다.
 - `project.repo.set`은 `trust`를 받는다. true면 그 요청의 `id`로 러너에 ADE 신뢰 등록을 요청한다(§8.4). 경로가 바뀌면 지난 결과를 지운다. 이미 연결된 저장소는 `project.repo.trust`로 다시 요청한다. 둘 다 사람만 할 수 있다(§13).
 - REST API(`/api/v1/...`)와 `mt` CLI도 같은 처리기를 거친다. 그래서 봇이 바꾼 것도 같은 변경 기록으로 흐른다.
@@ -373,12 +389,63 @@ POST /api/mutations
 - 로그아웃: 같은 브라우저의 다른 탭이 outbox에 넣어 둔 요청까지 IndexedDB에서 세어 보고, 전송 대기가 하나라도 있으면 로그아웃하지 않고 "전송 대기 N개"로 알린다. 로그아웃하면 이 기기의 푸시 구독(서버와 브라우저)을 먼저 해제하고(서버에 알리지 못하면 로그아웃하지 않는다), 세션을 끝낸 뒤 IndexedDB와 최근 연 이슈 목록(localStorage)을 지운다. 서비스 워커의 캐시에는 앱 파일만 있어 따로 지우지 않는다.
 - 실행 기록은 열 때 받아 메모리에 두고, 닫은 기록은 최근 3개만 다시 열기 위해 남긴다.
 
+**계정마다 따로** (0.2.0)
+
+- 한 브라우저가 같은 서버의 계정 여럿에 로그인해 둔다. 기기 안 데이터는 계정마다 따로다. 한 계정의 outbox가 다른 계정으로 가면 안 된다.
+  - IndexedDB 이름은 `my-ticket:<계정 id>`이고 그 안에 표별 행, `lastSeq`, outbox를 둔다.
+  - 로그아웃 표시(`my-ticket:logged-out:<계정 id>`)와 최근 연 이슈(`my-ticket:recent-issues:<계정 id>`)도 계정마다 둔다.
+  - 프로필 목록은 IndexedDB `my-ticket-profiles`의 `profiles`(계정 id, 아이디, 표시 이름, 프로필 이름, 색, last_used_at)에 둔다. 서비스 워커가 푸시 알림에 프로필 이름을 붙일 때 읽어야 해서 `localStorage`가 아니라 IndexedDB다. 프로필 이름의 기본값은 계정의 표시 이름이고 색은 고르지 않으면 차례로 정한다.
+- 탭의 지금 프로필은 `sessionStorage`의 `mt.account`(계정 id)다. 탭마다 다를 수 있다. 새 탭은 `last_used_at`이 가장 최근인 프로필로 연다. 프로필을 고르거나 그 탭을 쓰면 `last_used_at`을 고친다.
+- 세션 쿠키는 계정마다 따로다(`mt_session_<계정 id>`, §13.1). 웹은 모든 `fetch`에 `X-MT-Account: <계정 id>`를 붙이고, 헤더를 붙일 수 없는 WebSocket과 첨부 파일 주소(`<img src>`)에는 `?account=<계정 id>`를 붙인다.
+- 주소에 `?account=<계정 id>`가 있으면(푸시 알림을 눌러 연 탭) 그 탭을 그 프로필로 바꾸고 주소에서 뺀다. 그 계정에 로그인해 있지 않으면 로그인 화면에 그 아이디를 채워 보인다.
+- 로그아웃은 그 탭의 프로필 하나만 한다(전송 대기 확인, 푸시 구독 해제, 세션 끝, 그 계정의 IndexedDB와 최근 연 이슈 지우기는 지금과 같다). 남은 프로필이 있으면 가장 최근에 쓴 프로필로 바꾸고, 없으면 로그인 화면이다.
+- 다른 프로필의 확인할 것 수는 `GET /api/me`(§13.1)를 그 계정으로 불러 얻는다. 탭을 열 때, 앞으로 올 때, 열려 있는 동안 60초마다 읽는다. 다른 프로필은 동기화 연결을 열지 않는다.
+- **0.1.0에서 올린 브라우저**: 옛 IndexedDB `my-ticket`이 있으면 관리자(첫 계정)로 이 브라우저에서 처음 로그인했을 때 그 데이터베이스의 outbox를 첫 계정의 데이터베이스로 옮기고 옛 것을 지운다. 0.1.0에는 사람이 하나뿐이었으므로 옛 데이터는 첫 계정의 것이다. 옛 쿠키(`mt_session`)가 살아 있으면 다시 로그인하지 않아도 그 세션을 첫 계정의 세션으로 쓴다(§13.1). 표의 행은 옮기지 않고 처음 받기를 한다.
+
 ### 7.5 완료 기준
 
 - 이슈 2,000개, 댓글 10,000개에서 앱을 다시 열었을 때 목록이 300ms 안에 보인다(기기 안 데이터 기준).
 - 탭 두 개에서 한쪽이 상태를 바꾸면 다른 쪽에 1초 안에 보인다.
 - 비행기 모드에서 이슈를 만들고 고친 뒤 다시 연결하면 서버에 그대로 반영된다.
 - 같은 요청을 두 번 보내도 한 번만 적용된다.
+
+### 7.6 보이는 범위 (0.2.0)
+
+처음 받기, 변경 받기, WebSocket, REST(`/api/v1`), `mt`, MCP가 모두 같은 범위를 쓴다. 범위 밖의 행은 없는 것처럼 다룬다(`… not found`). 0.2.0에서는 프로젝트의 멤버가 소유자뿐이므로 범위는 "내 것"과 같다. 그래도 거르는 규칙은 처음부터 멤버 표로 만든다. 그래야 0.3.0에서 규칙을 다시 만들지 않는다.
+
+"내 프로젝트"는 내가 멤버인(멤버 줄이 지워지지 않은) 프로젝트다. 봇이나 실행 토큰으로 부르면 그 봇의 주인이 "나"다.
+
+| 표 | 누구에게 보이는가 |
+|---|---|
+| `actors` | 나, 내 봇, 내 프로젝트의 멤버와 멤버였던 계정(쓴 글에 이름이 보여야 한다), 그 계정들의 봇. 다른 계정의 봇은 `actors` 행(이름, 종류, 주인)만 보인다 |
+| `bots` | 봇 주인만. 지시문, 러너, 모델은 주인만 본다 |
+| `projects`, `project_members` | 내 프로젝트 |
+| `run_settings` | 그 계정만 (0.3.0) |
+| `project_repos` | 그 러너의 주인만. 경로는 그 사람 기기의 것이다 |
+| `issues`, `labels`, `issue_labels`, `comments`, `attachments`, `activities` | 내 프로젝트 |
+| `relations` | 두 이슈 가운데 하나라도 내 프로젝트에 있으면. 보이지 않는 이슈와의 관계는 화면에서 빠진다 |
+| `runs` | 내 프로젝트. 봇 주인이 아니면 id, issue_id, bot_id, attempt, state, summary, pr_number, pr_url, pr_state, checks, created_at, started_at, ended_at, deleted_at만 싣고 나머지(runner_id, tool, ade, model, effort, branch, base_branch, terminal, error, feedback)는 `null`로 보낸다(0.3.0에서 생기는 경우) |
+| `run_events` | 봇 주인만. `GET /api/runs/{id}/events`와 WebSocket의 `watch`도 같다. 기록에 그 사람 기기의 경로와 출력이 들어 있다 |
+| `notices` | 받는 계정만 |
+| `runners` | 주인만 |
+| `settings` | 그 계정만 |
+| 첨부 파일(`/api/attachments/{id}/file`) | 그 이슈가 내 프로젝트에 있을 때 |
+
+- `runs`의 칸을 줄이는 일은 보낼 때 한다. 변경 기록의 `row`에는 행 전체가 있기 때문이다.
+- 관리자도 이 규칙을 따른다. 관리자가 더 보는 것은 계정 목록뿐이다(§13.1).
+
+### 7.7 다시 받기 (0.2.0)
+
+보이는 범위가 바뀌면 그 계정의 기기는 처음 받기를 다시 한다. 이 규모에서는 무엇이 보이고 안 보이게 됐는지 골라 보내는 것보다 단순하다.
+
+- 서버는 범위가 바뀐 계정마다 `accounts.resync_seq`를 그 쓰기의 순번으로 적고, 그 계정의 WebSocket에 `{"t":"resync"}`를 보낸 뒤 닫는다. 끊겨 있던 기기는 다음 `since`가 `resync_seq`보다 작으므로 `resync: true`를 받는다(WebSocket이면 `resync`를 보내고 닫는다).
+- 기기는 outbox는 두고 표의 행과 `lastSeq`를 지운 뒤 처음 받기를 하고 다시 붙는다. 그다음 outbox를 보낸다. 더 볼 수 없게 된 이슈에 대한 요청은 서버가 거절한다.
+- 범위가 바뀌는 일:
+  - 멤버 추가(0.3.0): 그 프로젝트의 모든 멤버(새 멤버는 프로젝트를, 기존 멤버는 새 멤버의 이름과 봇을 받아야 한다).
+  - 멤버를 내보내거나 나감(0.3.0): 나간 계정. 남은 멤버는 바뀌지 않는다(나간 사람도 "멤버였던 계정"으로 보인다).
+  - 프로젝트 삭제(`project.delete`): 그 프로젝트의 모든 멤버.
+  - 이슈를 다른 프로젝트로 옮김: 두 프로젝트의 멤버가 다르면, 한쪽에만 있는 계정.
+- Mac 앱도 `resync`와 `resync: true`를 같은 뜻으로 처리한다(기기 안 SQLite의 행을 비우고 처음 받기).
 
 ## 8. 봇 실행
 
