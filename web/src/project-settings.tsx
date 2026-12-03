@@ -124,7 +124,7 @@ export function ProjectList({ requested = false }: { requested?: boolean }) {
   const active = projects.filter(project => project.archived_at == null)
   const archived = projects.filter(project => project.archived_at != null)
   return <div className="settings-stack">
-    <SetupList className="max-md:hidden" />
+    <SetupList className="set-desktop" />
     <AreaHead title="프로젝트"><NewProject requested={requested} /></AreaHead>
     <Group>
       {active.map(project => <ProjectRow key={project.id} project={project} paths={repoPath(repos, project.id)} />)}
@@ -326,7 +326,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   const own = (...keys: string[]) => JSON.stringify(keys.map(key => project[key] ?? null))
   const repoKey = JSON.stringify(runners.map(runner => [runner.id, repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)?.path ?? null]))
   return <div className="settings-stack">
-    <nav aria-label="위치" className="set-crumb max-md:hidden"><Link to="/settings/projects">프로젝트</Link><ChevronRight /><span>{project.name}</span></nav>
+    <nav aria-label="위치" className="set-crumb set-desktop"><Link to="/settings/projects">프로젝트</Link><ChevronRight /><span>{project.name}</span></nav>
     <GeneralGroup key={own('name', 'key', 'color')} project={project} />
     <RepoGroup key={repoKey} project={project} runners={runners} repos={repos} />
     <FinishGroup key={own('finish', 'test_cmd', 'deploy_cmd')} project={project} />

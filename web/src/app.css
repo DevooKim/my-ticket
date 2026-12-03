@@ -142,7 +142,7 @@ select.field option { background: var(--background); }
 .set-link:hover { background: var(--glass-state); }
 .set-link[data-done] { color: var(--muted-foreground); }
 .set-grow { display: grid; flex: 1 1 0; gap: 2px; min-width: 0; text-align: left; }
-.set-sub { color: var(--muted-foreground); font-size: 13px; line-height: 16px; overflow-wrap: anywhere; }
+.set-sub { color: var(--muted-foreground); font-size: 13px; line-height: 16px; overflow-wrap: anywhere; word-break: keep-all; }
 .set-sub[data-failed] { color: var(--status-ask); }
 .set-value { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 13px; white-space: nowrap; }
 .set-path { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--muted-foreground); font: 400 13px/16px var(--font-mono); }
@@ -184,6 +184,11 @@ select.field option { background: var(--background); }
 .set-menu-item[data-destructive] { color: var(--destructive); }
 .set-menu-sep { height: 1px; margin: 4px 0; background: var(--hair); }
 @media (width < 768px) {
+  .set-desktop { display: none; }
+  /* The phone header already names the area; only its action stays. */
+  .set-head { justify-content: end; }
+  .set-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .set-head:has(> h2:only-child) { display: none; }
   .set-wrap { flex-wrap: wrap; }
   .settings-layout { display: block; }
   .set-fields { grid-template-columns: minmax(0, 1fr); }
