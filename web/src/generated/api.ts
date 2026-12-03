@@ -659,8 +659,15 @@ export interface components {
         Issue: {
             description?: string;
             key: string;
+            run?: components["schemas"]["IssueRun"];
             status: string;
             title: string;
+        };
+        IssueRun: {
+            error?: string;
+            question?: string;
+            state: string;
+            summary?: string;
         };
         MutationBatchBody: {
             /**
