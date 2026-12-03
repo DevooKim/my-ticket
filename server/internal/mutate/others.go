@@ -2,6 +2,7 @@ package mutate
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"my-ticket/server/internal/access"
@@ -9,14 +10,101 @@ import (
 )
 
 // A bot works on its owner's machine with broad rights, so only its owner's
-// actions start it (SPEC §8.2, §13.5). Until issues.run_by (MY-91) records
-// who allowed a start, these checks keep other members from starting or
-// stopping someone else's bot.
+// actions start it (SPEC §8.2 "봇 주인의 행동으로만", §13.5). issues.run_by
+// keeps the account that allowed the start; the start rule reads it, so a
+// later recheck (a blocker done, a runner back, a bot switched on) starts
+// only what the bot's owner allowed.
+
+// requester is the account a write acts for: the requester, or the owner of
+// the bot a runner or agent write acts as.
+func (m *mutation) requester() (string, error) {
+	if m.account != "" {
+		return m.account, nil
+	}
+	return access.Account(m.ctx, m.tx, m.actor)
+}
+
+// botOwner is the owner of the bot an actor is, or "" for a person.
+func (m *mutation) botOwner(actor sql.NullString) (string, error) {
+	if !actor.Valid {
+		return "", nil
+	}
+	var owner sql.NullString
+	err := m.tx.QueryRowContext(m.ctx, `SELECT owner_id FROM actors WHERE id = ? AND kind = 'bot'`, actor.String).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read bot owner: %w", err)
+	}
+	return owner.String, nil
+}
+
+// runBy sets or clears issues.run_by for an issue.create or issue.update
+// (SPEC §8.2). The bot's owner allows a start by leaving their own bot on a
+// todo issue: sending status todo (the "실행" button sends it again) or
+// assigning their bot to a todo issue. Anyone else who changes what the bot
+// reads or how it runs takes the allowance back. The owner's other edits
+// leave it as it is.
+func (m *mutation) runBy(values map[string]any, old *db.Issue) error {
+	requester, err := m.requester()
+	if err != nil {
+		return err
+	}
+	var before db.Issue
+	if old != nil {
+		before = *old
+	}
+	assignee := patchedString(values, "assignee_id", before.AssigneeID)
+	status := before.Status
+	if value, ok := values["status"].(string); ok {
+		status = value
+	}
+	if old == nil && status == "" {
+		status = "backlog"
+	}
+	owner, err := m.botOwner(assignee)
+	if err != nil {
+		return err
+	}
+	sent := old == nil || values["status"] == "todo"
+	if _, ok := values["assignee_id"].(string); ok {
+		sent = true
+	}
+	if owner != "" && owner == requester && status == "todo" && sent {
+		values["run_by"] = requester
+		return nil
+	}
+	if old == nil || !old.RunBy.Valid {
+		return nil
+	}
+	moved := assignee != old.AssigneeID
+	if moved || (owner != requester && m.editsRun(values, old)) {
+		values["run_by"] = nil
+	}
+	return nil
+}
+
+// editsRun reports whether an update changes what the bot reads or how it
+// runs: the title, description and status it starts from, and the model
+// and effort chosen for it (SPEC §8.2).
+func (m *mutation) editsRun(values map[string]any, old *db.Issue) bool {
+	for field, before := range map[string]sql.NullString{
+		"title": stringValue(old.Title), "description": stringValue(old.Description), "status": stringValue(old.Status),
+		"assign_model": old.AssignModel, "assign_effort": old.AssignEffort,
+	} {
+		if _, ok := values[field]; ok && patchedString(values, field, before) != before {
+			return true
+		}
+	}
+	return false
+}
 
 // othersRun guards an issue's open runs against an issue.update from someone
 // other than the bot's owner: only the bot's owner and the project's owner
 // stop a run by changing the assignee or shelving the issue (§13.3), and an
-// edit of what the bot reads cancels a run its runner has not taken yet.
+// edit that takes back the start allowance cancels a run its runner has not
+// taken yet (§8.2). A run the runner took goes on.
 func (m *mutation) othersRun(old *db.Issue, values map[string]any) error {
 	rows, err := m.tx.QueryContext(m.ctx, `SELECT r.id, r.state = 'queued' OR (r.state = 'starting' AND r.runner_id IS NULL), a.owner_id
 		FROM runs r JOIN actors a ON a.id = r.bot_id WHERE r.issue_id = ? AND r.`+openRun+` ORDER BY r.id`, old.ID)
@@ -44,12 +132,7 @@ func (m *mutation) othersRun(old *db.Issue, values map[string]any) error {
 	status, _ := values["status"].(string)
 	stops := patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID ||
 		(status != old.Status && (status == "backlog" || status == "canceled"))
-	edits := false
-	for field, before := range map[string]string{"title": old.Title, "description": old.Description, "status": old.Status} {
-		if value, ok := values[field].(string); ok && value != before {
-			edits = true
-		}
-	}
+	edits := m.editsRun(values, old)
 	for _, run := range runs {
 		if run.person.String == m.account {
 			continue
@@ -76,13 +159,26 @@ func (m *mutation) othersRun(old *db.Issue, values map[string]any) error {
 	return nil
 }
 
-// starter is the account whose bots a write may start: the requester, or
-// the owner of the bot a runner or agent write acts as.
-func (m *mutation) starter() (string, error) {
-	if m.account != "" {
-		return m.account, nil
+// allowRun records that the requester, the bot's owner, started the next
+// attempt of an issue (run.retry, issue.rework, approval; SPEC §8.2).
+func (m *mutation) allowRun(issue string) error {
+	requester, err := m.requester()
+	if err != nil {
+		return err
 	}
-	return access.Account(m.ctx, m.tx, m.actor)
+	var runBy sql.NullString
+	var owner sql.NullString
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT i.run_by, a.owner_id FROM issues i LEFT JOIN actors a ON a.id = i.assignee_id AND a.kind = 'bot'
+		WHERE i.id = ?`, issue).Scan(&runBy, &owner); err != nil {
+		return fmt.Errorf("read start allowance: %w", err)
+	}
+	if !owner.Valid || owner.String != requester || runBy.String == requester {
+		return nil
+	}
+	if err := m.update("issues", issue, map[string]any{"run_by": requester}); err != nil {
+		return err
+	}
+	return m.record("issues", issue, "put")
 }
 
 // botReviewer keeps the reviewer of a bot's issue with the bot's owner

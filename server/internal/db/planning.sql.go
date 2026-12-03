@@ -392,7 +392,7 @@ func (q *Queries) GetComment(ctx context.Context, id string) (Comment, error) {
 }
 
 const getIssue = `-- name: GetIssue :one
-SELECT id, project_id, number, title, description, status, priority, assignee_id, assign_model, assign_effort, reviewer_id, parent_id, created_by, created_at, completed_at, deleted_at FROM issues WHERE id = ?
+SELECT id, project_id, number, title, description, status, priority, assignee_id, assign_model, assign_effort, reviewer_id, parent_id, created_by, created_at, completed_at, deleted_at, run_by FROM issues WHERE id = ?
 `
 
 func (q *Queries) GetIssue(ctx context.Context, id string) (Issue, error) {
@@ -415,6 +415,7 @@ func (q *Queries) GetIssue(ctx context.Context, id string) (Issue, error) {
 		&i.CreatedAt,
 		&i.CompletedAt,
 		&i.DeletedAt,
+		&i.RunBy,
 	)
 	return i, err
 }

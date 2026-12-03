@@ -388,6 +388,10 @@ func crossMutations(t *testing.T) []crossMutation {
 		{name: "issue.update", args: func(them, me *party) map[string]any {
 			return map[string]any{"id": them.issue, "patch": map[string]any{"title": "바꿈"}}
 		}},
+		// Who allowed a start is the server's to write (SPEC §8.2).
+		{name: "issue.update", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": them.issue, "patch": map[string]any{"run_by": me.id}}
+		}},
 		{name: "issue.update", seen: true, args: func(them, me *party) map[string]any {
 			return map[string]any{"id": me.other, "patch": map[string]any{"assignee_id": them.bot, "status": "todo"}}
 		}},

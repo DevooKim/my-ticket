@@ -15,8 +15,9 @@ const openRun = `deleted_at IS NULL AND state NOT IN ('succeeded', 'failed', 'ca
 const startableIssue = `i.status = 'todo' AND ` + runnableIssue
 
 // runnableIssue is the start rule without the status: a rework or retry run
-// may wait in the queue while its issue is in progress.
-const runnableIssue = `i.deleted_at IS NULL
+// may wait in the queue while its issue is in progress. The bot's owner must
+// have allowed the start (SPEC §8.2 rule 6).
+const runnableIssue = `i.deleted_at IS NULL AND i.run_by = a.owner_id
 	AND b.deleted_at IS NULL AND b.enabled AND a.deleted_at IS NULL AND a.kind = 'bot'
 	AND p.deleted_at IS NULL
 	AND (b.runner_id IS NULL OR EXISTS (SELECT 1 FROM runners rn WHERE rn.id = b.runner_id AND rn.owner_id = a.owner_id))
@@ -58,16 +59,6 @@ const lastFailed = `EXISTS (SELECT 1 FROM runs lr WHERE lr.issue_id = i.id AND l
 	AND lr.attempt = (SELECT MAX(attempt) FROM runs WHERE issue_id = i.id AND deleted_at IS NULL))`
 
 func (m *mutation) schedule(filter string, args ...any) error {
-	// Only the bots of whoever made this write start (SPEC §8.2), until
-	// issues.run_by keeps who allowed each start (MY-91).
-	starter, err := m.starter()
-	if err != nil {
-		return err
-	}
-	if starter != "" {
-		filter = "(" + filter + ") AND a.owner_id = ?"
-		args = append(args, starter)
-	}
 	ids, err := m.ids(`SELECT i.id FROM issues i `+issueBotJoin+` WHERE `+startableIssue+`
 		AND NOT EXISTS (SELECT 1 FROM runs WHERE issue_id = i.id AND `+openRun+`) AND NOT `+lastFailed+`
 		AND (`+filter+`) ORDER BY i.created_at, i.id`, args...)

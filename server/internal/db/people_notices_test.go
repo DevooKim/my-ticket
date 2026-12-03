@@ -25,6 +25,7 @@ func TestUpgradePreserves020Notices(t *testing.T) {
 	// Rewind to before migration 00024 so notices has the pre-0.3.0 schema.
 	for _, query := range []string{
 		`DELETE FROM goose_db_version WHERE version_id >= 24`,
+		`ALTER TABLE issues DROP COLUMN run_by`, // 00025
 		`DROP TABLE notices`,
 		`CREATE TABLE notices (
 			id TEXT PRIMARY KEY NOT NULL,

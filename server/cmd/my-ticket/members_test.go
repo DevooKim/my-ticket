@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"my-ticket/server/internal/mutate"
 )
 
 // sharedProject is a project A owns and B is a member of (SPEC §13.3). Each
@@ -562,34 +565,133 @@ func TestAddingAMemberRevealsOnlyTheLogin(t *testing.T) {
 	}
 }
 
-// Until issues.run_by (MY-91), another member's actions do not start
-// anything on a bot owner's machine (SPEC §13.5).
-func TestOtherMembersDoNotRunOnMyMachine(t *testing.T) {
+// A bot starts only when its owner allowed it (issues.run_by, SPEC §8.2
+// rule 6, §13.5). After another member's write, nothing the owner does to
+// other rows starts it: a blocker done, a relation removed, the bot switched
+// on, the runner back (MY-89's paths 3 and 7). The owner's "실행" does. The
+// owner's allowance holds whoever finishes the blocker.
+func TestOnlyTheBotOwnerStartsItsBot(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
-	s := f.share(a, b)
-
-	// B setting A's bot's issue to todo starts nothing; A doing it does.
-	issue := newID(t)
-	f.must(a, "issue.create", map[string]any{"id": issue, "project_id": s.id, "title": "A의 봇, 아직", "assignee_id": a.bot})
-	f.must(b, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"status": "todo"}})
-	time.Sleep(200 * time.Millisecond)
-	if n := f.countRuns(issue); n != 0 {
-		t.Fatalf("B's todo started %d runs of A's bot", n)
+	c := f.invited("C", "CCC")
+	project := newID(t)
+	f.must(a, "project.create", map[string]any{"id": project, "name": "함께", "key": "RUN", "color": "blue"})
+	for _, p := range []*party{b, c} {
+		f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": project, "login": p.login})
 	}
-	f.must(a, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"status": "backlog"}})
-	f.must(a, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"status": "todo"}})
+	f.must(c, "project.repo.set", map[string]any{"id": newID(t), "project_id": project, "runner_id": c.machine.id, "path": gitRepo(t)})
+	f.must(c, "setting.set", map[string]any{"key": "max_running", "value": 10})
+	stop := f.startMachine(c.machine, []string{"claude"}, nil)
+
+	create := func(p *party, title string, fields map[string]any) string {
+		t.Helper()
+		id := newID(t)
+		args := map[string]any{"id": id, "project_id": project, "title": title}
+		for k, v := range fields {
+			args[k] = v
+		}
+		f.must(p, "issue.create", args)
+		return id
+	}
+	update := func(p *party, issue string, patch map[string]any) {
+		t.Helper()
+		f.must(p, "issue.update", map[string]any{"id": issue, "patch": patch})
+	}
+	runBy := func(issue string) string {
+		return f.column(`SELECT run_by FROM issues WHERE id = ?`, issue)
+	}
+	idle := func(issue, after string) {
+		t.Helper()
+		time.Sleep(150 * time.Millisecond)
+		if n := f.countRuns(issue); n != 0 {
+			t.Fatalf("after %s, C's bot has %d runs", after, n)
+		}
+	}
+	blocks := func(blocker, issue string) string {
+		t.Helper()
+		id := newID(t)
+		f.must(c, "relation.create", map[string]any{"id": id, "issue_id": blocker, "other_id": issue, "type": "blocks"})
+		return id
+	}
+
+	// Path 3: A moves C's bot's issue to todo. Nothing C does elsewhere starts it.
+	first, second := create(c, "선행 1", nil), create(c, "선행 2", nil)
+	issue := create(c, "C의 봇", map[string]any{"assignee_id": c.bot})
+	blocks(first, issue)
+	relation := blocks(second, issue)
+	update(a, issue, map[string]any{"status": "todo"})
+	if got := runBy(issue); got != "" {
+		t.Fatalf("A's todo left run_by %q", got)
+	}
+	update(c, first, map[string]any{"status": "done"})
+	idle(issue, "C finished a blocker")
+	f.must(c, "relation.delete", map[string]any{"id": relation})
+	idle(issue, "C removed the last blocker")
+	f.must(c, "bot.update", map[string]any{"id": c.bot, "patch": map[string]any{"enabled": false}})
+	f.must(c, "bot.update", map[string]any{"id": c.bot, "patch": map[string]any{"enabled": true}})
+	idle(issue, "C switched the bot back on")
+	update(c, issue, map[string]any{"priority": 2})
+	idle(issue, "C changed the priority")
+	stop()
+	stop = f.startMachine(c.machine, []string{"claude"}, nil)
+	idle(issue, "C's runner came back")
+	// "실행" sends todo again.
+	update(c, issue, map[string]any{"status": "todo"})
+	if got := runBy(issue); got != c.id {
+		t.Fatalf("C's 실행 left run_by %q", got)
+	}
 	f.waitState(issue, "running")
 
-	// A run that waits for a slot is dropped when B edits what the bot reads.
-	f.must(a, "setting.set", map[string]any{"key": "max_running", "value": 2})
-	queued := newID(t)
-	f.must(a, "issue.create", map[string]any{"id": queued, "project_id": s.id, "title": "A의 봇, 대기", "status": "todo", "assignee_id": a.bot})
-	if run := f.run(queued); run.State != "queued" {
-		t.Fatalf("A's third run is %s, want queued", run.State)
+	// Path 7: A choosing the effort for C's bot takes the allowance back too.
+	blocker := create(c, "선행 3", nil)
+	chosen := create(c, "effort", map[string]any{"assignee_id": c.bot, "status": "todo", "blocked_by": []string{blocker}})
+	if got := runBy(chosen); got != c.id {
+		t.Fatalf("C's own todo has run_by %q", got)
 	}
-	f.must(b, "issue.update", map[string]any{"id": queued, "patch": map[string]any{"description": "B가 고친 설명"}})
-	if run := f.run(queued); run.State != "canceled" {
-		t.Errorf("A's queued run after B's edit is %s", run.State)
+	update(a, chosen, map[string]any{"assign_effort": "high"})
+	if got := runBy(chosen); got != "" {
+		t.Fatalf("A's effort left run_by %q", got)
+	}
+	update(c, blocker, map[string]any{"status": "done"})
+	idle(chosen, "C finished the blocker after A's effort")
+	update(c, chosen, map[string]any{"status": "todo"})
+	if run := f.waitState(chosen, "running"); run.Effort.String != "high" {
+		t.Fatalf("C's run has effort %q", run.Effort.String)
+	}
+
+	// C's allowance holds: B finishing the blocker starts C's issue.
+	blocker = create(b, "B의 선행", nil)
+	allowed := create(c, "허락됨", map[string]any{"assignee_id": c.bot, "status": "todo", "blocked_by": []string{blocker}})
+	idle(allowed, "C's todo behind a blocker")
+	update(b, blocker, map[string]any{"status": "done"})
+	f.waitState(allowed, "running")
+
+	// A run its runner has not taken is dropped when A edits what the bot
+	// reads; the runner coming back does not start it again.
+	stop()
+	queued := create(c, "대기", map[string]any{"assignee_id": c.bot, "status": "todo"})
+	if run := f.run(queued); run.State != "queued" {
+		t.Fatalf("C's run without C's runner is %s", run.State)
+	}
+	update(a, queued, map[string]any{"description": "A가 고친 설명"})
+	if run := f.run(queued); run.State != "canceled" || runBy(queued) != "" {
+		t.Fatalf("C's queued run after A's edit is %s, run_by %q", run.State, runBy(queued))
+	}
+	f.startMachine(c.machine, []string{"claude"}, nil)
+	time.Sleep(150 * time.Millisecond)
+	if n, run := f.countRuns(queued), f.run(queued); n != 1 || run.State != "canceled" {
+		t.Fatalf("C's runner back: %d runs, last %s", n, run.State)
+	}
+	update(c, queued, map[string]any{"status": "todo"})
+	f.waitState(queued, "running")
+
+	// Nobody else sets it, and a client cannot name it.
+	for _, p := range []*party{a, b} {
+		if got := f.try(p, "issue.create", map[string]any{"id": newID(t), "project_id": project, "title": "직접", "run_by": c.id}); got == "" {
+			t.Errorf("%s naming run_by on create was taken", p.name)
+		}
+		if got := f.try(p, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"run_by": p.id}}); got == "" {
+			t.Errorf("%s naming run_by on update was taken", p.name)
+		}
 	}
 }
 
@@ -711,6 +813,7 @@ func TestMembersByNameOverREST(t *testing.T) {
 	create := func(p *party, assignee string) (int, string) {
 		return f.send(p, viaPerson, http.MethodPost, "/api/v1/issues", map[string]any{"project_id": s.key, "title": "이름으로", "assignee_id": assignee})
 	}
+	made := map[string]string{}
 	for _, x := range []struct {
 		p              *party
 		assignee, want string
@@ -720,6 +823,41 @@ func TestMembersByNameOverREST(t *testing.T) {
 		if status != http.StatusOK || json.Unmarshal([]byte(out), &issue) != nil || issue["assignee_id"] != x.want {
 			t.Errorf("%s assigning %s: %d %s", x.p.name, x.assignee, status, out)
 		}
+		made[x.want], _ = issue["id"].(string)
+	}
+	// A person's login lists that person's issues and their bots'; a bot name only that bot's (SPEC §8.7).
+	listed := func(p *party, assignee string) []string {
+		t.Helper()
+		var rows []map[string]any
+		f.call(http.MethodGet, "/api/v1/issues?project=SHR&assignee="+assignee, p.person, nil, &rows)
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row["id"].(string))
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
+	for _, x := range []struct {
+		p        *party
+		assignee string
+		want     []string
+	}{
+		{a, b.login, sorted(made[b.id], made[b.bot], s.botIssueB)},
+		{a, "claude-opus", sorted(made[a.bot], s.botIssueA)},
+		{b, "claude-opus", sorted(made[b.bot], s.botIssueB)},
+		{b, b.id, sorted(made[b.id], made[b.bot], s.botIssueB)},
+		{b, a.bot, sorted(made[a.bot], s.botIssueA)},
+	} {
+		if got := listed(x.p, x.assignee); !slices.Equal(got, x.want) {
+			t.Errorf("%s listing assignee %s: %v, want %v", x.p.name, x.assignee, got, x.want)
+		}
+	}
+	mcpA := f.mcpSession(a)
+	out, isErr := callTool(t, mcpA, "list_issues", map[string]any{"project": "SHR", "assignee": b.login})
+	mcpA.Close()
+	if isErr || !strings.Contains(out, made[b.bot]) || !strings.Contains(out, made[b.id]) || strings.Contains(out, made[a.bot]) {
+		t.Errorf("MCP list_issues for B's login: %s", out)
 	}
 	// C's login is not in the project: the same answer as nobody's.
 	status, out := create(a, c.login)
@@ -739,5 +877,95 @@ func TestMembersByNameOverREST(t *testing.T) {
 	}
 	if out, isErr := callTool(t, session, "list_projects", map[string]any{}); isErr || !strings.Contains(out, s.key) || strings.Contains(out, a.key) {
 		t.Errorf("MCP list_projects for B: %s", out)
+	}
+}
+
+// An orchestrator gives sub-issues to its owner's bots only, and when
+// another member took back the start of one it waits on, it hears why the
+// sub-issue does not move (SPEC §8.2, §9).
+func TestOrchestratorHearsWhenAMemberTookTheStartBack(t *testing.T) {
+	f := &ownershipFixture{runnerFixture: newRunnerFixture(t, "review")}
+	f.setRepo(reviewRepoPath(t))
+	a := &party{name: "A", id: mutate.SeedActorID, person: f.human}
+	b := f.invited("B", "BBB")
+	f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": f.project, "login": b.login})
+	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 1})
+	f.startRunner([]string{"claude"}, nil)
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	address := orch.Terminal.String
+	token := f.runToken(orch.ID)
+	// It hands sub-issues to its owner's bots only (SPEC §9): B's bot is not
+	// in what mt bot list reads, and naming it is refused.
+	var boot struct {
+		Rows map[string][]map[string]any `json:"rows"`
+	}
+	f.call(http.MethodGet, "/api/sync/bootstrap", token, nil, &boot)
+	var bots []string
+	for _, bot := range boot.Rows["bots"] {
+		bots = append(bots, bot["actor_id"].(string))
+	}
+	if !slices.Contains(bots, seedBot) || slices.Contains(bots, b.bot) {
+		t.Fatalf("the bots the orchestrator reads: %v", bots)
+	}
+	var refused map[string]any
+	f.call(http.MethodPost, "/api/v1/issues", token, map[string]any{"project_id": "TEST", "parent_id": "TEST-1", "title": "B의 봇에게",
+		"status": "todo", "assignee_id": b.bot}, &refused, http.StatusBadRequest)
+	if refused["detail"] != "assignee must be a member or your bot" {
+		t.Fatalf("assigning B's bot: %v", refused)
+	}
+	// The orchestrator holds the only slot, so its sub-issue waits in the queue.
+	child := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+	if got := f.run(child).State; got != "queued" {
+		t.Fatalf("child %s", got)
+	}
+	f.must(b, "issue.update", map[string]any{"id": child, "patch": map[string]any{"description": "B가 덧붙인 설명"}})
+	if got := f.run(child).State; got != "canceled" {
+		t.Fatalf("child's queued run after B's edit is %s", got)
+	}
+	f.endTurn(address)
+	want := "\n- TEST-2 봇 주인이 시작해야 함\n"
+	eventually(t, func() bool {
+		return slices.ContainsFunc(f.terminal(address).Delivered, func(s string) bool {
+			return strings.HasPrefix(s, "하위 이슈가 스스로 진행되지 않는다.") && strings.Contains(s, want)
+		})
+	}, func() string { return fmt.Sprintf("no stall news with %q: %q", want, f.terminal(address).Delivered) })
+}
+
+// The first message names who wrote each piece of the issue (SPEC §8.7):
+// the author under the title, the others who changed the description, and
+// each comment's writer. A description edit leaves who, not what.
+func TestFirstMessageNamesWhoWroteWhat(t *testing.T) {
+	f, a, b := newOwnershipFixture(t)
+	s := f.share(a, b)
+	c := f.invited("C", "CCC")
+	f.must(a, "project.member.add", map[string]any{"id": newID(t), "project_id": s.id, "login": c.login})
+	issue := newID(t)
+	f.must(b, "issue.create", map[string]any{"id": issue, "project_id": s.id, "title": "B가 쓴 일", "description": "처음 설명"})
+	f.must(b, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"description": "B가 고친 설명"}})
+	f.must(c, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"description": "C가 고친 설명"}})
+	f.must(b, "comment.create", map[string]any{"id": newID(t), "issue_id": issue, "body": "B의 댓글"})
+	if status, r := f.apply(a, viaBot, "comment.create", map[string]any{"id": newID(t), "issue_id": issue, "body": "봇의 댓글"}); status != http.StatusOK || !r.OK {
+		t.Fatalf("bot comment: %d %+v", status, r)
+	}
+	if got := f.column(`SELECT group_concat(actor_id || ' ' || COALESCE(from_value, '-') || ' ' || COALESCE(to_value, '-'), ', ')
+		FROM (SELECT actor_id, from_value, to_value FROM activities WHERE issue_id = ? AND type = 'description' ORDER BY created_at)`, issue); got != b.id+" - -, "+c.id+" - -" {
+		t.Fatalf("description activities: %s", got)
+	}
+	f.must(a, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"assignee_id": a.bot, "status": "todo"}})
+	run := f.waitState(issue, "running")
+	var message string
+	for _, term := range a.machine.tool.Terminals() {
+		if term.Job.Run == run.ID {
+			message = term.Job.Message
+		}
+	}
+	lines := strings.Split(message, "\n")
+	if len(lines) < 4 || lines[0] != s.key+"-"+f.column(`SELECT number FROM issues WHERE id = ?`, issue)+" B가 쓴 일" ||
+		lines[1] != "작성: 민지 (@b-login) · 설명 고침: 민지 (@c-login)" || lines[3] != "C가 고친 설명" {
+		t.Fatalf("first message:\n%s", message)
+	}
+	if !strings.Contains(message, "## 댓글\n- 민지 (@b-login): B의 댓글\n- claude-opus (봇): 봇의 댓글\n") {
+		t.Fatalf("comments in the first message:\n%s", message)
 	}
 }

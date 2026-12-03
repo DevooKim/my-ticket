@@ -166,6 +166,10 @@ func (m *mutation) review(action string, args object) error {
 			return rejected("only the human can approve a merge into the base branch")
 		}
 	}
+	// The reviewer is the bot's owner: what follows is theirs (SPEC §8.2).
+	if err := m.allowRun(id); err != nil {
+		return err
+	}
 	if action == "approve" {
 		var pull bool
 		var number sql.NullInt64
@@ -262,6 +266,9 @@ func (m *mutation) retry(id string) error {
 		}
 	default:
 		return rejected("issue is not open")
+	}
+	if err := m.allowRun(issue.ID); err != nil {
+		return err
 	}
 	queued, err := m.requeue(issue.ID, nil)
 	if err != nil {

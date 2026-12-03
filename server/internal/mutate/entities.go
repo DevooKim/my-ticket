@@ -231,6 +231,9 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		if err := m.prepareIssue(id, values, nil); err != nil {
 			return err
 		}
+		if err := m.runBy(values, nil); err != nil {
+			return err
+		}
 	case "project":
 		if err := requireFields(values, "name", "key", "color"); err != nil {
 			return err
@@ -313,6 +316,9 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 			return err
 		}
 		if err := m.othersRun(&old, values); err != nil {
+			return err
+		}
+		if err := m.runBy(values, &old); err != nil {
 			return err
 		}
 		// Blockers go in first, as on create, and fall with the rest of the

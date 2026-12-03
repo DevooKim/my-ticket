@@ -123,6 +123,7 @@ type Issue struct {
 	CreatedAt    string
 	CompletedAt  sql.NullString
 	DeletedAt    sql.NullString
+	RunBy        sql.NullString
 }
 
 type IssueLabel struct {

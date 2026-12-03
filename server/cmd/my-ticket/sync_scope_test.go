@@ -37,6 +37,7 @@ func (f *ownershipFixture) writeSecrets(p *party) []string {
 	f.must(p, "account.update", map[string]any{"name": texts[0]})
 	f.must(p, "project.update", map[string]any{"id": p.project, "patch": map[string]any{"name": texts[1]}})
 	f.must(p, "issue.update", map[string]any{"id": p.issue, "patch": map[string]any{"title": texts[2]}})
+	// The edit also leaves a description activity, which names who and not what (SPEC §8.7).
 	f.must(p, "issue.update", map[string]any{"id": p.other, "patch": map[string]any{"description": texts[3]}})
 	f.must(p, "comment.create", map[string]any{"id": newID(f.t), "issue_id": p.issue, "body": texts[4]})
 	f.must(p, "label.update", map[string]any{"id": p.label, "patch": map[string]any{"name": texts[5]}})
@@ -47,6 +48,16 @@ func (f *ownershipFixture) writeSecrets(p *party) []string {
 		runProject = f.shared.id
 	}
 	f.must(p, "run_setting.set", map[string]any{"project_id": runProject, "patch": map[string]any{"test_cmd": texts[7]}})
+	// Rows of 0.3.0 the scope must also keep: a description activity, and the
+	// issue p's bot works on, which p allowed to start (issues.run_by).
+	var described, allowed bool
+	if err := f.conn.QueryRowContext(f.t.Context(), `SELECT EXISTS (SELECT 1 FROM activities WHERE issue_id = ? AND type = 'description'
+		AND from_value IS NULL AND to_value IS NULL), EXISTS (SELECT 1 FROM issues WHERE run_by = ? AND project_id = ?)`, p.other, p.id, p.project).Scan(&described, &allowed); err != nil {
+		f.t.Fatal(err)
+	}
+	if !described || !allowed {
+		f.t.Fatalf("%s's rows: description activity %v, issue with run_by %v", p.name, described, allowed)
+	}
 	return texts
 }
 

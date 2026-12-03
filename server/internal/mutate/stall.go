@@ -55,7 +55,7 @@ type stuckChild struct {
 func (m *mutation) stuckChildren(issue string) (stuck []stuckChild, open int, moving bool, err error) {
 	rows, err := m.tx.QueryContext(m.ctx, `SELECT p.key || '-' || COALESCE(c.number, '…'), c.status, rv.kind,
 		COALESCE(a.kind, ''), COALESCE(b.enabled AND b.deleted_at IS NULL AND a.deleted_at IS NULL, 0),
-		COALESCE(lr.state, ''), (SELECT COUNT(*) FROM run_asks k WHERE k.run_id = lr.id AND k.answer_id IS NULL),
+		COALESCE(c.run_by = a.owner_id, 0), COALESCE(lr.state, ''), (SELECT COUNT(*) FROM run_asks k WHERE k.run_id = lr.id AND k.answer_id IS NULL),
 		COALESCE((SELECT group_concat(bp.key || '-' || bl.number, ', ') FROM relations rel JOIN issues bl ON bl.id = rel.issue_id
 			JOIN projects bp ON bp.id = bl.project_id WHERE rel.other_id = c.id AND rel.type = 'blocks' AND rel.deleted_at IS NULL
 			AND bl.deleted_at IS NULL AND bl.status <> 'done'), '')
@@ -69,9 +69,9 @@ func (m *mutation) stuckChildren(issue string) (stuck []stuckChild, open int, mo
 	defer rows.Close()
 	for rows.Next() {
 		var key, status, reviewer, assignee, run, blockers string
-		var enabled bool
+		var enabled, allowed bool
 		var asks int
-		if err := rows.Scan(&key, &status, &reviewer, &assignee, &enabled, &run, &asks, &blockers); err != nil {
+		if err := rows.Scan(&key, &status, &reviewer, &assignee, &enabled, &allowed, &run, &asks, &blockers); err != nil {
 			return nil, 0, false, fmt.Errorf("scan sub-issue: %w", err)
 		}
 		open++
@@ -117,6 +117,9 @@ func (m *mutation) stuckChildren(issue string) (stuck []stuckChild, open int, mo
 				c.reason = "담당 봇 꺼짐"
 			case status != "todo":
 				c.reason = "실행 취소됨"
+			case !allowed:
+				// Another member's edit took the start back (SPEC §8.2).
+				c.reason = "봇 주인이 시작해야 함"
 			case blockers != "":
 				c.reason = "선행 이슈 " + blockers
 			case run == "":
