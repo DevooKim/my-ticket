@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::model::{text, Rows};
+use crate::model::{setting, text, Rows};
 use crate::view::{inbox_items, kind_label, InboxItem};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,10 +50,7 @@ impl Notifier {
 
 /// `push_review`, `push_question`, `push_failed`: unset means on.
 fn kind_on(rows: &Rows, kind: &str) -> bool {
-    match rows
-        .get("settings", &format!("push_{kind}"))
-        .and_then(|s| s.get("value"))
-    {
+    match setting(rows, &format!("push_{kind}")).and_then(|s| s.get("value")) {
         Some(Value::Bool(on)) => *on,
         Some(Value::String(s)) => s != "false",
         _ => true,
@@ -160,7 +157,7 @@ mod tests {
         // Switched off in settings.
         let fail =
             json!({"id": "n3", "type": "failed", "issue_id": "i", "body": "저장소 경로 없음"});
-        let off = json!([{"key": "push_failed", "value": "false"}]);
+        let off = json!([{"id": "s1", "key": "push_failed", "value": "false"}]);
         assert!(n.update_ready(&rows(json!([fail]), off)).is_empty());
     }
 }

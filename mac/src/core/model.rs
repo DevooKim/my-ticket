@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-pub const TABLES: [&str; 15] = [
+pub const TABLES: [&str; 16] = [
     "actors",
     "bots",
     "projects",
+    "project_members",
     "project_repos",
     "issues",
     "labels",
@@ -38,14 +39,19 @@ pub fn table_name(name: &str) -> Option<&'static str> {
     TABLES.iter().copied().find(|t| *t == name)
 }
 
-/// Bootstrap rows are keyed by `id`, except tables keyed by another column.
+/// Bootstrap rows are keyed by `id`, except bots, keyed by their actor.
+/// Settings are keyed by `id` since 0.2.0, one row per account and key.
 pub fn row_id(table: &str, row: &Value) -> Option<String> {
     let field = match table {
         "bots" => "actor_id",
-        "settings" => "key",
         _ => "id",
     };
     row.get(field).and_then(Value::as_str).map(str::to_string)
+}
+
+/// The live row of a setting, found by its key.
+pub fn setting<'a>(rows: &'a Rows, key: &str) -> Option<&'a Value> {
+    rows.live("settings").find(|row| text(row, "key") == key)
 }
 
 pub fn live(row: &Value) -> bool {
@@ -232,12 +238,30 @@ fn with(row: &Value, field: &str, value: Value) -> Value {
 /// What the screen shows: server rows with the outbox applied in order (SPEC §7.4).
 pub fn replay(base: &Rows, pending: &[Pending]) -> Rows {
     let mut rows = base.clone();
-    for Pending { name, args, at, .. } in pending {
+    for Pending {
+        id: request,
+        name,
+        args,
+        at,
+        ..
+    } in pending
+    {
         let name = name.as_str();
         if name == "setting.set" {
             if let Some(key) = args.get("key").and_then(Value::as_str) {
                 let value = args.get("value").cloned().unwrap_or(Value::Null);
-                rows.put("settings", key.into(), json!({"key": key, "value": value}));
+                // The server names a new setting's row; an existing one is found by key.
+                let existing = setting(&rows, key).cloned();
+                let id = existing
+                    .as_ref()
+                    .and_then(|row| row_id("settings", row))
+                    .unwrap_or_else(|| request.clone());
+                let mut row = existing.unwrap_or_else(|| json!({"id": id, "key": key}));
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("value".into(), value);
+                    map.insert("deleted_at".into(), Value::Null);
+                }
+                rows.put("settings", id, row);
             }
             continue;
         }
@@ -479,7 +503,7 @@ mod tests {
                 {"id": "n3", "type": "question", "issue_id": "i1", "run_id": "r1", "in_terminal": false, "resolved_at": null},
                 {"id": "n4", "type": "failed", "issue_id": "i1", "run_id": "r0", "resolved_at": null}
             ],
-            "settings": [{"key": "max_running", "value": "2"}]
+            "settings": [{"id": "s1", "key": "max_running", "value": "2"}]
         }))
     }
 
@@ -490,8 +514,8 @@ mod tests {
             Some("a")
         );
         assert_eq!(
-            row_id("settings", &json!({"key": "k"})).as_deref(),
-            Some("k")
+            row_id("settings", &json!({"id": "s", "key": "k"})).as_deref(),
+            Some("s")
         );
         assert_eq!(row_id("issues", &json!({"id": "i"})).as_deref(), Some("i"));
         assert_eq!(row_id("issues", &json!({})), None);
@@ -609,9 +633,7 @@ mod tests {
                     "setting.set",
                     json!({"key": "max_running", "value": 3}),
                 )],
-                Box::new(|rows| {
-                    assert_eq!(rows.get("settings", "max_running").unwrap()["value"], 3)
-                }),
+                Box::new(|rows| assert_eq!(rows.get("settings", "s1").unwrap()["value"], 3)),
             ),
         ];
         for (name, list, check) in cases {
