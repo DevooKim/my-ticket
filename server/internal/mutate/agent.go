@@ -18,6 +18,14 @@ type rowsQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+// ownerFinish reads one of a project's finish settings for the run of bot
+// a: the project's value when the bot's owner owns the project, the default
+// for anyone else, so no one's commands run on another member's machine
+// (SPEC §13.5). MY-90 reads the bot owner's run_settings instead.
+func ownerFinish(column, fallback string) string {
+	return "CASE WHEN a.owner_id = p.owner_id THEN p." + column + " ELSE " + fallback + " END"
+}
+
 // LoadBrief reads what the agent of a run is told (SPEC §8.7).
 func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, error) {
 	var b brief.Brief
@@ -25,7 +33,8 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	var parent, feedback, testCmd, deployCmd, branch, base, repo, mergeVia, githubRepo sql.NullString
 	var number sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT r.attempt, r.feedback, i.id, i.number, i.title, i.description, i.status, i.parent_id,
-		i.project_id, p.key, p.finish, p.test_cmd, p.deploy_cmd, p.push_after_merge, r.branch, r.base_branch, p.merge_via, p.github_repo,
+		i.project_id, p.key, `+ownerFinish("finish", "'review'")+`, `+ownerFinish("test_cmd", "NULL")+`, `+ownerFinish("deploy_cmd", "NULL")+`,
+		`+ownerFinish("push_after_merge", "0")+`, r.branch, r.base_branch, p.merge_via, p.github_repo,
 		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
 		EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id), a.name, b.role, b.scope, b.instructions, `+intoParent+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id

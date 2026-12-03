@@ -13,6 +13,7 @@ import (
 )
 
 func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue) error {
+	_, namedReviewer := values["reviewer_id"]
 	if old == nil {
 		if err := requireFields(values, "project_id", "title"); err != nil {
 			return err
@@ -57,6 +58,9 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 		return err
 	}
 	if err := m.validateAssignment(values, old); err != nil {
+		return err
+	}
+	if err := m.botReviewer(values, old, namedReviewer); err != nil {
 		return err
 	}
 	if err := m.checkSameRunner(id, values, old); err != nil {

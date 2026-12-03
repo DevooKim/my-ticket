@@ -173,10 +173,10 @@ const pullRequestIssue = `p.merge_via = 'github' AND COALESCE(p.github_repo, '')
 func (m *mutation) doneState(run string) (string, error) {
 	var finish string
 	var approved, botReviewed, pull bool
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT p.finish, EXISTS (SELECT 1 FROM run_approvals a WHERE a.run_id = r.id),
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT `+ownerFinish("finish", "'review'")+`, EXISTS (SELECT 1 FROM run_approvals ra WHERE ra.run_id = r.id),
 		i.parent_id IS NOT NULL AND rv.kind = 'bot', `+pullRequestIssue+`
 		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
-		JOIN actors rv ON rv.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed, &pull); err != nil {
+		JOIN actors rv ON rv.id = i.reviewer_id JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, run).Scan(&finish, &approved, &botReviewed, &pull); err != nil {
 		return "", fmt.Errorf("read run finish mode: %w", err)
 	}
 	if pull || botReviewed || (finish == "review" && !approved) {

@@ -74,10 +74,10 @@ func (s *Store) ListIssues(ctx context.Context, account string, f IssueFilter) (
 // inScope keeps issue i to the projects of the account given as its argument (SPEC §7.6).
 const inScope = "i.project_id IN (" + access.MemberProjects + ")"
 
-// actorLookup finds an actor the account sees by ID, login or name; the
-// account's own person and bots come first, so a bot name means the
-// account's bot (SPEC §6.2). Its arguments come from lookupArgs.
-const actorLookup = `SELECT a.id FROM actors a WHERE a.deleted_at IS NULL AND (a.id = ? OR a.login = ? OR a.name = ?)
+// actorLookup finds an actor the account sees by ID, a person's login or a
+// bot's name; the account's own person and bots come first, so a bot name
+// means the account's bot (SPEC §6.2, §8.7). Its arguments come from lookupArgs.
+const actorLookup = `SELECT a.id FROM actors a WHERE a.deleted_at IS NULL AND (a.id = ? OR a.login = ? OR (a.kind = 'bot' AND a.name = ?))
 	AND (` + access.AccountOf + ` = ? OR ` + access.AccountOf + ` IN (SELECT o.actor_id FROM project_members o
 		WHERE o.project_id IN (` + access.MemberProjects + `)))
 	ORDER BY ` + access.AccountOf + ` = ? DESC, a.id = ? DESC, a.kind = 'bot' DESC, a.id LIMIT 1`

@@ -32,7 +32,7 @@ import (
 // party is one account with every kind of credential (SPEC §13) and one of
 // each kind of row it owns.
 type party struct {
-	name, id, key                                                                                                 string
+	name, id, key, login                                                                                          string
 	cookie                                                                                                        *http.Cookie
 	person                                                                                                        string // the person's API token
 	bot                                                                                                           string // its claude-opus bot
@@ -211,7 +211,7 @@ func (f *ownershipFixture) invited(name, key string) *party {
 	if status != http.StatusCreated {
 		t.Fatalf("join: %d %s", status, out)
 	}
-	b := &party{name: name, key: key}
+	b := &party{name: name, key: key, login: strings.ToLower(name) + "-login"}
 	var me struct{ ID string }
 	if err := json.Unmarshal([]byte(out), &me); err != nil {
 		t.Fatal(err)
@@ -435,6 +435,16 @@ func crossMutations(t *testing.T) []crossMutation {
 		{name: "project.delete", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
 		{name: "project.archive", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
 		{name: "project.unarchive", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
+		{name: "project.member.add", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": id(), "project_id": them.project, "login": me.login}
+		}},
+		{name: "project.member.remove", args: func(them, me *party) map[string]any {
+			return map[string]any{"project_id": them.project, "actor_id": them.id}
+		}},
+		{name: "project.leave", args: func(them, me *party) map[string]any { return map[string]any{"id": them.project} }},
+		{name: "project.transfer", args: func(them, me *party) map[string]any {
+			return map[string]any{"id": them.project, "actor_id": me.id}
+		}},
 		{name: "project.repo.set", args: func(them, me *party) map[string]any {
 			return map[string]any{"id": id(), "project_id": them.project, "runner_id": me.machine.id, "path": "/tmp/x"}
 		}},

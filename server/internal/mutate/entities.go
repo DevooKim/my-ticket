@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -304,6 +305,9 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 		if err := m.issueScope(values, &old); err != nil {
 			return err
 		}
+		if err := m.othersRun(&old, values); err != nil {
+			return err
+		}
 		// Blockers go in first, as on create, and fall with the rest of the
 		// patch when any of it is refused.
 		for _, blocker := range blockers {
@@ -325,6 +329,9 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 	}
 	if kind == "project" {
 		if err := m.checkGitHub(id, values, true); err != nil {
+			return err
+		}
+		if err := m.keepGitHub(id, values); err != nil {
 			return err
 		}
 	}
@@ -374,6 +381,22 @@ func (m *mutation) checkGitHub(id string, values map[string]any, stored bool) er
 	}
 	if via.String == "github" && repo.String == "" {
 		return rejected("github_repo is required to merge on GitHub")
+	}
+	return nil
+}
+
+// keepGitHub refuses a local merge for a project with members (SPEC §8.8):
+// each member's bots work in that member's own clone.
+func (m *mutation) keepGitHub(id string, values map[string]any) error {
+	if via, ok := values["merge_via"].(string); !ok || via == "github" {
+		return nil
+	}
+	var members int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM project_members WHERE project_id = ? AND deleted_at IS NULL`, id).Scan(&members); err != nil {
+		return fmt.Errorf("count project members: %w", err)
+	}
+	if members > 1 {
+		return rejected("projects with members merge through GitHub")
 	}
 	return nil
 }
@@ -561,17 +584,23 @@ func (m *mutation) ownRepo(id string) error {
 	return nil
 }
 
-// addMember gives an account a role in a project (SPEC §6.1). The row is
-// found by (project, account), so a member who comes back keeps it.
+// addMember gives an account a role in a project (SPEC §6.1).
 func (m *mutation) addMember(project, account, role string) error {
 	newID, err := uuid.NewV7()
 	if err != nil {
 		return fmt.Errorf("generate member ID: %w", err)
 	}
+	return m.addMemberRow(newID.String(), project, account, role)
+}
+
+// addMemberRow writes a member row with id when the account was never in the
+// project. The row is found by (project, account), so a member who comes back
+// keeps the old row and its id.
+func (m *mutation) addMemberRow(newID, project, account, role string) error {
 	var id string
-	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO project_members (id, project_id, actor_id, role, created_at) VALUES (?, ?, ?, ?, ?)
+	err := m.tx.QueryRowContext(m.ctx, `INSERT INTO project_members (id, project_id, actor_id, role, created_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, actor_id) DO UPDATE SET role = excluded.role, deleted_at = NULL RETURNING id`,
-		newID.String(), project, account, role, m.now).Scan(&id)
+		newID, project, account, role, m.now).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("add project member: %w", err)
 	}
@@ -586,16 +615,27 @@ func (m *mutation) issueScope(values map[string]any, old *db.Issue) error {
 	if old != nil {
 		project = old.ProjectID
 	}
+	people := values
 	if moved, ok := values["project_id"].(string); ok && moved != project {
 		if _, err := m.seeProject(moved); err != nil {
 			return err
 		}
 		project = moved
+		// The people the issue keeps must fit the project it moves into.
+		if old != nil {
+			people = maps.Clone(values)
+			if _, ok := people["assignee_id"]; !ok && old.AssigneeID.Valid {
+				people["assignee_id"] = old.AssigneeID.String
+			}
+			if _, ok := people["reviewer_id"]; !ok {
+				people["reviewer_id"] = old.ReviewerID
+			}
+		}
 	}
 	if parent, ok := values["parent_id"].(string); ok {
 		if _, _, err := m.seeIssue(parent); err != nil {
 			return err
 		}
 	}
-	return m.people(project, values)
+	return m.people(project, people)
 }

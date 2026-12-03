@@ -38,10 +38,11 @@ type Result struct {
 type Service struct {
 	store    *mtsync.Store
 	presence Presence
+	lookups  *lookups
 }
 
 func New(store *mtsync.Store) *Service {
-	return &Service{store: store}
+	return &Service{store: store, lookups: newLookups()}
 }
 
 // Presence names the runners connected now. Only the runner hub knows it.
@@ -54,11 +55,11 @@ type Presence interface {
 // whose runner is connected (SPEC §8.2). Without it every runner counts as
 // connected.
 func (s *Service) WithPresence(p Presence) *Service {
-	return &Service{store: s.store, presence: p}
+	return &Service{store: s.store, presence: p, lookups: s.lookups}
 }
 
 func (s *Service) mutation(ctx context.Context, tx *sql.Tx) mutation {
-	return mutation{ctx: ctx, tx: tx, q: db.New(tx), presence: s.presence, now: time.Now().UTC().Format(db.TimestampLayout)}
+	return mutation{ctx: ctx, tx: tx, q: db.New(tx), presence: s.presence, lookups: s.lookups, now: time.Now().UTC().Format(db.TimestampLayout)}
 }
 
 type rejected string
@@ -155,6 +156,7 @@ type mutation struct {
 	seq          int64
 	eventWritten bool
 	presence     Presence
+	lookups      *lookups
 	// skipSlots lets a run whose agent is already working leave waiting
 	// without a free run slot.
 	skipSlots bool
@@ -183,10 +185,14 @@ func entityHandler(kind, action string) handler {
 
 func handlers() map[string]handler {
 	h := map[string]handler{
-		"issue.approve":  func(m *mutation, args object) error { return m.review("approve", args) },
-		"issue.rework":   func(m *mutation, args object) error { return m.review("rework", args) },
-		"setting.set":    func(m *mutation, args object) error { return m.setting(args) },
-		"account.update": func(m *mutation, args object) error { return m.renameAccount(args) },
+		"issue.approve":         func(m *mutation, args object) error { return m.review("approve", args) },
+		"issue.rework":          func(m *mutation, args object) error { return m.review("rework", args) },
+		"setting.set":           func(m *mutation, args object) error { return m.setting(args) },
+		"account.update":        func(m *mutation, args object) error { return m.renameAccount(args) },
+		"project.member.add":    func(m *mutation, args object) error { return m.member("add", args) },
+		"project.member.remove": func(m *mutation, args object) error { return m.member("remove", args) },
+		"project.leave":         func(m *mutation, args object) error { return m.leave(args) },
+		"project.transfer":      func(m *mutation, args object) error { return m.transfer(args) },
 	}
 	for _, name := range []string{
 		"issue.create", "issue.update", "issue.delete",
