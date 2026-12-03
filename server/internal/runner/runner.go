@@ -590,15 +590,20 @@ func (r *Runner) end(ctx context.Context, run string) {
 	if err != nil {
 		return
 	}
+	// Without an address the runner died between starting the terminal and
+	// saving it; the terminal may still be there under the run's label.
 	if file.Terminal != "" {
-		if err := r.Adapter.Cancel(ctx, file.Terminal); err != nil {
-			r.Log.Warn("cancel terminal", "run", run, "error", err)
-			file.Ended = true
-			if err := r.State.Save(file); err != nil {
-				r.Log.Warn("save run file", "run", run, "error", err)
-			}
-			return
+		err = r.Adapter.Cancel(ctx, file.Terminal)
+	} else {
+		err = r.Adapter.Evict(ctx, file.Issue, run)
+	}
+	if err != nil {
+		r.Log.Warn("cancel terminal", "run", run, "error", err)
+		file.Ended = true
+		if err := r.State.Save(file); err != nil {
+			r.Log.Warn("save run file", "run", run, "error", err)
 		}
+		return
 	}
 	if err := r.State.Remove(run); err != nil {
 		r.Log.Warn("remove run file", "run", run, "error", err)
