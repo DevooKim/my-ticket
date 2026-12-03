@@ -199,7 +199,9 @@ type Notice struct {
 	Body string
 	// Account is whose inbox the notice is in; empty means the issue's
 	// reviewer when that is a person.
-	Account string
+	Account   string
+	ActorID   string
+	ProjectID string
 }
 
 // Payload is the JSON the service worker receives.
@@ -223,8 +225,29 @@ func kindLabel(kind string) (string, bool) {
 		return "질문", true
 	case "failed":
 		return "실패", true
+	case "assigned":
+		return "할당됨", true
+	case "mention":
+		return "멘션", true
+	case "added":
+		return "프로젝트에 추가됨", true
 	}
 	return "", false
+}
+
+func isPersonNotice(kind string) bool {
+	return kind == "assigned" || kind == "mention" || kind == "added"
+}
+
+func (s *Service) actorName(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	var name string
+	if err := s.conn.QueryRowContext(ctx, `SELECT name FROM actors WHERE id = ?`, id).Scan(&name); err != nil {
+		return ""
+	}
+	return name
 }
 
 // Notify pushes one notice to the devices of the account whose inbox it is
@@ -239,50 +262,96 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 	if !ok {
 		return fmt.Errorf("unknown notice kind %q", n.Kind)
 	}
-	var title, key, reviewer, reviewerKind string
-	var number sql.NullInt64
-	err := s.conn.QueryRowContext(ctx, `SELECT i.title, i.number, p.key, i.reviewer_id, COALESCE(a.kind, '') FROM issues i
-		JOIN projects p ON p.id = i.project_id LEFT JOIN actors a ON a.id = i.reviewer_id WHERE i.id = ?`, n.IssueID).
-		Scan(&title, &number, &key, &reviewer, &reviewerKind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read notice issue: %w", err)
-	}
-	if reviewerKind != "human" {
-		return nil
-	}
-	account := n.Account
-	if account == "" {
-		account = reviewer
+	var account, heading, body, path string
+	if n.Kind == "added" {
+		account = n.Account
+		if account == "" {
+			return nil
+		}
+		var projectName string
+		err := s.conn.QueryRowContext(ctx, `SELECT name FROM projects WHERE id = ? AND deleted_at IS NULL`, n.ProjectID).Scan(&projectName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read notice project: %w", err)
+		}
+		heading = label
+		actor := s.actorName(ctx, n.ActorID)
+		line := "프로젝트에 추가"
+		if actor != "" {
+			line = actor + " 님이 프로젝트에 추가"
+		}
+		body = projectName + "\n" + line
+		path = "/projects/" + url.PathEscape(n.ProjectID)
+	} else {
+		var title, key, reviewer, reviewerKind string
+		var number sql.NullInt64
+		err := s.conn.QueryRowContext(ctx, `SELECT i.title, i.number, p.key, i.reviewer_id, COALESCE(a.kind, '') FROM issues i
+			JOIN projects p ON p.id = i.project_id LEFT JOIN actors a ON a.id = i.reviewer_id WHERE i.id = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, n.IssueID).
+			Scan(&title, &number, &key, &reviewer, &reviewerKind)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read notice issue: %w", err)
+		}
+		if !isPersonNotice(n.Kind) && reviewerKind != "human" {
+			return nil
+		}
+		account = n.Account
+		if account == "" {
+			account = reviewer
+		}
+		// Same address the app's own links use; an issue without a number is addressed by id.
+		ref := n.IssueID
+		name := ""
+		if number.Valid {
+			ref = fmt.Sprintf("%s-%d", key, number.Int64)
+			name = ref
+		}
+		heading = label
+		if name != "" {
+			heading += " · " + name
+		}
+		var summary string
+		switch n.Kind {
+		case "assigned":
+			if actor := s.actorName(ctx, n.ActorID); actor != "" {
+				summary = actor + " 님이 나에게 할당"
+			} else {
+				summary = "나에게 할당"
+			}
+		case "mention":
+			text := oneLine(n.Body)
+			if actor := s.actorName(ctx, n.ActorID); actor != "" && text != "" {
+				summary = actor + ": " + text
+			} else {
+				summary = text
+			}
+		default:
+			summary = oneLine(n.Body)
+			if summary == "" {
+				summary = s.runText(ctx, n)
+			}
+		}
+		body = title
+		if summary != "" {
+			body += "\n" + summary
+		}
+		path = "/issue/" + url.PathEscape(ref)
 	}
 	on, err := s.KindOn(ctx, account, n.Kind)
 	if err != nil || !on {
 		return err
 	}
-	// Same address the app's own links use; an issue without a number is addressed by id.
-	ref := n.IssueID
-	name := ""
-	if number.Valid {
-		ref = fmt.Sprintf("%s-%d", key, number.Int64)
-		name = ref
-	}
-	summary := oneLine(n.Body)
-	if summary == "" {
-		summary = s.runText(ctx, n)
-	}
-	heading := label
-	if name != "" {
-		heading += " · " + name
-	}
-	body := title
-	if summary != "" {
-		body += "\n" + summary
-	}
 	var count int
 	var accountName string
-	err = s.conn.QueryRowContext(ctx, `SELECT a.name, (SELECT COUNT(*) FROM notices WHERE account_id = a.id AND resolved_at IS NULL AND deleted_at IS NULL)
+	err = s.conn.QueryRowContext(ctx, `SELECT a.name, (SELECT COUNT(*) FROM notices n
+		LEFT JOIN issues i ON i.id = n.issue_id AND i.deleted_at IS NULL
+		LEFT JOIN projects p ON p.id = COALESCE(i.project_id, n.project_id) AND p.deleted_at IS NULL
+		WHERE n.account_id = a.id AND n.resolved_at IS NULL AND n.deleted_at IS NULL
+		AND p.id IS NOT NULL AND (n.type = 'added' OR i.id IS NOT NULL))
 		FROM accounts acc JOIN actors a ON a.id = acc.actor_id WHERE a.id = ? AND a.deleted_at IS NULL AND acc.disabled_at IS NULL`, account).Scan(&accountName, &count)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -290,7 +359,7 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 	if err != nil {
 		return fmt.Errorf("read push account and count: %w", err)
 	}
-	message, err := json.Marshal(Payload{Title: heading, Body: body, URL: "/issue/" + url.PathEscape(ref), Tag: "notice-" + n.ID, Count: count,
+	message, err := json.Marshal(Payload{Title: heading, Body: body, URL: path, Tag: "notice-" + n.ID, Count: count,
 		Account: account, AccountName: accountName})
 	if err != nil {
 		return fmt.Errorf("encode push payload: %w", err)

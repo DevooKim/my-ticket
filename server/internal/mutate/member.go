@@ -123,6 +123,9 @@ func (m *mutation) addMemberByLogin(args object) error {
 	if err := m.addMemberRow(values["id"].(string), project, account, "member"); err != nil {
 		return err
 	}
+	if err := m.notifyPerson("added", account, "", project, ""); err != nil {
+		return err
+	}
 	// The newcomer gets the project; the others get the newcomer's name and bots (SPEC §7.7).
 	return mtsync.ResyncMembers(m.ctx, m.tx, project)
 }
@@ -265,7 +268,7 @@ func (m *mutation) dropMember(project, account string) error {
 		}
 	}
 	// Nothing in the project is left for the account to handle.
-	if err := m.resolveNotices(`account_id = ? AND issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, account, project); err != nil {
+	if err := m.resolveNotices(`account_id = ? AND (project_id = ? OR issue_id IN (SELECT id FROM issues WHERE project_id = ?))`, account, project, project); err != nil {
 		return err
 	}
 	repos, err := m.ids(`SELECT id FROM project_repos WHERE project_id = ? AND deleted_at IS NULL

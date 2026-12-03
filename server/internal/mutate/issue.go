@@ -345,6 +345,9 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 		if err := m.reassignNews(old, values["assignee_id"]); err != nil {
 			return err
 		}
+		if err := m.notifyAssigned(id, values["assignee_id"]); err != nil {
+			return err
+		}
 	}
 	if statusChanged && (status == "done" || status == "canceled") {
 		// Nothing is left to retry once the person closed the issue.

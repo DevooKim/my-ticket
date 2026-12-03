@@ -359,3 +359,98 @@ func TestWatcherPushesNoticesOnce(t *testing.T) {
 	f.writeNotice(`UPDATE notices SET resolved_at = ? WHERE id = ?`, review, "2026-01-02T00:00:00.000Z", review)
 	settle(2)
 }
+
+// People notices (assigned, mention, added) push to the recipient account's
+// subscription with the SPEC §11 title/body/url and obey push_assigned,
+// push_mention and push_added per account.
+func TestPeopleNoticesPushPayloadAndSettings(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+
+	// Create a second account (민지) and subscribe both accounts on separate endpoints.
+	const minji = "01938240-6c00-7000-8000-000000000009"
+	for _, q := range []string{
+		`UPDATE actors SET name = '서연', login = 'seoyeon' WHERE id = '` + mutate.SeedActorID + `'`,
+		`INSERT INTO actors (id, kind, name, login) VALUES ('` + minji + `', 'human', '민지', 'minji')`,
+		`INSERT INTO accounts (actor_id, password_hash, admin) VALUES ('` + minji + `', '', 0)`,
+	} {
+		if _, err := f.conn.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	devA := pushtest.NewDevice(t)
+	svcA := pushtest.NewService(t, devA, http.StatusCreated)
+	devB := pushtest.NewDevice(t)
+	svcB := pushtest.NewService(t, devB, http.StatusCreated)
+	if err := f.service.Save(ctx, mutate.SeedActorID, devA.Subscription(svcA.URL)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.Save(ctx, minji, devB.Subscription(svcB.URL)); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.conn.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := newID(t)
+	exec(`INSERT INTO projects (id, name, key, color, owner_id) VALUES (?, '디자인 시스템', 'DS', 'blue', ?)`, project, mutate.SeedActorID)
+	issue := newID(t)
+	exec(`INSERT INTO issues (id, project_id, number, title, reviewer_id, created_by) VALUES (?, ?, 30, '로그인 속도 개선', ?, ?)`,
+		issue, project, mutate.SeedActorID, mutate.SeedActorID)
+
+	// Insert assigned, mention and added notices for minji (actor = 서연).
+	assignedID, mentionID, addedID := newID(t), newID(t), newID(t)
+	exec(`INSERT INTO notices (id, type, issue_id, actor_id, account_id, created_at) VALUES (?, 'assigned', ?, ?, ?, '2026-01-01T00:00:00.000Z')`,
+		assignedID, issue, mutate.SeedActorID, minji)
+	exec(`INSERT INTO notices (id, type, issue_id, body, actor_id, account_id, created_at) VALUES (?, 'mention', ?, '@minji 배포 전에 확인 부탁', ?, ?, '2026-01-01T00:01:00.000Z')`,
+		mentionID, issue, mutate.SeedActorID, minji)
+	exec(`INSERT INTO notices (id, type, issue_id, project_id, actor_id, account_id, created_at) VALUES (?, 'added', NULL, ?, ?, ?, '2026-01-01T00:02:00.000Z')`,
+		addedID, project, mutate.SeedActorID, minji)
+
+	for _, n := range []push.Notice{
+		{ID: assignedID, Kind: "assigned", IssueID: issue, ActorID: mutate.SeedActorID, Account: minji},
+		{ID: mentionID, Kind: "mention", IssueID: issue, Body: "@minji 배포 전에 확인 부탁", ActorID: mutate.SeedActorID, Account: minji},
+		{ID: addedID, Kind: "added", ProjectID: project, ActorID: mutate.SeedActorID, Account: minji},
+	} {
+		if err := f.service.Notify(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := svcA.Requests(); len(got) != 0 {
+		t.Fatalf("account A received B's pushes: %+v", got)
+	}
+	got := svcB.Requests()
+	if len(got) != 3 {
+		t.Fatalf("account B pushes = %d, want 3", len(got))
+	}
+	want := []struct{ title, body, url string }{
+		{"할당됨 · DS-30", "로그인 속도 개선\n서연 님이 나에게 할당", "/issue/DS-30"},
+		{"멘션 · DS-30", "로그인 속도 개선\n서연: @minji 배포 전에 확인 부탁", "/issue/DS-30"},
+		{"프로젝트에 추가됨", "디자인 시스템\n서연 님이 프로젝트에 추가", "/projects/" + project},
+	}
+	for i, w := range want {
+		p := got[i].Payload
+		if p.Title != w.title || p.Body != w.body || p.URL != w.url || p.Account != minji || p.AccountName != "민지" || p.Count != 3 {
+			t.Errorf("push[%d] = %+v, want title=%q body=%q url=%q account=%q count=3", i, p, w.title, w.body, w.url, minji)
+		}
+	}
+
+	// Turning off push_mention for minji suppresses only mention for minji, not assigned/added.
+	exec(`INSERT INTO settings (id, account_id, key, value) VALUES (?, ?, 'push_mention', 'false')`, newID(t), minji)
+	if err := f.service.Notify(ctx, push.Notice{ID: mentionID, Kind: "mention", IssueID: issue, Body: "@minji 다시", ActorID: mutate.SeedActorID, Account: minji}); err != nil {
+		t.Fatal(err)
+	}
+	if len(svcB.Requests()) != 3 {
+		t.Fatalf("push_mention=false still sent a push")
+	}
+	if err := f.service.Notify(ctx, push.Notice{ID: addedID, Kind: "added", ProjectID: project, ActorID: mutate.SeedActorID, Account: minji}); err != nil {
+		t.Fatal(err)
+	}
+	if len(svcB.Requests()) != 4 {
+		t.Fatalf("push_added should still be enabled")
+	}
+}

@@ -17,13 +17,15 @@ const watchPage = 200
 type noticeRow struct {
 	ID         string  `json:"id"`
 	Type       string  `json:"type"`
-	IssueID    string  `json:"issue_id"`
+	IssueID    *string `json:"issue_id"`
 	RunID      *string `json:"run_id"`
 	Body       string  `json:"body"`
 	ReadAt     *string `json:"read_at"`
 	ResolvedAt *string `json:"resolved_at"`
 	DeletedAt  *string `json:"deleted_at"`
 	AccountID  string  `json:"account_id"`
+	ActorID    *string `json:"actor_id"`
+	ProjectID  *string `json:"project_id"`
 }
 
 // Watcher sends a push for each notice that opens or changes after it was made.
@@ -90,9 +92,18 @@ func (w *Watcher) pass(ctx context.Context) error {
 				continue
 			}
 			w.seen[row.ID] = row.Body
-			notice := Notice{ID: row.ID, Kind: row.Type, IssueID: row.IssueID, Body: row.Body, Account: row.AccountID}
+			notice := Notice{ID: row.ID, Kind: row.Type, Body: row.Body, Account: row.AccountID}
+			if row.IssueID != nil {
+				notice.IssueID = *row.IssueID
+			}
 			if row.RunID != nil {
 				notice.RunID = *row.RunID
+			}
+			if row.ActorID != nil {
+				notice.ActorID = *row.ActorID
+			}
+			if row.ProjectID != nil {
+				notice.ProjectID = *row.ProjectID
 			}
 			// A failed send is logged by Notify; the next notice still goes out.
 			if err := w.service.Notify(ctx, notice); err != nil && ctx.Err() == nil {

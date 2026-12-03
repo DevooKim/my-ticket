@@ -74,7 +74,7 @@ func (m *mutation) entity(kind, action string, args object) error {
 		if kind == "project" {
 			// Resolve open notices on this project's issues before marking resync so
 			// the change log records them and /api/me matches the inbox view.
-			if err := m.resolveNotices(`issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, id); err != nil {
+			if err := m.resolveNotices(`project_id = ? OR issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, id, id); err != nil {
 				return err
 			}
 			// The members' devices drop everything in it (SPEC §7.7).
@@ -267,9 +267,17 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		}
 	}
 	if kind == "comment" {
-		return m.claimAttachments(id, values["issue_id"].(string), values["body"].(string))
+		issueID := values["issue_id"].(string)
+		body := values["body"].(string)
+		if err := m.claimAttachments(id, issueID, body); err != nil {
+			return err
+		}
+		return m.notifyMentions(issueID, "", body)
 	}
 	if kind == "issue" {
+		if err := m.notifyAssigned(id, values["assignee_id"]); err != nil {
+			return err
+		}
 		for _, blocker := range blockers {
 			relation, err := uuid.NewV7()
 			if err != nil {
@@ -323,7 +331,11 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 		}
 		return m.patchIssue(id, values)
 	}
+	var oldCommentBody, commentIssueID string
 	if kind == "comment" {
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT issue_id, body FROM comments WHERE id = ?`, id).Scan(&commentIssueID, &oldCommentBody); err != nil {
+			return fmt.Errorf("read comment before patch: %w", err)
+		}
 		values["edited_at"] = m.now
 	}
 	if kind == "project" {
@@ -338,11 +350,10 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 		return err
 	}
 	if body, ok := values["body"].(string); ok && kind == "comment" {
-		issueID, err := m.commentIssue(id)
-		if err != nil {
+		if err := m.claimAttachments(id, commentIssueID, body); err != nil {
 			return err
 		}
-		return m.claimAttachments(id, issueID, body)
+		return m.notifyMentions(commentIssueID, oldCommentBody, body)
 	}
 	return nil
 }

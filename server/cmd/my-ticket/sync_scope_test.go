@@ -373,8 +373,17 @@ func TestSyncKeepsAccountsApart(t *testing.T) {
 // paths, inbox or run logs (SPEC §7.6, 0.3.0).
 func TestSyncKeepsMembersToTheSharedProject(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
+	a.login = "a-login"
+	if status, out := f.send(a, viaSession, http.MethodPost, "/api/me/login", map[string]string{"login": a.login, "name": a.name}); status != http.StatusOK {
+		t.Fatalf("set A login: %d %s", status, out)
+	}
 	f.store.SetPingInterval(100 * time.Millisecond)
 	f.shared = f.share(a, b)
+	// People notices (assigned, mention, added) stay in their recipient's inbox only (MY-92).
+	f.must(a, "issue.update", map[string]any{"id": f.shared.issueA, "patch": map[string]any{"assignee_id": b.id}})
+	f.must(b, "issue.update", map[string]any{"id": f.shared.issueB, "patch": map[string]any{"assignee_id": a.id}})
+	f.must(a, "comment.create", map[string]any{"id": newID(t), "issue_id": f.shared.issueA, "body": "@" + b.login + " 검토"})
+	f.must(b, "comment.create", map[string]any{"id": newID(t), "issue_id": f.shared.issueB, "body": "@" + a.login + " 검토"})
 	ofA, ofB := f.secretsOf(a), f.secretsOf(b)
 	for _, id := range []string{f.shared.repoA, f.shared.repoB} {
 		if !slices.Contains(ofA.ids["project_repos"], id) && !slices.Contains(ofB.ids["project_repos"], id) {

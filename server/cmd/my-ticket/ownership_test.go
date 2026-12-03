@@ -595,8 +595,12 @@ func (f *ownershipFixture) attack(me, them *party) {
 		t.Errorf("%s's token list: %d %s", me.name, status, out)
 	}
 	var inbox struct{ Inbox int }
-	if status, out := f.send(me, viaSession, http.MethodGet, "/api/me", nil); status != http.StatusOK || json.Unmarshal([]byte(out), &inbox) != nil || inbox.Inbox != 1 {
-		t.Errorf("%s's inbox count: %d %s", me.name, status, out)
+	var wantInbox int
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT count(*) FROM notices WHERE account_id = ? AND resolved_at IS NULL AND deleted_at IS NULL`, me.id).Scan(&wantInbox); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := f.send(me, viaSession, http.MethodGet, "/api/me", nil); status != http.StatusOK || json.Unmarshal([]byte(out), &inbox) != nil || inbox.Inbox != wantInbox {
+		t.Errorf("%s's inbox count: %d %s (want %d)", me.name, status, out, wantInbox)
 	}
 
 	f.watchNothing(me, them)
@@ -758,9 +762,42 @@ func TestAccountsCannotReachEachOther(t *testing.T) {
 // rows are as far out of reach as before (SPEC §13.3, 0.3.0).
 func TestMembersReachOnlyTheSharedProject(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
+	a.login = "a-login"
+	if status, out := f.send(a, viaSession, http.MethodPost, "/api/me/login", map[string]string{"login": a.login, "name": a.name}); status != http.StatusOK {
+		t.Fatalf("set A login: %d %s", status, out)
+	}
 	f.shared = f.share(a, b)
+	// Add people notices (assigned, mention, added) for both accounts so cross-account
+	// isolation covers every notice kind (MY-92).
+	f.must(a, "issue.update", map[string]any{"id": f.shared.issueA, "patch": map[string]any{"assignee_id": b.id}})
+	f.must(b, "issue.update", map[string]any{"id": f.shared.issueB, "patch": map[string]any{"assignee_id": a.id}})
+	f.must(a, "comment.create", map[string]any{"id": newID(t), "issue_id": f.shared.issueA, "body": "@" + b.login + " 확인 부탁"})
+	f.must(b, "comment.create", map[string]any{"id": newID(t), "issue_id": f.shared.issueB, "body": "@" + a.login + " 확인 부탁"})
 	t.Run("B at A", func(t *testing.T) { f.t = t; f.attack(b, a) })
 	t.Run("A at B", func(t *testing.T) { f.t = t; f.attack(a, b) })
+	// Neither account may read or resolve the other's assigned, mention or added notices.
+	for _, pair := range []struct {
+		attacker, owner *party
+		kinds           []string
+	}{
+		{a, b, []string{"assigned", "mention", "added"}},
+		{b, a, []string{"assigned", "mention"}},
+	} {
+		for _, kind := range pair.kinds {
+			var id string
+			if err := f.conn.QueryRowContext(t.Context(), `SELECT id FROM notices WHERE account_id = ? AND type = ? AND resolved_at IS NULL LIMIT 1`,
+				pair.owner.id, kind).Scan(&id); err != nil {
+				t.Fatalf("find %s's %s notice: %v", pair.owner.name, kind, err)
+			}
+			for _, op := range []string{"notice.read", "notice.resolve"} {
+				got := f.try(pair.attacker, op, map[string]any{"id": id})
+				want := f.try(pair.attacker, op, map[string]any{"id": newID(t)})
+				if got != want || got != "notice not found" {
+					t.Errorf("%s %s on %s's %s notice: %q, want %q", pair.attacker.name, op, pair.owner.name, kind, got, want)
+				}
+			}
+		}
+	}
 }
 
 // nothing is an answer that carries no row: an empty list, no body, or not subscribed.

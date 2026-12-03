@@ -79,11 +79,13 @@ func projectRows(s bootstrapRows) []map[string]any {
 	return rows
 }
 
-// inboxRows lists the open notices with the key of their issue, newest first.
+// inboxRows lists the open notices with the key of their issue or project, newest first.
 func inboxRows(s bootstrapRows) []map[string]any {
+	projects := map[any]map[string]any{}
 	keys := map[any]string{}
 	for _, p := range s.Rows.Projects {
 		if p["deleted_at"] == nil {
+			projects[p["id"]] = p
 			keys[p["id"]], _ = p["key"].(string)
 		}
 	}
@@ -92,6 +94,10 @@ func inboxRows(s bootstrapRows) []map[string]any {
 		if i["deleted_at"] == nil {
 			issues[i["id"]] = i
 		}
+	}
+	actors := map[any]string{}
+	for _, a := range s.Rows.Actors {
+		actors[a["id"]], _ = a["name"].(string)
 	}
 	rows := []map[string]any{}
 	for _, n := range s.Rows.Notices {
@@ -104,6 +110,12 @@ func inboxRows(s bootstrapRows) []map[string]any {
 			if num, ok := issue["number"].(float64); ok && keys[issue["project_id"]] != "" {
 				row["issue"] = fmt.Sprintf("%s-%d", keys[issue["project_id"]], int64(num))
 			}
+		} else if proj, ok := projects[n["project_id"]]; ok {
+			row["project"] = proj["key"]
+			row["title"] = proj["name"]
+		}
+		if name := actors[n["actor_id"]]; name != "" {
+			row["actor"] = name
 		}
 		rows = append(rows, row)
 	}
@@ -134,7 +146,9 @@ func (c *cli) printInbox(data []byte) error {
 	var rows []struct {
 		Type       string `json:"type"`
 		Issue      string `json:"issue"`
+		Project    string `json:"project"`
 		Title      string `json:"title"`
+		Actor      string `json:"actor"`
 		Body       string `json:"body"`
 		InTerminal bool   `json:"in_terminal"`
 	}
@@ -145,13 +159,32 @@ func (c *cli) printInbox(data []byte) error {
 		fmt.Fprintln(c.out, "확인함이 비었다")
 	}
 	for _, r := range rows {
-		line := fmt.Sprintf("%s  [%s]  %s", r.Issue, r.Type, r.Title)
+		target := r.Issue
+		if target == "" {
+			target = r.Project
+		}
+		line := fmt.Sprintf("%s  [%s]  %s", target, r.Type, r.Title)
 		if r.InTerminal {
 			line += "  (터미널에서만 답할 수 있음)"
 		}
 		fmt.Fprintln(c.out, line)
-		if r.Body != "" {
-			fmt.Fprintln(c.out, "  "+r.Body)
+		detail := r.Body
+		switch r.Type {
+		case "assigned":
+			if r.Actor != "" {
+				detail = r.Actor + " 님이 나에게 할당"
+			}
+		case "added":
+			if r.Actor != "" {
+				detail = r.Actor + " 님이 프로젝트에 추가"
+			}
+		case "mention":
+			if r.Actor != "" && r.Body != "" {
+				detail = r.Actor + ": " + r.Body
+			}
+		}
+		if detail != "" {
+			fmt.Fprintln(c.out, "  "+detail)
 		}
 	}
 	return nil

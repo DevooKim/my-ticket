@@ -256,19 +256,25 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			return text(out)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions and failures waiting for the person.", Annotations: readOnly()},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions, failures, assignments, mentions and project additions waiting for the person.", Annotations: readOnly()},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			snap, err := t.bootstrap(ctx, req)
 			if err != nil {
 				return nil, nil, err
 			}
+			projects := map[any]map[string]any{}
 			keys := map[any]string{}
 			for _, p := range live(snap.Projects) {
+				projects[p["id"]] = p
 				keys[p["id"]], _ = p["key"].(string)
 			}
 			issues := map[any]map[string]any{}
 			for _, i := range live(snap.Issues) {
 				issues[i["id"]] = i
+			}
+			actors := map[any]string{}
+			for _, a := range snap.Actors {
+				actors[a["id"]], _ = a["name"].(string)
 			}
 			out := []map[string]any{}
 			for _, n := range live(snap.Notices) {
@@ -281,6 +287,12 @@ func (t tools) addRead(s *mcp.Server) {
 					if num, ok := issue["number"].(float64); ok && keys[issue["project_id"]] != "" {
 						row["issue"] = fmt.Sprintf("%s-%d", keys[issue["project_id"]], int64(num))
 					}
+				} else if proj, ok := projects[n["project_id"]]; ok {
+					row["project"] = proj["key"]
+					row["title"] = proj["name"]
+				}
+				if name := actors[n["actor_id"]]; name != "" {
+					row["actor"] = name
 				}
 				out = append(out, row)
 			}
