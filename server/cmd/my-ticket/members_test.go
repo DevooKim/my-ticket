@@ -387,7 +387,7 @@ func TestRemovingAMember(t *testing.T) {
 	tokenB := f.machineToken(b, s.runB)
 	f.call(http.MethodPost, "/api/agent/ask", tokenB, map[string]string{"body": "어느 쪽으로 할까요?"}, nil, http.StatusNoContent)
 	f.waitState(s.botIssueB, "waiting")
-	f.must(b, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"finish": "deploy", "deploy_cmd": "make deploy"}})
+	f.must(b, "run_setting.set", map[string]any{"project_id": s.id, "patch": map[string]any{"approve": false, "deploy_cmd": "make deploy"}})
 
 	boot := f.bootstrapOf(b)
 	ws := f.dialSync(b, viaPerson, boot.Seq)
@@ -403,7 +403,7 @@ func TestRemovingAMember(t *testing.T) {
 		t.Errorf("A's bot's run is %s", run.State)
 	}
 	f.call(http.MethodGet, "/api/agent/context", tokenB, nil, nil, http.StatusUnauthorized)
-	if got := f.column(`SELECT deleted_at IS NOT NULL AND finish = 'review' AND deploy_cmd IS NULL
+	if got := f.column(`SELECT deleted_at IS NOT NULL AND approve AND deploy_cmd IS NULL
 		FROM run_settings WHERE project_id = ? AND account_id = ?`, s.id, b.id); got != "1" {
 		t.Errorf("B's run settings after removal: %q", got)
 	}

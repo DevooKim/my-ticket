@@ -270,7 +270,7 @@ func TestDeployBotSquashesAndTheRunnerChecks(t *testing.T) {
 func (f *runnerFixture) upgradeFrom030(finish, test, deploy string, push bool) {
 	f.t.Helper()
 	for _, query := range []string{
-		`DELETE FROM goose_db_version WHERE version_id >= 25`,
+		`DELETE FROM goose_db_version WHERE version_id >= 26`,
 		`ALTER TABLE project_repos DROP COLUMN branch_found`,
 		`ALTER TABLE project_repos DROP COLUMN branch_checked`,
 		`ALTER TABLE run_settings ADD COLUMN finish TEXT NOT NULL DEFAULT 'review' CHECK (finish IN ('review', 'merge', 'deploy'))`,
@@ -290,7 +290,7 @@ func (f *runnerFixture) upgradeFrom030(finish, test, deploy string, push bool) {
 		finish, nullable(test), nullable(deploy), push, f.project); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := db.MigrateTo(f.t.Context(), f.conn, 25); err != nil {
+	if err := db.MigrateTo(f.t.Context(), f.conn, 26); err != nil {
 		f.t.Fatal(err)
 	}
 }
