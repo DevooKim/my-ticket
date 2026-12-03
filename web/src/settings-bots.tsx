@@ -1,11 +1,10 @@
-import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Switch } from '@base-ui/react/switch'
 import { ChevronRight, Plus } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { ActorName } from './issue-ui'
 import { MissingBots } from './model-fields'
-import { botSpec, maxRunning } from './runs'
+import { botSpec } from './runs'
 import { store, useRows } from './store/hooks'
 import type { Row } from './store/model'
 
@@ -47,25 +46,5 @@ export function BotSettings() {
         </Link>
       </div>
     })}</div> : <p className="text-muted-foreground">봇 없음</p>}
-  </section>
-}
-
-export function ConcurrencySetting() {
-  const settings = useRows('settings')
-  const current = maxRunning(settings)
-  const [busy, setBusy] = useState(false)
-  return <section className="glass-panel settings-section">
-    <h2>동시 실행</h2>
-    <form key={current} className="settings-form" onSubmit={async event => {
-      event.preventDefault()
-      const value = Number(new FormData(event.currentTarget).get('max_running'))
-      if (!Number.isInteger(value) || value < 1 || value === current) return
-      setBusy(true)
-      await store.request('setting.set', { key: 'max_running', value })
-      setBusy(false)
-    }}>
-      <label><span className="sr-only">동시 실행</span><input className="field w-24 font-mono" name="max_running" type="number" min={1} max={99} step={1} defaultValue={current} required /></label>
-      <Button type="submit" size="lg" variant="outline" className="mobile-control" disabled={busy}>저장</Button>
-    </form>
   </section>
 }

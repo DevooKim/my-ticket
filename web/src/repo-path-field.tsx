@@ -81,6 +81,7 @@ function FolderPicker({ runnerId, savedPath, trigger, onPick }: {
     </Popover.Root>
 }
 
+// The path control alone; the settings row around it names the runner and says whether it is connected.
 export function RepoPathField({ runner, path, savedPath, onChange }: { runner: Row; path: string; savedPath: string; onChange: (path: string) => void }) {
   const id = useId()
   const { online } = useStore()
@@ -89,18 +90,13 @@ export function RepoPathField({ runner, path, savedPath, onChange }: { runner: R
   const [manual, setManual] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => { if (manual) input.current?.focus() }, [manual])
-  const name = String(runner.name)
-  const label = `${name} 저장소 경로`
+  const label = `${String(runner.name)} 저장소 경로`
   const pick = (value: string) => { onChange(value); setManual(false) }
-  return <div className="grid min-w-0 max-w-full gap-1">
-    <label htmlFor={id}>{name}</label>
-    <div className="flex min-w-0 items-center gap-2">
-      {(!connected || manual) && <input ref={input} id={id} className="field path-field min-w-0 max-md:text-base!" name="path" aria-label={label} aria-describedby={!connected ? `${id}-status` : undefined} value={path} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false} required />}
-      {connected && <FolderPicker runnerId={String(runner.id)} savedPath={savedPath} onPick={pick} trigger={manual
-        ? <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="폴더 선택" title="폴더 선택"><Folder /></Button>
-        : <Button id={id} type="button" size="lg" variant="outline" className="path-field mobile-control min-w-0 justify-start max-md:w-auto" aria-label={label} title={path || '폴더 선택'}><Folder /><span className="truncate">{path || '폴더 선택'}</span></Button>} />}
-      {connected && !manual && <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="경로 직접 입력" title="경로 직접 입력" onClick={() => setManual(true)}><Pencil /></Button>}
-    </div>
-    {!connected && <p id={`${id}-status`} className="text-[13px] text-muted-foreground">{disconnected}</p>}
+  return <div className="repo-path">
+    {(!connected || manual) && <input ref={input} id={id} className="field path-field min-w-0" name="path" aria-label={label} value={path} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false} />}
+    {connected && <FolderPicker runnerId={String(runner.id)} savedPath={savedPath} onPick={pick} trigger={manual
+      ? <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="폴더 선택" title="폴더 선택"><Folder /></Button>
+      : <Button id={id} type="button" size="lg" variant="outline" className="path-field mobile-control min-w-0 justify-start" aria-label={label} title={path || '폴더 선택'}><Folder /><span className="truncate">{path || '폴더 선택'}</span></Button>} />}
+    {connected && !manual && <Button type="button" size="icon-lg" variant="outline" className="mobile-control" aria-label="경로 직접 입력" title="경로 직접 입력" onClick={() => setManual(true)}><Pencil /></Button>}
   </div>
 }

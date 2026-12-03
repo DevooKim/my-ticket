@@ -78,7 +78,7 @@ function ProjectNow({ project, runs }: { project: Project; runs: readonly Row[] 
 }
 
 export function Projects() {
-  const projects = useRows('projects')
+  const projects = useRows('projects').filter(project => project.archived_at == null)
   const totals = useProjectCounts()
   const projectRuns = useProjectRuns()
   return <div className="project-cards">
@@ -92,7 +92,7 @@ export function Projects() {
       <ProjectNow project={project} runs={projectRuns.get(project.id) ?? []} />
     </Link>)}
     {!projects.length && <p className="text-muted-foreground">프로젝트 없음</p>}
-    <Button render={<Link to="/settings" />} nativeButton={false} size="lg" className="justify-self-start">프로젝트 만들기</Button>
+    <Button render={<Link to="/settings/projects" search={{ new: true }} />} nativeButton={false} size="lg" className="justify-self-start">프로젝트 만들기</Button>
   </div>
 }
 
@@ -146,7 +146,7 @@ export function ProjectView({ project }: { project: Project }) {
         <div><dt>머지</dt><dd>{project.merge_via === 'github' ? 'GitHub PR' : '로컬'}</dd></div>
         <div><dt>완료 시</dt><dd>{finishText.get(String(project.finish)) ?? '리뷰 요청'}</dd></div>
       </dl>
-      <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/settings/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />설정</Button>
+      <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/settings/projects/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />프로젝트 설정</Button>
     </aside>
     <ProjectAside project={project} />
     </div>

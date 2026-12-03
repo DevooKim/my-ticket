@@ -12,8 +12,8 @@ import { store, useRows } from './store/hooks'
 import { uuid7, type Row } from './store/model'
 import { markAppBack } from './transitions'
 
-// Where the list of bots is. Settings keep it under this hash until the settings areas get their own addresses.
-const list = { to: '/settings', hash: 'bots' } as const
+// Where the list of bots is.
+const list = { to: '/settings/bots' } as const
 
 // The ADEs a runner reported; before any runner has connected the known names stand in so a bot can be prepared.
 function adeOptions(runners: readonly Row[], current: string | undefined): string[] {

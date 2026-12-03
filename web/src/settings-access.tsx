@@ -1,39 +1,30 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Minus, Plus } from 'lucide-react'
 import { api } from './api'
 import { copyText } from './clipboard'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
-import { ActorName } from './issue-ui'
-import { DetectButton, RunnerModels } from './model-fields'
+import { ActorName, Sheet } from './issue-ui'
+import { DetectButton } from './model-fields'
+import { runnerCatalogs } from './models'
 import { toolName } from './run-marks'
-import { adeName, runnerADEs, runnerConnected } from './runs'
+import { adeName, formatDuration, maxRunning, runnerADEs, runnerState, runnerStateText } from './runs'
 import { useNow } from './run-block'
+import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type TokenList } from './settings-ui'
 import { store, useRows } from './store/hooks'
-import { object } from './store/model'
+import { object, type Row } from './store/model'
 import { uuid7Time } from './store/run-events'
-import { stamp } from './timeline'
 
 function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
   return <div className="secret-row">
     <code className="secret-value" aria-label={label}>{value}</code>
-    <Button type="button" variant="outline" size="icon-lg" className="mobile-control" aria-label={`${label} 복사`} onClick={async () => {
+    <Button type="button" variant="outline" className="mobile-control" aria-label={`${label} 복사`} onClick={async () => {
       if (await copyText(value)) {
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
       }
-    }}>{copied ? <Check /> : <Copy />}</Button>
-  </div>
-}
-
-// The token only exists in this response; closing the panel drops it for good.
-function Secret({ token, command, onClose }: { token: string; command: string; onClose: () => void }) {
-  return <div className="secret-once" role="status">
-    <p>지금만 볼 수 있습니다. 복사해 두세요.</p>
-    <CopyField label="토큰" value={token} />
-    <CopyField label="명령" value={command} />
-    <Button type="button" variant="outline" size="lg" className="mobile-control justify-self-start" onClick={onClose}>닫기</Button>
+    }}>{copied ? <Check /> : <Copy />}복사</Button>
   </div>
 }
 
@@ -41,63 +32,122 @@ function readCreated(data: unknown): { id: string; token: string } | undefined {
   return object(data) && typeof data.id === 'string' && typeof data.token === 'string' ? { id: data.id, token: data.token } : undefined
 }
 
-export function RunnerSettings() {
+// One line under a runner's name: its state, then what it reported (tool, ADEs, models), or when it was last seen.
+export function runnerLine(runner: Row, now: number): string {
+  const state = runnerState(runner, now)
+  if (state === 'waiting') return runnerStateText.waiting
+  const ades = runnerADEs(runner)
+  const catalogs = runnerCatalogs(runner)
+  const models = catalogs.reduce((sum, catalog) => sum + catalog.models.length, 0)
+  const lastSeen = Date.parse(String(runner.last_seen_at))
+  return [
+    runnerStateText[state],
+    state === 'disconnected' && !Number.isNaN(lastSeen) ? `마지막 연결 ${formatDuration(now - lastSeen)} 전` : '',
+    runner.tool ? toolName(runner.tool) : '',
+    ades.length ? `ADE ${ades.length}개` : '',
+    catalogs.length ? `모델 ${models}개` : '',
+    ...catalogs.filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)} 감지 실패`),
+  ].filter(Boolean).join(' · ')
+}
+
+// Saved at once: the −/+ is the only way to change it, so there is nothing to undo before a save.
+function Concurrency() {
+  const current = maxRunning(useRows('settings'))
+  const set = (value: number) => { void store.request('setting.set', { key: 'max_running', value }) }
+  return <div className="set-row">
+    <div className="set-grow"><span>동시 실행</span><span className="set-sub">한 번에 실행하는 봇 수</span></div>
+    <span className="stepper" role="group" aria-label="동시 실행">
+      <Button type="button" variant="ghost" size="icon" className="mobile-control" aria-label="줄이기" disabled={current <= 1} onClick={() => set(current - 1)}><Minus /></Button>
+      <output className="font-mono" aria-live="polite">{current}</output>
+      <Button type="button" variant="ghost" size="icon" className="mobile-control" aria-label="늘리기" disabled={current >= 99} onClick={() => set(current + 1)}><Plus /></Button>
+    </span>
+  </div>
+}
+
+function RunnerRow({ runner, now }: { runner: Row; now: number }) {
+  const [confirm, setConfirm] = useState(false)
+  const state = runnerState(runner, now)
+  const failures = runnerCatalogs(runner).filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)}: ${catalog.error}`).join('\n')
+  async function remove() {
+    try {
+      await api('DELETE', `/api/runners/${encodeURIComponent(String(runner.id))}`)
+    } catch {
+      store.notify('러너 삭제')
+    }
+  }
+  return <div className="set-row">
+    <span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />
+    <div className="set-grow"><span className="truncate">{String(runner.name)}</span><span className="set-sub" title={failures || undefined}>{runnerLine(runner, now)}</span></div>
+    {state === 'connected' && <DetectButton runnerId={String(runner.id)}>모델 다시 감지</DetectButton>}
+    <RowMenu label={`${String(runner.name)} 메뉴`} items={[{ label: '삭제', destructive: true, onSelect: () => setConfirm(true) }]} />
+    <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => void remove()}>
+      <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · 이 러너에서 진행 중인 실행은 실패로 끝납니다</p>
+    </Confirm>
+  </div>
+}
+
+// The connect steps open in place; the new runner's line turns to 연결됨 here once it reports in.
+function AddRunner({ onDone }: { onDone: () => void }) {
   const runners = useRows('runners')
   const now = useNow()
+  const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const [created, setCreated] = useState<{ token: string; name: string }>()
+  const [created, setCreated] = useState<{ id: string; token: string; name: string }>()
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = event.currentTarget
-    const name = String(new FormData(form).get('name') ?? '').trim()
-    if (!name || busy) return
+    const value = name.trim()
+    if (!value || busy) return
     setBusy(true)
     setError(false)
     try {
-      const result = readCreated(await api('POST', '/api/runners', { name }))
+      const result = readCreated(await api('POST', '/api/runners', { name: value }))
       if (!result) throw new Error('Invalid runner')
-      setCreated({ token: result.token, name })
-      form.reset()
+      setCreated({ ...result, name: value })
     } catch {
       setError(true)
     }
     setBusy(false)
   }
-  async function remove(id: string) {
-    try {
-      await api('DELETE', `/api/runners/${encodeURIComponent(id)}`)
-    } catch {
-      store.notify('러너 삭제')
-    }
-  }
-  return <section id="runners" className="glass-panel settings-section">
-    <h2>러너</h2>
-    <div className="grid">{runners.map(runner => {
-      const on = runnerConnected(runner, now)
-      const ades = runnerADEs(runner)
-      return <div key={String(runner.id)} className="settings-row">
-        <span className="led" data-on={on || undefined} aria-hidden="true" />
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3"><span className="font-medium">{String(runner.name)}</span><span className="text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span></div>
-          <div className="bots-spec">{[runner.tool ? toolName(runner.tool) : '', ades.map(adeName).join(', ')].filter(Boolean).join(' · ') || '아직 연결되지 않음'}</div>
-          <RunnerModels runner={runner} now={now} />
-        </div>
-        {on && <DetectButton runnerId={String(runner.id)} />}
-        <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" onConfirm={() => void remove(String(runner.id))}
-          trigger={<Button type="button" variant="ghost" className="mobile-control">삭제</Button>}>
-          <p className="text-muted-foreground"><span className="font-medium">{String(runner.name)}</span> · 이 러너에서 진행 중인 실행은 실패로 끝납니다</p>
-        </Confirm>
+  if (!created) return <form className="glass-panel set-card set-callout" onSubmit={create}>
+    <div className="set-card-head"><h3>러너 추가</h3></div>
+    <div className="set-row set-wrap">
+      <label className="set-field set-grow">이름<input className="field" value={name} onChange={event => setName(event.target.value)} autoComplete="off" autoFocus /></label>
+      <div className="flex gap-2 self-end">
+        <Button type="button" variant="outline" className="mobile-control" onClick={onDone}>취소</Button>
+        <Button type="submit" className="mobile-control" disabled={busy || !name.trim()}>러너 만들기</Button>
       </div>
-    })}
-    {!runners.length && <p className="text-muted-foreground">러너 없음</p>}</div>
-    <form onSubmit={create} className="settings-form">
-      <label>이름<input className="field" name="name" autoComplete="off" required /></label>
-      <Button type="submit" size="lg" className="mobile-control" disabled={busy}>러너 만들기</Button>
-    </form>
-    {error && <p role="alert" className="text-destructive">러너를 만들지 못했습니다</p>}
-    {created && <Secret token={created.token} command={`mt runner register --url ${location.origin} --token ${created.token} --name ${created.name}`} onClose={() => setCreated(undefined)} />}
+    </div>
+    {error && <p role="alert" className="set-row text-destructive">러너를 만들지 못했습니다</p>}
+  </form>
+  const runner = runners.find(item => item.id === created.id)
+  const connected = runner !== undefined && runnerState(runner, now) === 'connected'
+  return <section className="glass-panel set-card set-callout" aria-label={`${created.name} 연결`}>
+    <div className="set-card-head"><h3>{created.name} 연결</h3></div>
+    <div className="set-row"><span className="set-step">1</span><div className="set-grow"><span>그 기기에 mt 설치</span><span className="set-sub">이미 있으면 건너뜁니다.</span></div></div>
+    <div className="set-row"><span className="set-step">2</span><CopyField label="등록 명령" value={`mt runner register --url ${location.origin} --token ${created.token} --name ${JSON.stringify(created.name)}`} /></div>
+    <div className="set-row"><span className="set-step">3</span><CopyField label="시작 명령" value="mt runner install" /></div>
+    <div className="set-row" role="status">
+      <span className="led" data-on={connected || undefined} data-state={connected ? 'connected' : 'waiting'} aria-hidden="true" />
+      <span className="set-grow set-sub">{connected ? '연결됨' : '연결을 기다리는 중입니다. 연결되면 이 줄이 바뀝니다. 토큰은 이 창을 닫으면 다시 볼 수 없습니다.'}</span>
+      <Button type="button" variant={connected ? 'default' : 'outline'} className="mobile-control" onClick={onDone}>완료</Button>
+    </div>
   </section>
+}
+
+export function RunnerSettings() {
+  const runners = useRows('runners')
+  const now = useNow()
+  const [adding, setAdding] = useState(false)
+  return <div className="settings-stack">
+    <AreaHead title="러너">{!adding && <Button type="button" className="mobile-control" onClick={() => setAdding(true)}><Plus />러너 추가</Button>}</AreaHead>
+    {adding && <AddRunner onDone={() => setAdding(false)} />}
+    <Group>
+      {runners.map(runner => <RunnerRow key={String(runner.id)} runner={runner} now={now} />)}
+      {!runners.length && <p className="set-row text-muted-foreground">러너 없음</p>}
+      <Concurrency />
+    </Group>
+  </div>
 }
 
 type Token = { id: string; actor_id: string }
@@ -107,14 +157,12 @@ function readTokens(data: unknown): Token[] {
   return data.filter(object).map(item => ({ id: String(item.id), actor_id: String(item.actor_id) }))
 }
 
-export function TokenSettings() {
-  const actors = useRows('actors')
+// Tokens are not synced rows (SPEC §6.1), so the settings frame asks the server once and again after a change.
+export function useTokenList(): TokenList {
   const [tokens, setTokens] = useState<Token[]>()
   const [failed, setFailed] = useState(false)
   const [version, setVersion] = useState(0)
-  const [busy, setBusy] = useState(false)
-  const [created, setCreated] = useState<string>()
-  const reload = useCallback(() => setVersion(value => value + 1), [])
+  const reloadTokens = useCallback(() => setVersion(value => value + 1), [])
   useEffect(() => {
     let current = true
     api('GET', '/api/tokens').then(data => {
@@ -124,55 +172,93 @@ export function TokenSettings() {
     }).catch(() => { if (current) setFailed(true) })
     return () => { current = false }
   }, [version])
-  const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
+  return { tokens, tokensFailed: failed, reloadTokens }
+}
+
+function CreateToken() {
+  const actors = useRows('actors')
+  const { reloadTokens } = useSettingsData()
   const human = actors.find(actor => actor.kind === 'human')
+  const [open, setOpen] = useState(false)
+  const [actor, setActor] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [created, setCreated] = useState<string>()
+  const change = (next: boolean) => {
+    setOpen(next)
+    if (!next) { setCreated(undefined); setFailed(false); setActor('') }
+  }
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const actor = String(new FormData(event.currentTarget).get('actor') ?? human?.id ?? '')
-    if (!actor || busy) return
+    const target = actor || String(human?.id ?? '')
+    if (!target || busy) return
     setBusy(true)
     setFailed(false)
     try {
-      const result = readCreated(await api('POST', '/api/tokens', { actor_id: actor }))
+      const result = readCreated(await api('POST', '/api/tokens', { actor_id: target }))
       if (!result) throw new Error('Invalid token')
       setCreated(result.token)
-      reload()
+      reloadTokens()
     } catch {
       setFailed(true)
     }
     setBusy(false)
   }
-  async function remove(id: string) {
+  return <Sheet title="토큰 만들기" open={open} onOpenChange={change}
+    trigger={<Button type="button" variant="outline" className="mobile-control"><Plus />토큰 만들기</Button>}>
+    {created ? <div className="grid gap-3">
+      <p className="text-muted-foreground">지금만 볼 수 있습니다. 복사해 두세요.</p>
+      <CopyField label="토큰" value={created} />
+      <CopyField label="명령" value={`mt login --url ${location.origin} --token ${created}`} />
+      <Button type="button" className="mobile-control justify-self-end" onClick={() => change(false)}>완료</Button>
+    </div> : <form onSubmit={create} className="grid gap-3">
+      <label className="set-field">대상<select className="field" value={actor || String(human?.id ?? '')} onChange={event => setActor(event.target.value)}>
+        {actors.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.name)}</option>)}
+      </select></label>
+      {failed && <p role="alert" className="text-destructive">토큰을 만들지 못했습니다</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" className="mobile-control" onClick={() => change(false)}>취소</Button>
+        <Button type="submit" className="mobile-control" disabled={busy || !actors.length}>토큰 만들기</Button>
+      </div>
+    </form>}
+  </Sheet>
+}
+
+function TokenRow({ token, actor }: { token: Token; actor?: Row }) {
+  const { reloadTokens } = useSettingsData()
+  const [confirm, setConfirm] = useState(false)
+  const at = uuid7Time(token.id)
+  async function remove() {
     try {
-      await api('DELETE', `/api/tokens/${encodeURIComponent(id)}`)
-      reload()
+      await api('DELETE', `/api/tokens/${encodeURIComponent(token.id)}`)
+      reloadTokens()
     } catch {
       store.notify('토큰 삭제')
     }
   }
-  return <section id="tokens" className="glass-panel settings-section">
-    <h2>API 토큰</h2>
-    <div className="grid">{tokens?.map(token => {
-      const actor = actorMap.get(token.actor_id)
-      const at = uuid7Time(token.id)
-      return <div key={token.id} className="settings-row">
-        <span />
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{actor ? <ActorName actor={actor} badge /> : <span className="text-faint">{token.actor_id}</span>}{at && <time className="issue-key" dateTime={at}>{stamp(at)}</time>}</div>
-        <Confirm title="토큰을 삭제할까요?" confirmLabel="삭제" onConfirm={() => void remove(token.id)}
-          trigger={<Button type="button" variant="ghost" className="mobile-control">삭제</Button>}>
-          <p className="text-muted-foreground">이 토큰을 쓰는 곳은 더 이상 접속할 수 없습니다</p>
-        </Confirm>
-      </div>
-    })}
-    {tokens && !tokens.length && <p className="text-muted-foreground">토큰 없음</p>}
-    {!tokens && !failed && <p className="text-muted-foreground">불러오는 중</p>}</div>
-    {failed && <p role="alert" className="text-destructive">토큰을 불러오거나 만들지 못했습니다</p>}
-    <form onSubmit={create} className="settings-form">
-      <label>대상<select className="field" name="actor" defaultValue={String(human?.id ?? '')}>
-        {actors.map(actor => <option key={String(actor.id)} value={String(actor.id)}>{String(actor.name)}</option>)}
-      </select></label>
-      <Button type="submit" size="lg" className="mobile-control" disabled={busy || !actors.length}>토큰 만들기</Button>
-    </form>
-    {created && <Secret token={created} command={`mt login --url ${location.origin} --token ${created}`} onClose={() => setCreated(undefined)} />}
-  </section>
+  return <div className="set-row">
+    <div className="set-grow">
+      <span>{actor ? <ActorName actor={actor} badge /> : <span className="text-faint">{token.actor_id}</span>}</span>
+      <span className="set-sub">{[actor?.kind === 'bot' ? '봇으로 동작' : 'mt login 용', at ? `${monthDay(at)} 만듦` : ''].filter(Boolean).join(' · ')}</span>
+    </div>
+    <RowMenu label="토큰 메뉴" items={[{ label: '삭제', destructive: true, onSelect: () => setConfirm(true) }]} />
+    <Confirm title="토큰을 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => void remove()}>
+      <p className="text-muted-foreground">이 토큰을 쓰는 곳은 더 이상 접속할 수 없습니다</p>
+    </Confirm>
+  </div>
+}
+
+export function TokenSettings() {
+  const actors = useRows('actors')
+  const { tokens, tokensFailed } = useSettingsData()
+  const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))
+  return <div className="settings-stack">
+    <AreaHead title="API 토큰"><CreateToken /></AreaHead>
+    <Group>
+      {tokens?.map(token => <TokenRow key={token.id} token={token} actor={actorMap.get(token.actor_id)} />)}
+      {tokens && !tokens.length && <p className="set-row text-muted-foreground">토큰 없음</p>}
+      {!tokens && !tokensFailed && <p className="set-row text-muted-foreground">불러오는 중</p>}
+      {tokensFailed && <p role="alert" className="set-row text-destructive">토큰을 불러오지 못했습니다</p>}
+    </Group>
+  </div>
 }

@@ -9,6 +9,7 @@ import { QuickCreate } from './quick-create'
 import { useAppBadge } from './push'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
+import { settingsTitle } from './settings'
 import { Shortcuts, type PaletteMode } from './shortcuts'
 import { useInbox } from './inbox'
 import { RunnerStatus } from './run-marks'
@@ -68,9 +69,9 @@ export function App() {
         <Link to="/search"><Search />검색<kbd className="kbd ml-auto">/</kbd></Link>
       </nav>
       <div className="side-projects">
-        <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings" />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
+        <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings/projects" search={{ new: true }} />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
         <nav className="side-links" aria-label="프로젝트">
-          {projects.map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span><span className="side-count">{projectTotals.get(item.id) ?? 0}</span></Link>)}
+          {projects.filter(item => item.archived_at == null).map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span><span className="side-count">{projectTotals.get(item.id) ?? 0}</span></Link>)}
         </nav>
       </div>
       <div className="side-footer">
@@ -82,7 +83,8 @@ export function App() {
     <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`}>
       <header className="app-header">
         <h1>{project ? <><ProjectName project={project} /><span className="issue-key">{project.key}</span></>
-          : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></> : title}
+          : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></>
+          : pathname.startsWith('/settings/') ? <><span className="hidden md:inline">설정</span><span className="truncate md:hidden">{settingsTitle(pathname, projects)}</span></> : title}
           {pathname === '/' && count > 0 && <span className="font-mono text-[13px] text-brand md:hidden">{count}</span>}
         </h1>
         <div className="mobile-header-actions">

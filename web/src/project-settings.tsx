@@ -1,21 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Switch } from '@base-ui/react/switch'
+import { ChevronRight, Plus, TriangleAlert } from 'lucide-react'
 import { api } from './api'
 import { Button } from './components/ui/button'
-import { Dot, colors, finishText } from './issue-ui'
+import { Confirm } from './confirm'
+import { Dot, Sheet, colors, finishText } from './issue-ui'
 import { projectKeyProblem } from './project-key'
 import { RepoPathField } from './repo-path-field'
-import { BotSettings, ConcurrencySetting } from './settings-bots'
-import { finishWarnings } from './runs'
-import { RunnerSettings, TokenSettings } from './settings-access'
-import { NotificationSettings } from './settings-push'
+import { trustResults, trustSummary } from './repo-trust'
+import { useNow } from './run-block'
+import { finishWarnings, runnerConnected, runnerState, runnerStateText } from './runs'
+import { SetupList } from './settings'
+import { AreaHead, Group, RowMenu } from './settings-ui'
 import { store, useRows, useStore } from './store/hooks'
-import { trustResults, trustText } from './repo-trust'
 import { uuid7, type Project, type Row } from './store/model'
 
+const keyLabel = '키 · 영문 대문자 2~5자'
+
 function ColorInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return <fieldset className="color-input"><legend>색</legend><div className="flex flex-wrap">
+  return <fieldset className="set-field"><legend>색</legend><div className="flex flex-wrap">
     {colors.map(([name, color]) => <label key={color} className="color-choice" title={name}>
       <input type="radio" name="color" value={color} checked={color === value} onChange={() => onChange(color)} aria-label={name} />
       <Dot color={color} />
@@ -27,12 +31,16 @@ function ColorInput({ value, onChange }: { value: string; onChange: (value: stri
 const projectDefaults: Readonly<Record<string, unknown>> = {
   finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false, github_repo: null, merge_via: 'local', merge_method: 'merge',
 }
+const saved = (project: Project, key: string) => project[key] ?? projectDefaults[key] ?? null
+// Only the fields that differ from the row go to the server, so a group never overwrites another group's fields.
+const changes = (project: Project, fields: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== saved(project, key)))
 
 // The repository a runner reads from the project's origin; it only suggests the field's value (SPEC §8.8).
-function useOriginSuggestion(projectId: string | undefined, enabled: boolean): string {
+function useOriginSuggestion(projectId: string, enabled: boolean): string {
   const [suggestion, setSuggestion] = useState('')
   useEffect(() => {
-    if (!projectId || !enabled) return
+    if (!enabled) return
     let current = true
     api('GET', `/api/projects/${projectId}/github-origin`)
       .then(body => { if (current && typeof body === 'object' && body !== null && 'repo' in body && typeof body.repo === 'string') setSuggestion(body.repo) })
@@ -42,181 +50,287 @@ function useOriginSuggestion(projectId: string | undefined, enabled: boolean): s
   return suggestion
 }
 
-function ProjectForm({ project }: { project?: Project }) {
+const repoPath = (repos: readonly Row[], projectId: string) => repos.filter(repo => repo.project_id === projectId && typeof repo.path === 'string' && repo.path !== '').map(repo => String(repo.path))
+
+function summary(project: Project) {
+  return [`완료 시 ${finishText.get(String(project.finish ?? 'review')) ?? '리뷰 요청'}`, project.merge_via === 'github' ? 'GitHub PR' : ''].filter(Boolean).join(' · ')
+}
+
+function NeedsRepo() {
+  return <span className="set-badge" data-tone="ask"><TriangleAlert />저장소 연결 필요</span>
+}
+
+function ProjectRow({ project, paths }: { project: Project; paths: readonly string[] }) {
+  return <Link to="/settings/projects/$projectId" params={{ projectId: project.id }} className="set-row set-link">
+    <Dot color={project.color} />
+    <div className="set-grow">
+      <span className="truncate">{project.name} <span className="issue-key">{project.key}</span></span>
+      <span className="set-sub">{summary(project)}</span>
+    </div>
+    {project.archived_at == null && (paths.length ? <span className="set-path max-md:hidden" title={paths.join("\n")}><bdi dir="ltr">{paths[0]}</bdi></span> : <NeedsRepo />)}
+    <ChevronRight className="text-faint" />
+  </Link>
+}
+
+// Name, key and color only; everything else is set on the project's own screen, where creating leads.
+function NewProject({ requested }: { requested: boolean }) {
   const projects = useRows('projects')
-  const bots = useRows('bots')
-  const [keyError, setKeyError] = useState<string>()
-  const [color, setColor] = useState(String(project?.color ?? colors[0][1]))
-  const [finish, setFinish] = useState(String(project?.finish ?? 'review'))
-  const [testCmd, setTestCmd] = useState(String(project?.test_cmd ?? ''))
-  const [deployCmd, setDeployCmd] = useState(String(project?.deploy_cmd ?? ''))
-  const [mergeVia, setMergeVia] = useState(String(project?.merge_via ?? 'local'))
-  const [mergeMethod, setMergeMethod] = useState(String(project?.merge_method ?? 'merge'))
-  const [githubRepo, setGithubRepo] = useState(String(project?.github_repo ?? ''))
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [key, setKey] = useState('')
+  const [color, setColor] = useState<string>(colors[0][1])
+  const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const suggestion = useOriginSuggestion(project?.id, mergeVia === 'github')
-  const warnings = finishWarnings(finish, testCmd, deployCmd, bots)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const data = new FormData(form)
-    const fields = {
-      name: String(data.get('name')).trim(), key: String(data.get('key')).toUpperCase().trim(), color, finish,
-      test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null, push_after_merge: data.get('push_after_merge') === 'on',
-      merge_via: mergeVia, merge_method: mergeMethod, github_repo: githubRepo.trim() || null,
-    }
-    const problem = projectKeyProblem(String(data.get('key')), projects, project?.id)
-    setKeyError(problem)
-    if (!fields.name || problem) return
-    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== (project?.[key] ?? projectDefaults[key])))
-    setBusy(true)
-    if (project) {
-      if (Object.keys(patch).length) await store.request('project.update', { id: project.id, patch })
-    } else if (await store.request('project.create', { id: uuid7(), ...fields })) {
-      form.reset()
-      setColor(colors[0][1])
-      setFinish('review')
-      setTestCmd('')
-      setDeployCmd('')
-      setMergeVia('local')
-      setMergeMethod('merge')
-      setGithubRepo('')
-    }
-    setBusy(false)
+  useEffect(() => {
+    // Drop ?new from the address first, so closing the sheet does not land on a URL that opens it again.
+    if (requested) void navigate({ to: '/settings/projects', search: {}, replace: true }).then(() => setOpen(true))
+  }, [requested, navigate])
+  const change = (next: boolean) => {
+    setOpen(next)
+    if (!next) { setName(''); setKey(''); setColor(colors[0][1]); setProblem(undefined) }
   }
-  return <form onSubmit={submit} className="settings-form">
-    <label>이름<input className="field" name="name" defaultValue={project?.name} required /></label>
-    <label>키<input className="field key-field" name="key" defaultValue={project?.key} minLength={2} maxLength={5} pattern="[A-Za-z]{2,5}" autoCapitalize="characters" aria-invalid={keyError !== undefined} aria-describedby={keyError ? 'key-error' : undefined} onChange={() => setKeyError(undefined)} required /></label>
-    {keyError && <p id="key-error" role="alert" className="w-full text-destructive">{keyError}</p>}
-    <ColorInput value={color} onChange={setColor} />
-    <label>완료 시<select className="field" name="finish" value={finish} onChange={event => setFinish(event.target.value)}>
-      {[...finishText].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
-    <label>테스트 명령<input className="field path-field" name="test_cmd" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
-    <label>배포 명령<input className="field path-field" name="deploy_cmd" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>
-    <label className="check-label"><input type="checkbox" name="push_after_merge" defaultChecked={project?.push_after_merge === true} />머지 후 push</label>
-    <label>머지<select className="field" name="merge_via" value={mergeVia} onChange={event => setMergeVia(event.target.value)}>
-      <option value="local">로컬</option>
-      <option value="github">GitHub PR</option>
-    </select></label>
-    {mergeVia === 'github' && <>
-      <label>GitHub 저장소<input className="field path-field" name="github_repo" value={githubRepo} onChange={event => setGithubRepo(event.target.value)} placeholder="acme/web-app" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*/[A-Za-z0-9_.\-]+" autoComplete="off" spellCheck={false} required /></label>
-      {suggestion && suggestion !== githubRepo.trim() && <Button type="button" size="lg" variant="outline" className="font-mono" title="origin" aria-label={`origin의 저장소 ${suggestion} 입력`} onClick={() => setGithubRepo(suggestion)}>{suggestion}</Button>}
-      <label>머지 방식<select className="field" name="merge_method" value={mergeMethod} onChange={event => setMergeMethod(event.target.value)}>
-        <option value="merge">머지 커밋</option>
-        <option value="squash">스쿼시</option>
-      </select></label>
-    </>}
-    {warnings.map(warning => <p key={warning} role="status" className="w-full text-status-ask">{warning}</p>)}
-    <Button type="submit" size="lg" disabled={busy}>{project ? '저장' : '프로젝트 만들기'}</Button>
-  </form>
-}
-
-function RepoTrust({ repo }: { repo: Row }) {
-  const pending = typeof repo.trust_request === 'string'
-  const results = trustResults(repo)
-  return <div className="repo-trust">
-    {pending
-      ? <span className="text-muted-foreground" role="status">등록 중</span>
-      : results?.map(item => <span key={item.ade} className={item.result === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>{trustText(item)}</span>)}
-    {/* A runner that never answers would otherwise leave no way to ask again. */}
-    <Button type="button" size="lg" variant="outline" onClick={() => { void store.request('project.repo.trust', { id: repo.id }) }}>신뢰 등록</Button>
-  </div>
-}
-
-function RepoForm({ projectId, runner, repo }: { projectId: string; runner: Row; repo?: Row }) {
-  const [busy, setBusy] = useState(false)
-  const [path, setPath] = useState(String(repo?.path ?? ''))
-  const [trust, setTrust] = useState(true)
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const value = new FormData(event.currentTarget).get('path')?.toString().trim() ?? path
-    if (!value || value === repo?.path) return
+    const issue = projectKeyProblem(key, projects)
+    setProblem(issue)
+    if (!name.trim() || issue || busy) return
+    const id = uuid7()
     setBusy(true)
-    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path: value, ...(trust && { trust: true }) })
+    const ok = await store.request('project.create', { id, name: name.trim(), key: key.trim().toUpperCase(), color })
     setBusy(false)
+    // Replace the sheet's own history entry, so back from the new project returns to the list.
+    if (ok) void navigate({ to: '/settings/projects/$projectId', params: { projectId: id }, replace: true })
   }
-  return <div className="grid gap-2">
-    <form onSubmit={save} className="settings-form">
-      <RepoPathField runner={runner} path={path} savedPath={String(repo?.path ?? '')} onChange={setPath} />
-      <label className="check-label"><input type="checkbox" checked={trust} onChange={event => setTrust(event.target.checked)} />ADE에서 신뢰함으로 등록</label>
-      <Button type="submit" size="lg" variant="outline" disabled={busy || !path.trim()}>저장</Button>
-      {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}
+  return <Sheet title="새 프로젝트" open={open} onOpenChange={change}
+    trigger={<Button type="button" className="mobile-control"><Plus />새 프로젝트</Button>}>
+    <form onSubmit={create} className="grid gap-3" noValidate>
+      <label className="set-field">이름<input className="field" value={name} onChange={event => setName(event.target.value)} autoComplete="off" autoFocus /></label>
+      <label className="set-field">{keyLabel}<input className="field key-field" value={key} maxLength={5} autoCapitalize="characters" autoComplete="off" spellCheck={false}
+        aria-invalid={problem !== undefined} aria-describedby={problem ? 'new-key-error' : undefined} onChange={event => { setKey(event.target.value); setProblem(undefined) }} /></label>
+      {problem && <p id="new-key-error" role="alert" className="text-destructive">{problem}</p>}
+      <ColorInput value={color} onChange={setColor} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" className="mobile-control" onClick={() => change(false)}>취소</Button>
+        <Button type="submit" className="mobile-control" disabled={busy || !name.trim() || !key.trim()}>프로젝트 만들기</Button>
+      </div>
     </form>
-    {repo && <RepoTrust repo={repo} />}
-  </div>
+  </Sheet>
 }
 
-function LabelForm({ label }: { label?: Row }) {
-  const [color, setColor] = useState(String(label?.color ?? colors[0][1]))
-  const [busy, setBusy] = useState(false)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const name = String(new FormData(form).get('name')).trim()
-    if (!name || busy) return
-    setBusy(true)
-    if (!label) {
-      if (await store.request('label.create', { id: uuid7(), name, color })) form.reset()
-    } else {
-      const patch = { ...(name !== label.name ? { name } : {}), ...(color !== label.color ? { color } : {}) }
-      if (Object.keys(patch).length) await store.request('label.update', { id: label.id, patch })
-    }
-    setBusy(false)
-  }
-  return <form onSubmit={submit} className="settings-form">
-    <label>이름<input className="field" name="name" defaultValue={String(label?.name ?? '')} required /></label>
-    <ColorInput value={color} onChange={setColor} />
-    <Button type="submit" size="lg" variant={label ? 'outline' : 'default'} disabled={busy}>{label ? '저장' : '라벨 만들기'}</Button>
-    {label && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('label.delete', { id: label.id }) }}>삭제</Button>}
-  </form>
-}
-
-export function Settings({ projectId }: { projectId?: string }) {
+export function ProjectList({ requested = false }: { requested?: boolean }) {
   const projects = useRows('projects')
   const repos = useRows('project_repos')
-  const runners = useRows('runners')
-  const labels = useRows('labels')
-  const { pending, online } = useStore()
-  const [loggingOut, setLoggingOut] = useState(false)
-  const project = projects.find(item => item.id === projectId)
+  const active = projects.filter(project => project.archived_at == null)
+  const archived = projects.filter(project => project.archived_at != null)
   return <div className="settings-stack">
-    <section className="glass-panel settings-section">
-      <h2>프로젝트</h2>
-      <nav aria-label="프로젝트 설정" className="flex flex-wrap items-center gap-2">
-        <Link to="/settings" activeOptions={{ exact: true }} className="settings-link"><Plus />새 프로젝트</Link>
-        {projects.map(item => <Link key={item.id} to="/settings/$projectId" params={{ projectId: item.id }} className="settings-link"><Dot color={item.color} />{item.name}</Link>)}
-      </nav>
-      <ProjectForm key={JSON.stringify([project?.id, project?.name, project?.key, project?.color, project?.finish, project?.test_cmd, project?.deploy_cmd, project?.push_after_merge, project?.github_repo, project?.merge_via, project?.merge_method])} project={project} />
-      {project && <div className="grid gap-3 border-t border-hair pt-4">
-        <h3>저장소 경로</h3>
-        {!runners.length && <p className="text-muted-foreground">러너 없음</p>}
-        {repos.some(row => row.project_id === project.id) && <p className="text-muted-foreground">경로를 삭제해도 ADE의 신뢰는 그대로 남습니다.</p>}
-        {runners.map(runner => {
-          const repo = repos.find(row => row.project_id === project.id && row.runner_id === runner.id)
-          return <RepoForm key={JSON.stringify([project.id, runner.id, repo?.path])} projectId={project.id} runner={runner} repo={repo} />
-        })}
-      </div>}
-    </section>
-    <BotSettings />
-    <RunnerSettings />
-    <TokenSettings />
-    <ConcurrencySetting />
-    <NotificationSettings />
-    <section className="glass-panel settings-section">
-      <h2>라벨</h2>
-      <LabelForm />
-      {labels.map(label => <div key={String(label.id)} className="border-t border-hair pt-4"><LabelForm key={JSON.stringify([label.name, label.color])} label={label} /></div>)}
-    </section>
-    <section className="glass-panel settings-section">
-      <h2>로그아웃</h2>
-      {pending > 0 && <p className="text-muted-foreground" role="status">전송 대기 {pending}개</p>}
-      {!online && <p className="text-muted-foreground">다시 연결 중</p>}
-      <Button type="button" variant="outline" size="lg" disabled={loggingOut || pending > 0} className="justify-self-start" onClick={async () => {
-        setLoggingOut(true)
-        await store.logout()
-        setLoggingOut(false)
-      }}>로그아웃</Button>
-    </section>
+    <SetupList className="max-md:hidden" />
+    <AreaHead title="프로젝트"><NewProject requested={requested} /></AreaHead>
+    <Group>
+      {active.map(project => <ProjectRow key={project.id} project={project} paths={repoPath(repos, project.id)} />)}
+      {!active.length && <p className="set-row text-muted-foreground">프로젝트 없음</p>}
+    </Group>
+    {archived.length > 0 && <Group title="보관한 프로젝트">
+      {archived.map(project => <ProjectRow key={project.id} project={project} paths={[]} />)}
+    </Group>}
+  </div>
+}
+
+function GeneralGroup({ project }: { project: Project }) {
+  const projects = useRows('projects')
+  const [name, setName] = useState(project.name)
+  const [key, setKey] = useState(project.key)
+  const [color, setColor] = useState(String(project.color ?? colors[0][1]))
+  const [problem, setProblem] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const patch = changes(project, { name: name.trim(), key: key.trim().toUpperCase(), color })
+  async function save() {
+    const issue = projectKeyProblem(key, projects, project.id)
+    setProblem(issue)
+    if (!name.trim() || issue) return
+    setBusy(true)
+    await store.request('project.update', { id: project.id, patch })
+    setBusy(false)
+  }
+  return <Group title="일반" dirty={Object.keys(patch).length > 0 && name.trim() !== ''} busy={busy} onSave={save}>
+    <div className="set-fields">
+      <label className="set-field">이름<input className="field" value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></label>
+      <label className="set-field">{keyLabel}<input className="field key-field" value={key} maxLength={5} autoCapitalize="characters" autoComplete="off" spellCheck={false}
+        aria-invalid={problem !== undefined} aria-describedby={problem ? 'key-error' : undefined} onChange={event => { setKey(event.target.value); setProblem(undefined) }} /></label>
+      <ColorInput value={color} onChange={setColor} />
+      {problem && <p id="key-error" role="alert" className="text-destructive set-span">{problem}</p>}
+    </div>
+  </Group>
+}
+
+function RepoTrustLine({ repo }: { repo: Row }) {
+  if (typeof repo.trust_request === 'string') return <span className="set-sub" role="status">폴더 신뢰 등록 중</span>
+  const results = trustResults(repo)
+  if (!results?.length) return null
+  const { text, failed } = trustSummary(results)
+  return <span className="set-sub" data-failed={failed || undefined}>{text}
+    {/* A runner that never answers, or a config it could not edit, would otherwise leave no way to ask again. */}
+    {failed && <Button type="button" variant="link" className="set-inline-action" onClick={() => { void store.request('project.repo.trust', { id: repo.id }) }}>다시 등록</Button>}
+  </span>
+}
+
+function RepoRow({ runner, repo, path, onChange }: { runner: Row; repo?: Row; path: string; onChange: (path: string) => void }) {
+  const now = useNow()
+  const { online } = useStore()
+  const [confirm, setConfirm] = useState(false)
+  const state = runnerState(runner, now)
+  const connected = runnerConnected(runner, now) && online
+  const trust = repo ? <RepoTrustLine repo={repo} /> : null
+  return <div className="set-row set-wrap">
+    <span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />
+    <div className="set-grow set-repo-name">
+      <span className="truncate">{String(runner.name)}</span>
+      {trust ?? <span className="set-sub">{connected ? runnerStateText[state] : `${runnerStateText[state]} · 경로 직접 입력`}</span>}
+    </div>
+    <div className="set-repo-path">
+      <RepoPathField runner={runner} path={path} savedPath={String(repo?.path ?? '')} onChange={onChange} />
+      {repo && <RowMenu label={`${String(runner.name)} 저장소 메뉴`} items={[{ label: '경로 삭제', destructive: true, onSelect: () => setConfirm(true) }]} />}
+    </div>
+    {repo && <Confirm title="저장소 경로를 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => { void store.request('project.repo.remove', { id: repo.id }) }}>
+      <p className="font-mono text-[13px] text-muted-foreground break-all">{String(repo.path)}</p>
+      <p className="text-muted-foreground">경로를 삭제해도 ADE의 신뢰는 그대로 남습니다.</p>
+    </Confirm>}
+  </div>
+}
+
+// One row per runner. Saving a path also registers the folder as trusted with the runner's ADEs (SPEC §8.4).
+function RepoGroup({ project, runners, repos }: { project: Project; runners: readonly Row[]; repos: readonly Row[] }) {
+  const repoOf = (runner: Row) => repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)
+  const [paths, setPaths] = useState<Record<string, string>>(() => Object.fromEntries(runners.map(runner => [String(runner.id), String(repoOf(runner)?.path ?? '')])))
+  const [busy, setBusy] = useState(false)
+  const edits = runners.filter(runner => {
+    const value = (paths[String(runner.id)] ?? '').trim()
+    return value !== '' && value !== (repoOf(runner)?.path ?? '')
+  })
+  async function save() {
+    setBusy(true)
+    for (const runner of edits) {
+      const repo = repoOf(runner)
+      await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: project.id, runner_id: runner.id, path: (paths[String(runner.id)] ?? '').trim(), trust: true })
+    }
+    setBusy(false)
+  }
+  const linked = repoPath(repos, project.id).length > 0
+  return <Group title="저장소" extra={!linked && <NeedsRepo />} dirty={edits.length > 0} busy={busy} onSave={save}>
+    {runners.map(runner => <RepoRow key={String(runner.id)} runner={runner} repo={repoOf(runner)} path={paths[String(runner.id)] ?? ''}
+      onChange={value => setPaths(current => ({ ...current, [String(runner.id)]: value }))} />)}
+    {!runners.length && <div className="set-row"><span className="set-grow text-muted-foreground">러너 없음</span><Button variant="outline" className="mobile-control" render={<Link to="/settings/runners" />} nativeButton={false}>러너 추가</Button></div>}
+  </Group>
+}
+
+const finishChoices = [
+  ['review', '봇이 끝내면 확인함에 올라옵니다. 승인하면 머지합니다.'],
+  ['merge', '테스트 명령이 통과하면 바로 머지합니다.'],
+  ['deploy', '머지한 뒤 배포 명령까지 실행합니다.'],
+] as const
+
+function FinishGroup({ project }: { project: Project }) {
+  const bots = useRows('bots')
+  const [finish, setFinish] = useState(String(saved(project, 'finish')))
+  const [testCmd, setTestCmd] = useState(String(project.test_cmd ?? ''))
+  const [deployCmd, setDeployCmd] = useState(String(project.deploy_cmd ?? ''))
+  const [busy, setBusy] = useState(false)
+  const patch = changes(project, { finish, test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null })
+  // A command that is already set stays visible, so a value that still applies is never hidden.
+  const showTest = finish !== 'review' || project.test_cmd != null
+  const showDeploy = finish === 'deploy' || project.deploy_cmd != null
+  async function save() {
+    setBusy(true)
+    await store.request('project.update', { id: project.id, patch })
+    setBusy(false)
+  }
+  return <Group title="완료 시" dirty={Object.keys(patch).length > 0} busy={busy} onSave={save}>
+    <div role="radiogroup" aria-label="완료 시">
+      {finishChoices.map(([value, note]) => <label key={value} className="set-row set-pick">
+        <input type="radio" name="finish" value={value} checked={finish === value} onChange={() => setFinish(value)} />
+        <span className="set-grow"><span>{finishText.get(value)}</span><span className="set-sub">{note}</span></span>
+      </label>)}
+    </div>
+    {(showTest || showDeploy) && <div className="set-fields set-divide">
+      {showTest && <label className="set-field">테스트 명령<input className="field path-field" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}
+      {showDeploy && <label className="set-field">배포 명령<input className="field path-field" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}
+    </div>}
+    {finishWarnings(finish, testCmd, deployCmd, bots).map(warning => <p key={warning} role="status" className="set-row text-status-ask">{warning}</p>)}
+  </Group>
+}
+
+function Segmented<T extends string>({ label, value, choices, onChange }: { label: string; value: T; choices: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
+  return <span className="segmented" role="group" aria-label={label}>
+    {choices.map(([id, text]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>{text}</button>)}
+  </span>
+}
+
+function MergeGroup({ project }: { project: Project }) {
+  const [via, setVia] = useState<'local' | 'github'>(project.merge_via === 'github' ? 'github' : 'local')
+  const [repo, setRepo] = useState(String(project.github_repo ?? ''))
+  const [method, setMethod] = useState<'merge' | 'squash'>(project.merge_method === 'squash' ? 'squash' : 'merge')
+  const [push, setPush] = useState(project.push_after_merge === true)
+  const [busy, setBusy] = useState(false)
+  const suggestion = useOriginSuggestion(project.id, via === 'github')
+  const patch = changes(project, { merge_via: via, github_repo: repo.trim() || null, merge_method: method, push_after_merge: push })
+  const repoProblem = via === 'github' && !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repo.trim())
+  async function save() {
+    if (repoProblem) return
+    setBusy(true)
+    await store.request('project.update', { id: project.id, patch })
+    setBusy(false)
+  }
+  return <Group title="머지" dirty={Object.keys(patch).length > 0 && !repoProblem} busy={busy} onSave={save}>
+    <div className="set-fields">
+      <div className="set-field"><span>머지</span><Segmented label="머지" value={via} choices={[['local', '로컬'], ['github', 'GitHub PR']]} onChange={setVia} /></div>
+      {via === 'github' && <div className="set-field"><span>머지 방식</span><Segmented label="머지 방식" value={method} choices={[['merge', '머지 커밋'], ['squash', '스쿼시']]} onChange={setMethod} /></div>}
+      {via === 'github' && <label className="set-field set-span">GitHub 저장소<span className="flex flex-wrap items-center gap-2">
+        <input className="field path-field" value={repo} onChange={event => setRepo(event.target.value)} placeholder="acme/web-app" autoComplete="off" spellCheck={false} aria-invalid={repo.trim() !== '' && repoProblem} />
+        {suggestion && suggestion !== repo.trim() && <Button type="button" variant="outline" className="mobile-control font-mono" title="origin" aria-label={`origin의 저장소 ${suggestion} 입력`} onClick={() => setRepo(suggestion)}>{suggestion}</Button>}
+      </span></label>}
+    </div>
+    {/* Pushing after a merge only applies to local merges; a GitHub PR is merged on GitHub. */}
+    {(via === 'local' || project.push_after_merge === true) && <label className="set-row switch-row set-divide">
+      <span className="set-grow">머지 후 push</span>
+      <Switch.Root className="switch" checked={push} onCheckedChange={setPush}><Switch.Thumb className="switch-thumb" /></Switch.Root>
+    </label>}
+  </Group>
+}
+
+function ArchiveGroup({ project }: { project: Project }) {
+  const [confirm, setConfirm] = useState(false)
+  if (project.archived_at != null) return <Group>
+    <div className="set-row">
+      <div className="set-grow"><span>보관한 프로젝트</span><span className="set-sub">목록에서 숨겨져 있습니다.</span></div>
+      <Button type="button" variant="outline" className="mobile-control" onClick={() => { void store.request('project.unarchive', { id: project.id }) }}>복원</Button>
+    </div>
+  </Group>
+  return <Group className="set-danger">
+    <div className="set-row">
+      <div className="set-grow"><span>프로젝트 보관</span><span className="set-sub">목록에서 숨깁니다. 이슈는 남습니다.</span></div>
+      <Button type="button" variant="destructive" className="mobile-control" onClick={() => setConfirm(true)}>보관</Button>
+    </div>
+    <Confirm title="프로젝트를 보관할까요?" confirmLabel="보관" open={confirm} onOpenChange={setConfirm} onConfirm={() => { void store.request('project.archive', { id: project.id }) }}>
+      <p className="text-muted-foreground"><span className="font-medium">{project.name}</span> · 목록에서 숨깁니다. 이슈는 남습니다.</p>
+    </Confirm>
+  </Group>
+}
+
+// General → repository → when done → merge: the order a project needs before a bot can work in it (MY-66).
+export function ProjectSettings({ projectId }: { projectId: string }) {
+  const project = useRows('projects').find(item => item.id === projectId)
+  const runners = useRows('runners')
+  const repos = useRows('project_repos')
+  if (!project) return <div className="settings-stack"><p className="text-muted-foreground">대상을 찾을 수 없습니다</p><Link to="/settings/projects" className="settings-back">프로젝트</Link></div>
+  // Each group remounts only when its own saved fields change, so saving one keeps another's unsaved edits.
+  const own = (...keys: string[]) => JSON.stringify(keys.map(key => project[key] ?? null))
+  const repoKey = JSON.stringify(runners.map(runner => [runner.id, repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)?.path ?? null]))
+  return <div className="settings-stack">
+    <nav aria-label="위치" className="set-crumb max-md:hidden"><Link to="/settings/projects">프로젝트</Link><ChevronRight /><span>{project.name}</span></nav>
+    <GeneralGroup key={own('name', 'key', 'color')} project={project} />
+    <RepoGroup key={repoKey} project={project} runners={runners} repos={repos} />
+    <FinishGroup key={own('finish', 'test_cmd', 'deploy_cmd')} project={project} />
+    <MergeGroup key={own('merge_via', 'github_repo', 'merge_method', 'push_after_merge')} project={project} />
+    <ArchiveGroup project={project} />
   </div>
 }
