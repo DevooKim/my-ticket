@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"my-ticket/server/internal/runner"
 )
@@ -559,5 +561,205 @@ func TestSkillShowsTheProfile(t *testing.T) {
 	}
 	if err := c.run(ctx, []string{"skill", "--profile", "nope"}); err == nil || !strings.Contains(err.Error(), "personal, work") {
 		t.Fatalf("unknown profile: %v", err)
+	}
+}
+
+func TestProjectRepoSetPrefersProfileRunner(t *testing.T) {
+	var mu sync.Mutex
+	var runnerIDs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sync/bootstrap":
+			_, _ = w.Write([]byte(`{"rows":{"projects":[{"id":"p1","key":"APP","name":"App","deleted_at":null}],"runners":[{"id":"r-default","name":"mac","deleted_at":null},{"id":"r-work","name":"mac-work","deleted_at":null}],"project_repos":[]}}`))
+		case "/api/mutations":
+			var body struct {
+				Mutations []struct {
+					Args struct {
+						RunnerID string `json:"runner_id"`
+					} `json:"args"`
+				} `json:"mutations"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			if len(body.Mutations) == 1 {
+				runnerIDs = append(runnerIDs, body.Mutations[0].Args.RunnerID)
+			}
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"results":[{"ok":true}]}`))
+		}
+	}))
+	defer server.Close()
+
+	c, out := runnerCLI(t, server)
+	t.Setenv("MT_PROFILE", "")
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"login", "--profile", "personal", "--url", server.URL, "--token", "tp"},
+		{"login", "--profile", "work", "--url", server.URL, "--token", "tw"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if err := runner.SaveConfig(c.runnerPaths("").config, runner.Config{URL: server.URL, Token: "rt1", ID: "r-default", Name: "mac", Tool: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.SaveConfig(c.runnerPaths("work").config, runner.Config{URL: server.URL, Token: "rt2", ID: "r-work", Name: "mac-work", Tool: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+
+	// Profile with a matching runners/NAME.toml picks that runner without --runner.
+	out.Reset()
+	if err := c.run(ctx, []string{"project", "repo", "set", "APP", repo, "--profile", "work"}); err != nil {
+		t.Fatalf("work profile: %v", err)
+	}
+	// Profile without a matching runners/NAME.toml falls back to runner.toml.
+	out.Reset()
+	if err := c.run(ctx, []string{"project", "repo", "set", "APP", repo, "--profile", "personal"}); err != nil {
+		t.Fatalf("personal profile: %v", err)
+	}
+	// Explicit --runner still wins over the profile runner.
+	out.Reset()
+	if err := c.run(ctx, []string{"project", "repo", "set", "APP", repo, "--profile", "work", "--runner", "mac"}); err != nil {
+		t.Fatalf("explicit runner: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"r-work", "r-default", "r-default"}
+	if len(runnerIDs) != len(want) {
+		t.Fatalf("runner IDs %v, want %v", runnerIDs, want)
+	}
+	for i := range want {
+		if runnerIDs[i] != want[i] {
+			t.Errorf("call %d used runner %q, want %q", i, runnerIDs[i], want[i])
+		}
+	}
+}
+
+func TestAuthFailureNamesProfileWhenMultiple(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	c, _ := profileCLI(t)
+	ctx := context.Background()
+	if err := c.run(ctx, []string{"login", "--profile", "personal", "--url", server.URL, "--token", "bad1"}); err != nil {
+		t.Fatal(err)
+	}
+	// One profile: keep the existing message as-is.
+	err := c.run(ctx, []string{"issue", "list"})
+	if err == nil || err.Error() != "authentication failed; run mt login" {
+		t.Fatalf("single profile 401: %v", err)
+	}
+
+	// Two profiles: name the chosen profile and the exact login command.
+	if err := c.run(ctx, []string{"login", "--profile", "work", "--url", server.URL, "--token", "bad2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"issue", "list", "--profile", "work"}); err == nil || err.Error() != "authentication failed (profile work); run mt login --profile work" {
+		t.Fatalf("work profile 401: %v", err)
+	}
+	if err := c.run(ctx, []string{"issue", "list"}); err == nil || err.Error() != "authentication failed (profile personal); run mt login --profile personal" {
+		t.Fatalf("default profile 401: %v", err)
+	}
+}
+
+func TestProfileListAccountsAndOffline(t *testing.T) {
+	var hits atomic.Int32
+	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/api/me" || r.Header.Get("Authorization") != "Bearer t-ok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"a1","login":"minsu","name":"민수","admin":true,"inbox":0}`))
+	}))
+	defer okServer.Close()
+
+	noLoginServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"a2","login":null,"name":"나","admin":true,"inbox":0}`))
+	}))
+	defer noLoginServer.Close()
+
+	unauthServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer unauthServer.Close()
+
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-r.Context().Done()
+	}))
+	defer slowServer.Close()
+
+	c, out := profileCLI(t)
+	c.profileTimeout = 100 * time.Millisecond
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"login", "--profile", "ok", "--url", okServer.URL, "--token", "t-ok"},
+		{"login", "--profile", "nologin", "--url", noLoginServer.URL, "--token", "t-nl"},
+		{"login", "--profile", "unauth", "--url", unauthServer.URL, "--token", "t-bad"},
+		{"login", "--profile", "slow", "--url", slowServer.URL, "--token", "t-slow"},
+	} {
+		if err := c.run(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+
+	out.Reset()
+	if err := c.run(ctx, []string{"profile", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "ok  ") || !strings.Contains(text, "  @minsu  [기본]\n") {
+		t.Fatalf("text missing account: %q", text)
+	}
+	for _, name := range []string{"nologin", "unauth", "slow"} {
+		if !strings.Contains(text, name+"  ") {
+			t.Fatalf("text missing %s: %q", name, text)
+		}
+	}
+	if strings.Count(text, "@") != 1 {
+		t.Fatalf("unexpected @ in text: %q", text)
+	}
+
+	out.Reset()
+	if err := c.run(ctx, []string{"profile", "list", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Name    string `json:"name"`
+		Account string `json:"account"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 4 {
+		t.Fatalf("json %v %+v", err, rows)
+	}
+	wantAccounts := map[string]string{"ok": "minsu", "nologin": "", "unauth": "", "slow": ""}
+	for _, r := range rows {
+		if r.Account != wantAccounts[r.Name] {
+			t.Errorf("profile %s account %q, want %q", r.Name, r.Account, wantAccounts[r.Name])
+		}
+	}
+
+	// --offline skips all network calls and leaves account empty.
+	hits.Store(0)
+	out.Reset()
+	if err := c.run(ctx, []string{"profile", "list", "--offline", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("--offline made %d requests", hits.Load())
+	}
+	rows = nil
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 4 || rows[0].Account != "" {
+		t.Fatalf("offline json %v %+v", err, rows)
 	}
 }

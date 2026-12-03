@@ -25,15 +25,17 @@ import (
 )
 
 type config struct {
-	URL   string
-	Token string
+	URL     string
+	Token   string
+	Profile string
 }
 type cli struct {
-	in         io.Reader
-	out        io.Writer
-	errout     io.Writer
-	client     *http.Client
-	configPath string
+	in             io.Reader
+	out            io.Writer
+	errout         io.Writer
+	client         *http.Client
+	profileTimeout time.Duration
+	configPath     string
 	runnerPath string
 	stateDir   string
 	agentsDir  string
@@ -111,6 +113,9 @@ func (c *cli) call(ctx context.Context, cfg config, method, path string, body an
 		return nil, resp, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode == 401 {
+		if cfg.Profile != "" {
+			return nil, resp, fmt.Errorf("authentication failed (profile %s); run mt login --profile %s", cfg.Profile, cfg.Profile)
+		}
 		return nil, resp, errors.New("authentication failed; run mt login")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -140,7 +145,7 @@ func parse(args []string) ([]string, map[string]string, bool, error) {
 			continue
 		}
 		key, val, has := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !has && key == "remove" {
+		if !has && (key == "remove" || key == "offline") {
 			// A switch, not an option with a value.
 			val, has = "true", true
 		}
@@ -280,7 +285,7 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		return c.login(ctx, opts, jsonOut)
 	}
 	if p[0] == "profile" {
-		return c.profileCommand(p, opts, jsonOut)
+		return c.profileCommand(ctx, p, opts, jsonOut)
 	}
 	// MY-87 gives mt runner its own --profile.
 	if p[0] == "runner" {
@@ -302,7 +307,7 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	// Inside a run's worktree the bot acts as itself (SPEC §8.7): what it
 	// creates is the bot's, and it reviews the sub-issues it makes.
 	var cfg config
-	var inRun string
+	var inRun, pickedProfile string
 	file, findErr := c.findRun()
 	switch {
 	case findErr == nil:
@@ -315,13 +320,13 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		cfg = choice.Config
+		cfg, pickedProfile = choice.Config, choice.Name
 	}
 	if !validURL(cfg.URL) {
 		return errors.New("invalid server URL; run mt login")
 	}
 	if p[0] == "project" && len(p) >= 2 && p[1] == "repo" {
-		return c.projectRepo(ctx, cfg, p, opts, jsonOut)
+		return c.projectRepo(ctx, cfg, pickedProfile, p, opts, jsonOut)
 	}
 	method, path := "GET", ""
 	var body any

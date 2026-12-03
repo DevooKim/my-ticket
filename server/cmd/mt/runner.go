@@ -481,7 +481,7 @@ func liveRows(rows []map[string]any) []map[string]any {
 	return out
 }
 
-func (c *cli) projectRepo(ctx context.Context, cfg config, p []string, opts map[string]string, jsonOut bool) error {
+func (c *cli) projectRepo(ctx context.Context, cfg config, profile string, p []string, opts map[string]string, jsonOut bool) error {
 	usage := errors.New("usage: mt project repo set KEY [PATH] [--runner NAME] | mt project repo remove KEY [--runner NAME]")
 	if len(p) < 4 || (p[2] != "set" && p[2] != "remove") || (p[2] == "set" && len(p) > 5) || (p[2] == "remove" && len(p) != 4) {
 		return usage
@@ -512,8 +512,16 @@ func (c *cli) projectRepo(ctx context.Context, cfg config, p []string, opts map[
 	var target map[string]any
 	want := opts["runner"]
 	if want == "" {
-		if local, err := runner.LoadConfig(c.runnerPath); err == nil {
-			want = local.ID
+		// Prefer the runner config matching the chosen mt profile, if any.
+		if profile != "" && profile != defaultProfile {
+			if local, err := runner.LoadConfig(c.runnerPaths(profile).config); err == nil && local.ID != "" {
+				want = local.ID
+			}
+		}
+		if want == "" {
+			if local, err := runner.LoadConfig(c.runnerPath); err == nil {
+				want = local.ID
+			}
 		}
 	}
 	for _, row := range runners {

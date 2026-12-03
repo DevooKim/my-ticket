@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // A profile is a server URL plus the token of one account. The server does not
@@ -23,7 +27,7 @@ const defaultProfile = "default"
 
 const folderRuleNote = "폴더 규칙은 mt가 어느 프로필로 요청을 보낼지 고르는 데만 쓴다. 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다."
 
-const profileUsage = "사용법: mt profile list | use NAME | dir PATH NAME | dir PATH --remove | remove NAME\n" + folderRuleNote
+const profileUsage = "사용법: mt profile list [--offline] | use NAME | dir PATH NAME | dir PATH --remove | remove NAME\n" + folderRuleNote
 
 var (
 	profileNamePattern = regexp.MustCompile(`^[a-z0-9-]+$`)
@@ -416,7 +420,11 @@ func (f profileFile) pickProfile(flag, env, cwd, home string) (picked, error) {
 	if entry.URL == "" || entry.Token == "" {
 		return picked{}, errors.New("not logged in; run mt login")
 	}
-	return picked{Name: name, Config: config{URL: entry.URL, Token: entry.Token}, Reason: reason}, nil
+	cfg := config{URL: entry.URL, Token: entry.Token}
+	if len(f.Names) > 1 {
+		cfg.Profile = name
+	}
+	return picked{Name: name, Config: cfg, Reason: reason}, nil
 }
 
 // pick reads the file, the environment and the current folder.
@@ -472,13 +480,16 @@ func (c *cli) saveProfile(name string, cfg config) error {
 	return c.writeProfiles(f)
 }
 
-// profileCommand is `mt profile list|use|dir|remove`. It only edits local settings.
-func (c *cli) profileCommand(p []string, opts map[string]string, jsonOut bool) error {
+// profileCommand is `mt profile list|use|dir|remove`.
+func (c *cli) profileCommand(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
 	if len(p) < 2 {
 		return errors.New(profileUsage)
 	}
 	allowed := map[string]bool{}
-	if p[1] == "dir" {
+	switch p[1] {
+	case "list":
+		allowed["offline"] = true
+	case "dir":
 		allowed["remove"] = true
 	}
 	for k := range opts {
@@ -492,8 +503,8 @@ func (c *cli) profileCommand(p []string, opts map[string]string, jsonOut bool) e
 	}
 	home := c.homeDir()
 	switch {
-	case p[1] == "list" && len(p) == 2:
-		return c.profileList(f, home, jsonOut)
+	case p[1] == "list" && len(p) == 2 && (opts["offline"] == "" || opts["offline"] == "true"):
+		return c.profileList(ctx, f, home, opts["offline"] == "true", jsonOut)
 	case p[1] == "use" && len(p) == 3:
 		if _, ok := f.Profiles[p[2]]; !ok {
 			return f.unknown(p[2])
@@ -570,18 +581,22 @@ func (c *cli) say(jsonOut bool, v map[string]string, text string) error {
 	return err
 }
 
-// profileList never shows a token. An account id can join each row later.
-func (c *cli) profileList(f profileFile, home string, jsonOut bool) error {
+// profileList never shows a token. When online, each profile asks GET /api/me
+// for its account login (within 2s) and leaves the field empty on failure.
+func (c *cli) profileList(ctx context.Context, f profileFile, home string, offline, jsonOut bool) error {
 	type row struct {
 		Name    string   `json:"name"`
 		Host    string   `json:"host"`
+		Account string   `json:"account"`
 		Default bool     `json:"default"`
 		Dirs    []string `json:"dirs"`
 	}
-	rows := []row{}
-	for _, name := range f.Names {
+	rows := make([]row, len(f.Names))
+	var wg sync.WaitGroup
+	for i, name := range f.Names {
+		entry := f.Profiles[name]
 		r := row{Name: name, Default: name == f.Default || f.Default == "" && len(f.Names) == 1, Dirs: []string{}}
-		if u, err := url.Parse(f.Profiles[name].URL); err == nil {
+		if u, err := url.Parse(entry.URL); err == nil {
 			r.Host = u.Host
 		}
 		for _, d := range f.Dirs {
@@ -589,8 +604,16 @@ func (c *cli) profileList(f profileFile, home string, jsonOut bool) error {
 				r.Dirs = append(r.Dirs, d.Path)
 			}
 		}
-		rows = append(rows, r)
+		rows[i] = r
+		if !offline && validURL(entry.URL) && entry.Token != "" {
+			wg.Add(1)
+			go func(idx int, cfg config) {
+				defer wg.Done()
+				rows[idx].Account = c.profileAccount(ctx, cfg)
+			}(i, config{URL: entry.URL, Token: entry.Token})
+		}
 	}
+	wg.Wait()
 	if jsonOut {
 		return json.NewEncoder(c.out).Encode(rows)
 	}
@@ -600,6 +623,9 @@ func (c *cli) profileList(f profileFile, home string, jsonOut bool) error {
 	}
 	for _, r := range rows {
 		line := r.Name + "  " + r.Host
+		if r.Account != "" {
+			line += "  @" + r.Account
+		}
 		if r.Default {
 			line += "  [기본]"
 		}
@@ -613,4 +639,24 @@ func (c *cli) profileList(f profileFile, home string, jsonOut bool) error {
 		fmt.Fprintln(c.out, line)
 	}
 	return nil
+}
+
+func (c *cli) profileAccount(ctx context.Context, cfg config) string {
+	timeout := c.profileTimeout
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	b, _, err := c.call(pctx, cfg, http.MethodGet, "/api/me", nil, nil)
+	if err != nil {
+		return ""
+	}
+	var me struct {
+		Login string `json:"login"`
+	}
+	if json.Unmarshal(b, &me) != nil {
+		return ""
+	}
+	return strings.TrimSpace(me.Login)
 }
