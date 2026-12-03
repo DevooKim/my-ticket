@@ -306,7 +306,6 @@ func squashMerge(ctx context.Context, target, branch, message string) error {
 		}
 		return fmt.Errorf("머지 실패: %w", err)
 	}
-<<<<<<< HEAD
 	if _, err := git(ctx, target, "diff", "--cached", "--quiet"); err == nil {
 		return nil
 	}
@@ -336,9 +335,6 @@ func merged(ctx context.Context, repo, branch, base string) bool {
 func HasBranch(ctx context.Context, repo, branch string) bool {
 	_, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", branch+"^{commit}")
 	return err == nil
-=======
-	return joinCleanup(failed, cleanup(noCancel, repo, worktree, branch))
->>>>>>> caa4575 (feat(my-96): clean up closed worktrees, carry over remote/other-runner branches, and handle cancel during finishing)
 }
 
 // baseCheckout finds the checkout that has base checked out, other than the
