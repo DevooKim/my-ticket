@@ -138,7 +138,7 @@ function linesOf(run: Row, events: readonly RunEvent[], runner: Row | undefined)
   return lines
 }
 
-export function RunBlock({ run, bot, runner, defaultOpen, actions }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean; actions?: ReactNode }) {
+export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, actions }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean; terminalPrompt?: ReactNode; actions?: ReactNode }) {
   const now = useNow()
   const [open, setOpen] = useState(defaultOpen)
   const live = isOpenRun(run)
@@ -168,6 +168,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, actions }: { run: Row;
     {!open && summary && <p className="run-summary" data-failed={state === 'failed' || undefined}>{summary}</p>}
     {open && <>
       {typeof run.feedback === 'string' && run.feedback && <p className="run-feedback"><span>수정 요청</span>{run.feedback}</p>}
+      {terminalPrompt && <div className="run-notice">{terminalPrompt}</div>}
       {!log.loaded && !log.failed && !lines.length && <p className="run-note">불러오는 중</p>}
       {log.failed && <p className="run-note" role="alert">기록을 불러오지 못했습니다</p>}
       {log.loaded && !lines.length && <p className="run-note">기록 없음</p>}

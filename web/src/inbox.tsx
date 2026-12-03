@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowUp, Check, GitBranch, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, CornerDownLeft, GitBranch, RotateCcw } from 'lucide-react'
+import { api } from './api'
+import type { components } from './generated/api'
 import { Button } from './components/ui/button'
 import { clearIfSent, useSaving } from './draft'
 import { ActorName, Dot, ProjectName, Sheet, usePhone } from './issue-ui'
@@ -138,11 +140,58 @@ export function AnswerForm({ run }: { run: Row }) {
   </form>
 }
 
-function TerminalNote({ run }: { run?: Row }) {
-  const command = run ? attachCommand(run) : undefined
-  return <div className="notice-actions">
-    <span className="text-status-ask">터미널에서 확인 필요</span>
-    {command && <CopyCommand command={command} />}
+type KeyInput = components['schemas']['TerminalInput']
+
+function TerminalInput({ notice }: { notice: string }) {
+  const [text, setText] = useState('')
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const saving = useSaving()
+  const send = (input: KeyInput) => saving(async () => {
+    setPending(true)
+    setFailed(false)
+    try {
+      await api('POST', `/api/notices/${encodeURIComponent(notice)}/terminal-input`, input)
+      if (input.text !== undefined) setText(clearIfSent(input.text, ''))
+      return true
+    } catch {
+      setFailed(true)
+      return false
+    } finally {
+      setPending(false)
+    }
+  })
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (text.trim()) void send({ key: 'text', text })
+  }
+  return <>
+    <div className="terminal-keys">
+      <Button type="button" variant="outline" size="icon-lg" className="mobile-control" aria-label="위" disabled={pending} onClick={() => void send({ key: 'up' })}><ArrowUp /></Button>
+      <Button type="button" variant="outline" size="icon-lg" className="mobile-control" aria-label="아래" disabled={pending} onClick={() => void send({ key: 'down' })}><ArrowDown /></Button>
+      <Button type="button" variant="outline" size="lg" className="mobile-control" disabled={pending} onClick={() => void send({ key: 'enter' })}><CornerDownLeft />Enter</Button>
+      <Button type="button" variant="outline" size="lg" className="mobile-control" disabled={pending} onClick={() => void send({ key: 'esc' })}>Esc</Button>
+    </div>
+    <form className="notice-answer" onSubmit={submit}>
+      <input className="field" aria-label="터미널 입력" placeholder="터미널 입력" maxLength={200} value={text} onChange={event => setText(event.target.value)} />
+      <Button type="submit" size="icon-lg" className="mobile-control" aria-label="보내기" disabled={pending || !text.trim()}><ArrowUp /></Button>
+    </form>
+    {failed && <p role="alert" className="text-destructive">터미널 입력 전송을 확인하지 못했습니다</p>}
+  </>
+}
+
+function TerminalNote({ item, copy = false }: { item: InboxItem; copy?: boolean }) {
+  const command = copy && item.run ? attachCommand(item.run) : undefined
+  const title = '터미널에서 확인 필요'
+  const body = typeof item.notice.body === 'string' ? item.notice.body : ''
+  const screen = body === title ? '' : body.startsWith(title + '\n\n') ? body.slice(title.length + 2) : body
+  return <div className="terminal-note">
+    <div className="notice-actions">
+      <span className="text-status-ask">{title}</span>
+      {command && <CopyCommand command={command} />}
+    </div>
+    {screen && <pre className="terminal-screen" tabIndex={0} aria-label="터미널 화면">{screen}</pre>}
+    {item.run?.state === 'waiting' && typeof item.run.terminal === 'string' && item.run.terminal && <TerminalInput notice={item.notice.id} />}
   </div>
 }
 
@@ -160,13 +209,13 @@ function FailedActions({ item }: { item: InboxItem }) {
 export function NoticeActions({ item, keys, reworking, onReworking }: { item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void }) {
   if (item.notice.type === 'review') return <ReviewActions item={item} keys={keys} reworking={reworking} onReworking={onReworking} />
   if (item.notice.type === 'failed') return <FailedActions item={item} />
-  if (inTerminal(item)) return <TerminalNote run={item.run} />
+  if (inTerminal(item)) return <TerminalNote item={item} copy />
   return item.run ? <AnswerForm run={item.run} /> : null
 }
 
 // What a run block in the issue offers for its open item; the attach command is already in the block.
 export function RunNoticeActions({ item }: { item: InboxItem }) {
-  return inTerminal(item) ? null : <NoticeActions item={item} />
+  return inTerminal(item) ? <TerminalNote item={item} /> : <NoticeActions item={item} />
 }
 
 function NoticeDetail({ item }: { item: InboxItem }) {
@@ -184,7 +233,7 @@ function NoticeDetail({ item }: { item: InboxItem }) {
         <PullStatus run={item.run} />
         {reviewFacts(item).map(fact => <span key={fact}>{fact}</span>)}
       </p>
-    </> : <p className="notice-body">{summary}</p>}
+    </> : !inTerminal(item) && <p className="notice-body">{summary}</p>}
     <NoticeActions item={item} keys />
   </article>
 }
@@ -198,12 +247,12 @@ function NoticeCard({ item, now }: { item: InboxItem; now: number }) {
     left: { label: '수정 요청', icon: <RotateCcw />, run: () => setReworking(true) },
   } : {})
   const meta = noticeMeta(item, now)
-  return <article ref={row} {...swipe.bind} className="glass-panel notice-card">
+  return <article ref={row} {...swipe.bind} className="glass-panel notice-card" data-terminal={inTerminal(item) || undefined}>
     {swipe.reveal}
     <div className="swipe-surface notice-card-body">
       <NoticeHead item={item} />
       <h2><IssueLink item={item} className="notice-title" /></h2>
-      <p className="notice-body">{cardSummary(item)}</p>
+      {!inTerminal(item) && <p className="notice-body">{cardSummary(item)}</p>}
       {review && <ChildSummary issue={item.issue} />}
       {(meta || pullRequest(item.run)) && <p className="issue-key">
         {pullRequest(item.run) && <><PullStatus run={item.run} />{meta && ' · '}</>}{meta}
@@ -226,7 +275,7 @@ export function NoticeList() {
       {items.map(item => <button key={item.notice.id} type="button" role="option" aria-selected={item === current} className="notice-row" onClick={() => setChosen(item.notice.id)}>
         <NoticeHead item={item} compact />
         <span className="notice-row-title">{item.issue.title}</span>
-        <span className="notice-row-summary">{noticeSummary(item)}</span>
+        <span className="notice-row-summary">{inTerminal(item) ? '터미널에서 확인 필요' : noticeSummary(item)}</span>
       </button>)}
     </div>
     {current && <NoticeDetail key={current.notice.id} item={current} />}

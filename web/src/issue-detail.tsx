@@ -12,6 +12,7 @@ import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { ReviewGlyph } from './glyphs'
 import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
+import { inTerminal } from './notices'
 import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
 import { botBlank, formatDuration, latestRun } from './runs'
@@ -221,9 +222,12 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
         return <li key={item.id}><CommentCard comment={item.comment} author={author} own={author === human} /></li>
       }
       if (item.kind === 'run') {
-        const open = inbox.find(entry => entry.run?.id === item.run.id)
+        const open = inbox.find(entry => entry.run?.id === item.run.id && !inTerminal(entry))
+        const dialog = inbox.find(entry => entry.run?.id === item.run.id && inTerminal(entry))
+        const actions = open ? !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} /> : stepIn(item.run)
         return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
-          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={open ? !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} /> : stepIn(item.run)} /></li>
+          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={actions}
+          terminalPrompt={dialog && <RunNoticeActions key={dialog.notice.id} item={dialog} />} /></li>
       }
       const actor = actorMap.get(String(item.activity.actor_id ?? '')) ?? human
       return <li key={item.id} className="activity">

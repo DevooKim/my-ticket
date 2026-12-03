@@ -412,6 +412,22 @@ select.field option { background: var(--background); }
 .notice-card h2 { font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
 .notice-card .notice-actions, .notice-card .notice-answer { margin-top: 4px; }
 .notice-card .notice-answer { max-width: none; }
+.notice-card[data-terminal] { touch-action: auto; }
+.notice-card[data-terminal] .notice-card-body, .terminal-note { grid-template-columns: minmax(0, 1fr); }
+.terminal-note { display: grid; min-width: 0; gap: 8px; }
+.terminal-screen {
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  font: 400 13px/20px var(--font-mono);
+  white-space: pre;
+}
+.terminal-keys { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; margin-inline: -4px; }
+.terminal-note .field { min-width: 0; }
 .tab-count { position: absolute; top: 4px; left: calc(50% + 10px); font: 400 13px/16px var(--font-mono); color: var(--brand); }
 .tabbar a { position: relative; }
 /* Phone cards carry text-only buttons, as in the mockup. */
