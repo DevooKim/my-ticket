@@ -42,7 +42,7 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 ## mt 프로필
 
-서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --profile work --url … --token …`으로 저장하고, `mt profile list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. 어느 프로필을 쓸지는 `--profile NAME`, `MT_PROFILE`, 폴더 규칙(`mt profile dir ~/Dev/work work`), 기본 프로필 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 프로필 없이 쓰던 설정 파일은 `default` 프로필로 읽는다.
+서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --profile work --url … --token …`(또는 토큰 대신 `--login <아이디>`를 주고 비밀번호를 입력)으로 저장하고, `mt profile list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. `--profile` 없이 `mt login`을 하면 지금의 기본 프로필을 그 로그인으로 바꾼다. 어느 프로필을 쓸지는 `--profile NAME`, `MT_PROFILE`, 폴더 규칙(`mt profile dir ~/Dev/work work`), 기본 프로필 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 프로필 없이 쓰던 설정 파일은 `default` 프로필로 읽는다.
 
 ## 러너
 
@@ -56,6 +56,16 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 | 상태 폴더(워크트리, 실행 파일, 로그) | `~/.local/state/my-ticket/` | `~/.local/state/my-ticket/runners/work/` |
 | launchd | `my-ticket.runner` | `my-ticket.runner.work` |
 | systemd | `my-ticket-runner.service` | `my-ticket-runner-work.service` |
+
+업무용 러너를 더하는 순서:
+
+```sh
+mt login --profile work --login <업무 계정 아이디> --url https://<서버>   # 비밀번호를 묻는다
+mt runner register --profile work                                     # 러너 이름은 <호스트>-work
+$EDITOR ~/.config/my-ticket/runners/work.toml                         # 아래 [env]를 넣는다
+CLAUDE_CONFIG_DIR=~/.claude-work claude                                # 그 폴더로 ADE에 한 번 로그인
+mt runner install --profile work                                      # 또는 mt runner start --profile work
+```
 
 `mt runner status`는 등록된 러너를 모두 보이고, `--profile`을 주면 그것만 보인다. 자동 시작 항목을 지우는 명령은 `mt runner install`이 출력한다. macOS는 `launchctl bootout gui/$(id -u)/my-ticket.runner.work && rm ~/Library/LaunchAgents/my-ticket.runner.work.plist`, Linux는 `systemctl --user disable --now my-ticket-runner-work.service` 뒤 유닛 파일을 지운다.
 
@@ -77,7 +87,7 @@ GH_CONFIG_DIR = "~/.config/gh-work"
 
 ## MCP
 
-다른 AI 도구에서 my-ticket을 MCP 서버로 연결한다(SPEC §18). 엔드포인트는 `/mcp`(읽기와 쓰기)와 `/mcp/readonly`(읽기만)다. OAuth를 지원하는 클라이언트는 주소만 넣으면 동의 화면에서 비밀번호로 로그인한다. 아니면 설정에서 만든 API 토큰을 `Authorization: Bearer` 헤더로 넘긴다.
+다른 AI 도구에서 my-ticket을 MCP 서버로 연결한다(SPEC §18). 엔드포인트는 `/mcp`(읽기와 쓰기)와 `/mcp/readonly`(읽기만)다. OAuth를 지원하는 클라이언트는 주소만 넣으면 동의 화면에서 아이디와 비밀번호로 로그인하고, 그 계정의 것만 다룬다. 아니면 설정에서 만든 API 토큰을 `Authorization: Bearer` 헤더로 넘긴다.
 
 ```sh
 claude mcp add --transport http my-ticket https://<tailnet 이름>/mcp   # Claude Code. 뒤이어 /mcp에서 로그인
@@ -137,9 +147,15 @@ systemctl --user start my-ticket
 
 첫 계정이 관리자다. 서버가 처음 뜰 때 `.env`의 `MT_PASSWORD_HASH`가 첫 계정의 비밀번호가 되고, 그 뒤로는 DB에 있다. 첫 로그인은 아이디 칸을 비우고 비밀번호만 넣는다. 그다음 "아이디 정하기"에서 아이디(영문 소문자, 숫자, `-`로 2~31자)와 이름을 정하고, 그 뒤로는 아이디와 비밀번호로 로그인한다. `MT_PASSWORD_HASH`는 그 뒤 `.env`에서 지워도 된다.
 
-다른 계정은 관리자가 설정 > 계정 관리의 "초대 링크 만들기"로 만든 링크(7일, 한 번만)로 만든다. 링크는 만들 때 한 번만 보인다. 비밀번호를 잊은 계정에는 같은 화면에서 비밀번호 재설정 링크(1일, 한 번만)를 만들어 보낸다. 사용 중지한 계정은 로그인, API 토큰, 러너가 모두 막히고 데이터는 남는다.
+다른 계정은 관리자가 설정 > 계정 관리의 "초대 링크 만들기"로 만든 링크(7일, 한 번만)로 만든다. 링크는 만들 때 한 번만 보인다. 비밀번호를 잊은 계정에는 같은 화면에서 비밀번호 재설정 링크(1일, 한 번만)를 만들어 보낸다. 사용 중지한 계정은 로그인, API 토큰, 러너가 모두 막히고 데이터는 남는다. 이미 돌던 실행은 그 상태로 남고(그 사람 기기의 터미널도 그대로) 다시 사용하게 하면 이어진다.
 
-0.1.0에서 올릴 때는 지금처럼 `scripts/manage.sh deploy`만 하면 된다. 새 버전이 처음 뜰 때 마이그레이션이 지금의 사람을 첫 계정(관리자)으로 만들고, `MT_PASSWORD_HASH`를 그 비밀번호로 옮긴다. 브라우저의 로그인, API 토큰(MCP 포함), 러너 토큰은 그대로 동작한다. 되돌려야 하면 올리기 전에 `scripts/manage.sh backup`으로 백업을 하나 만들어 두고, 옛 이미지로 바꾼 뒤 `scripts/manage.sh restore <파일>`로 그 백업을 되살린다(새 버전의 DB를 옛 서버가 읽게 마이그레이션을 거꾸로 돌리지 않는다).
+한 브라우저에서 계정 여럿을 쓰려면 사이드바 왼쪽 아래(폰은 머리줄)의 프로필 전환에서 "프로필 추가"로 다른 계정에 로그인한다. 탭마다 다른 프로필을 쓸 수 있고, 로그아웃은 그 탭의 프로필 하나만 한다. `mt`는 위의 "mt 프로필", 봇이 쓸 계정까지 나누려면 "러너"의 프로필별 러너를 본다.
+
+관리자는 재설정 링크를 만들어 직접 쓰면 그 계정으로 로그인할 수 있다(그 계정의 세션은 모두 끝나 본인이 알게 된다). 서버를 가진 사람은 DB도 볼 수 있으므로(아래) 관리자를 믿을 수 있는 서버에만 다른 사람을 초대한다.
+
+0.1.0에서 올릴 때는 지금처럼 `scripts/manage.sh deploy`만 하면 된다. 새 버전이 처음 뜰 때 마이그레이션이 지금의 사람을 첫 계정(관리자)으로 만들고, `MT_PASSWORD_HASH`를 그 비밀번호로 옮긴다. 브라우저의 로그인, API 토큰(MCP 포함), 러너 토큰은 그대로 동작한다. 되돌려야 할 때를 위해 올리기 전에(옛 서버가 돌고 있을 때) `scripts/manage.sh backup`으로 백업을 하나 만들고, 그 파일을 `data/app/backups/` 밖으로 복사해 둔다(그 폴더는 7개만 남긴다). 되돌릴 때는 옛 이미지로 바꾼 뒤 `scripts/manage.sh restore <파일>`로 그 백업을 되살린다(새 버전의 DB를 옛 서버가 읽게 마이그레이션을 거꾸로 돌리지 않는다). 그 사이 새 버전에서 한 일은 없어진다. 백업에는 첨부 파일(`data/app/files/`)이 들어 있지 않아, 그 사이 지운 첨부는 되살린 뒤에도 열리지 않는다. 브라우저와 Mac 앱은 새 버전에서 받은 행을 그대로 들고 있으므로, 되돌린 뒤 브라우저는 로그아웃했다가 다시 로그인하고, Mac 앱은 데이터 폴더(`~/Library/Application Support/my-ticket-mac/`)를 지우고 다시 연다.
+
+`mt`와 러너는 서버와 따로 올려도 된다. 0.1.0의 러너와 `mt`는 새 서버에서 그대로 돌고, 새 `mt`와 러너도 0.1.0 서버에서 돈다. 다만 새 서버에서 아이디를 정한 뒤에는 `mt login`을 비밀번호로 할 때 `--login <아이디>`가 있어야 하고, 이것은 새 `mt`에만 있다.
 
 ### 다른 사람의 접속
 
