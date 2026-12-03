@@ -29,6 +29,8 @@ export function ZoomImage({ src, alt }: { src: string; alt: string }) {
   }
 
   function start(event: PointerEvent<HTMLImageElement>) {
+    // A mouse has the browser's own zoom; only touch and pen need this, and the desktop viewer stays as it was.
+    if (event.pointerType === 'mouse') return
     const at = local(event)
     event.currentTarget.setPointerCapture(event.pointerId)
     fingers.current.set(event.pointerId, at)
