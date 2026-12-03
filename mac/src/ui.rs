@@ -266,13 +266,11 @@ impl Render for Root {
                         .border_1()
                         .border_color(ca(theme::BORDER))
                         .child(div().flex_1().child(toast))
-                        .child(
-                            button("toast-close", "닫기", Tone::Ghost)
-                                .h(px(28.))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.model.update(cx, |m, cx| m.dismiss_toast(cx))
-                                })),
-                        ),
+                        .child(button("toast-close", "✕", Tone::Ghost).h(px(28.)).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.model.update(cx, |m, cx| m.dismiss_toast(cx))
+                            }),
+                        )),
                 )
             })
             .into_any_element()

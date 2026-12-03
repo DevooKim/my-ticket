@@ -106,11 +106,8 @@ pub fn status_mark(status: &str) -> Div {
         "backlog" => ring.border_dashed(),
         "in_progress" => ring.child(div().size(px(5.)).rounded_full().bg(color)),
         "in_review" => ring.child(div().size(px(5.)).rounded_full().bg(color)),
-        "done" => ring
-            .bg(color)
-            .text_color(c(theme::BACKGROUND))
-            .text_size(px(10.))
-            .child("✓"),
+        // A filled circle: a check glyph would be under the 13px minimum.
+        "done" => ring.bg(color),
         "canceled" => ring.bg(color),
         _ => ring,
     };

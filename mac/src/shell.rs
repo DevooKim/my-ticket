@@ -196,9 +196,17 @@ pub fn post(note: Note, events: async_channel::Sender<AppEvent>) {
     }
     // The crate blocks until the notification is clicked or dismissed.
     std::thread::spawn(move || {
-        // Without this the crate looks the app up through AppleScript, which can block on a dialog.
-        if let Err(err) = mac_notification_sys::set_application(BUNDLE_ID) {
-            eprintln!("[mt] notification set_application failed: {err}");
+        // Without this the crate looks the app up through AppleScript, which can block
+        // on a dialog. It may be set once per process; later calls only report that.
+        static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let set = *SET.get_or_init(|| match mac_notification_sys::set_application(BUNDLE_ID) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("[mt] notification set_application failed: {err}");
+                false
+            }
+        });
+        if !set {
             return;
         }
         let response = mac_notification_sys::Notification::new()

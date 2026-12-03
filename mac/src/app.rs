@@ -147,6 +147,7 @@ impl Model {
     /// False when the device store refused it; the caller keeps what was typed.
     pub fn request(&mut self, (name, args): (&str, Value), cx: &mut Context<Self>) -> bool {
         let result = self.engine.lock().request(name, args);
+        let kept = result.is_ok();
         match result {
             Ok(_) => {
                 self.reload();
@@ -160,7 +161,7 @@ impl Model {
             }
         }
         cx.notify();
-        self.toast.as_deref() != Some(STORAGE_ERROR)
+        kept
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {

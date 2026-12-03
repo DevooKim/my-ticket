@@ -24,9 +24,13 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// The first call only records what is already open: items from before
-    /// the app started are not news.
-    pub fn update(&mut self, rows: &Rows) -> Vec<Note> {
+    /// The first call with a synced copy (`ready`) only records what is
+    /// already open: items from before the app started, or from before the
+    /// first sign-in, are not news.
+    pub fn update(&mut self, rows: &Rows, ready: bool) -> Vec<Note> {
+        if !ready {
+            return Vec::new();
+        }
         let items = inbox_items(rows);
         let current: HashMap<String, String> = items
             .iter()
@@ -102,18 +106,34 @@ mod tests {
         }))
     }
 
+    impl Notifier {
+        fn update_ready(&mut self, rows: &Rows) -> Vec<Note> {
+            self.update(rows, true)
+        }
+    }
+
+    #[test]
+    fn nothing_open_at_the_first_sync_is_news() {
+        let mut n = Notifier::default();
+        // A fresh device: nothing stored yet, then the first bootstrap brings open items.
+        assert!(n.update(&Rows::default(), false).is_empty());
+        let open = json!([{"id": "n1", "type": "review", "issue_id": "i", "body": ""}]);
+        assert!(n.update(&rows(open, json!([])), true).is_empty());
+    }
+
     #[test]
     fn announces_new_and_changed_items_once() {
         let mut n = Notifier::default();
         let old = json!({"id": "n0", "type": "failed", "issue_id": "i", "body": "x"});
         assert!(
-            n.update(&rows(json!([old.clone()]), json!([]))).is_empty(),
+            n.update_ready(&rows(json!([old.clone()]), json!([])))
+                .is_empty(),
             "open before start"
         );
 
         let review =
             json!({"id": "n1", "type": "review", "issue_id": "i", "run_id": "r", "body": ""});
-        let notes = n.update(&rows(json!([old.clone(), review.clone()]), json!([])));
+        let notes = n.update_ready(&rows(json!([old.clone(), review.clone()]), json!([])));
         assert_eq!(
             notes,
             [Note {
@@ -124,15 +144,15 @@ mod tests {
             }]
         );
         assert!(n
-            .update(&rows(json!([old.clone(), review.clone()]), json!([])))
+            .update_ready(&rows(json!([old.clone(), review.clone()]), json!([])))
             .is_empty());
 
         let ask = json!({"id": "n2", "type": "question", "issue_id": "i", "body": "몇 시?"});
         let more =
             json!({"id": "n2", "type": "question", "issue_id": "i", "body": "몇 시?\n분 단위?"});
-        assert_eq!(n.update(&rows(json!([ask]), json!([]))).len(), 1);
+        assert_eq!(n.update_ready(&rows(json!([ask]), json!([]))).len(), 1);
         assert_eq!(
-            n.update(&rows(json!([more]), json!([]))).len(),
+            n.update_ready(&rows(json!([more]), json!([]))).len(),
             1,
             "a joined question is news"
         );
@@ -141,6 +161,6 @@ mod tests {
         let fail =
             json!({"id": "n3", "type": "failed", "issue_id": "i", "body": "저장소 경로 없음"});
         let off = json!([{"key": "push_failed", "value": "false"}]);
-        assert!(n.update(&rows(json!([fail]), off)).is_empty());
+        assert!(n.update_ready(&rows(json!([fail]), off)).is_empty());
     }
 }

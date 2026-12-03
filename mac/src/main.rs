@@ -117,7 +117,10 @@ fn main() {
         let events = tx.clone();
         cx.spawn(async move |cx| {
             let mut notifier = Notifier::default();
-            let _ = cx.update(|cx| notifier.update(&model.read(cx).rows));
+            let _ = cx.update(|cx| {
+                let model = model.read(cx);
+                notifier.update(&model.rows, model.engine.lock().ready())
+            });
             while let Ok(event) = rx.recv().await {
                 let _ = cx.update(|cx| match event {
                     AppEvent::Sync(event) => {
@@ -125,7 +128,8 @@ fn main() {
                         model.update(cx, |m, cx| m.on_sync(event, cx));
                         if changed {
                             let rows = model.read(cx).rows.clone();
-                            for note in notifier.update(&rows) {
+                            let ready = model.read(cx).engine.lock().ready();
+                            for note in notifier.update(&rows, ready) {
                                 shell::post(note, events.clone());
                             }
                         }
