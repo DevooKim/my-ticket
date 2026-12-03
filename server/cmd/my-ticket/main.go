@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -177,6 +178,18 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, file
 		store = mtsync.New(conn)
 	}
 	schema := api.Register(router, build)
+	openAPI := schema.OpenAPI()
+	tokenList := &huma.Schema{Type: huma.TypeArray, Items: openAPI.Components.Schemas.Schema(reflect.TypeFor[auth.TokenSummary](), true, "")}
+	openAPI.AddOperation(&huma.Operation{
+		Method: http.MethodGet, Path: "/api/tokens", OperationID: "list-api-tokens",
+		Responses: map[string]*huma.Response{
+			"200": {Description: "API tokens without secrets", Content: map[string]*huma.MediaType{
+				"application/json": {Schema: tokenList},
+			}},
+			"401": {Description: "Authentication required"},
+			"403": {Description: "Only the human actor may list tokens"},
+		},
+	})
 	api.RegisterSync(router, schema, store)
 	api.RegisterV1(schema, store)
 	files := attach.New(store, conn, filesDir)

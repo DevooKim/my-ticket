@@ -22,8 +22,8 @@ import (
 	"my-ticket/server/internal/auth"
 )
 
-// TokenActor returns the actor of a token, or an error for a token that may not be used.
-type TokenActor func(ctx context.Context, token string) (string, error)
+// TokenActor returns the actor and scope of a token, or an error if it cannot be used.
+type TokenActor func(ctx context.Context, token string) (id, scope string, err error)
 
 // Handlers are the read-write endpoint (/mcp) and the read-only one (/mcp/readonly).
 type Handlers struct {
@@ -36,17 +36,24 @@ const tokenKey = "token"
 // gives the protected resource metadata URL for a request's 401 challenge.
 func New(api http.Handler, actor TokenActor, metadataURL func(*http.Request) string, version string) Handlers {
 	verify := func(ctx context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
-		id, err := actor(ctx, token)
+		id, scope, err := actor(ctx, token)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", sdkauth.ErrInvalidToken, err)
 		}
 		// UserID ties a session to its actor; the token is kept for the API calls.
-		return &sdkauth.TokenInfo{UserID: id, Extra: map[string]any{tokenKey: token}}, nil
+		info := &sdkauth.TokenInfo{UserID: id, Extra: map[string]any{tokenKey: token}}
+		if scope == "" || scope == auth.ScopeMCP {
+			info.Scopes = []string{auth.ScopeMCP}
+		}
+		return info, nil
 	}
 	build := func(readOnly bool) http.Handler {
 		name := "my-ticket"
+		var scopes []string
 		if readOnly {
 			name = "my-ticket-readonly"
+		} else {
+			scopes = []string{auth.ScopeMCP}
 		}
 		server := mcp.NewServer(&mcp.Implementation{Name: name, Title: "my-ticket", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 		t := tools{api: api}
@@ -68,6 +75,7 @@ func New(api http.Handler, actor TokenActor, metadataURL func(*http.Request) str
 			// The metadata URL follows the request's host, so it is built per request.
 			sdkauth.RequireBearerToken(verify, &sdkauth.RequireBearerTokenOptions{
 				ResourceMetadataURL:    metadataURL(r),
+				Scopes:                 scopes,
 				AllowMissingExpiration: true, // API tokens last until deleted in settings
 			})(h).ServeHTTP(w, r)
 		})

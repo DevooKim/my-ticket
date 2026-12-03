@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,9 +96,9 @@ func (f *mcpFixture) getJSON(path string, out any) {
 	}
 }
 
-func (f *mcpFixture) register(redirects ...string) (*http.Response, map[string]any) {
+func (f *mcpFixture) register(name string, redirects ...string) (*http.Response, map[string]any) {
 	f.t.Helper()
-	body, _ := json.Marshal(map[string]any{"client_name": "Test client", "redirect_uris": redirects})
+	body, _ := json.Marshal(map[string]any{"client_name": name, "redirect_uris": redirects})
 	resp, err := http.Post(f.server.URL+"/oauth/register", "application/json", bytes.NewReader(body))
 	if err != nil {
 		f.t.Fatal(err)
@@ -114,12 +115,22 @@ func pkce() (verifier, challenge string) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func (f *mcpFixture) consent(client, redirect, challenge, password, origin string) *http.Response {
-	f.t.Helper()
+func authorizeForm(client, redirect, challenge, resource string) url.Values {
 	form := url.Values{
 		"client_id": {client}, "redirect_uri": {redirect}, "state": {"s1"}, "response_type": {"code"},
-		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "password": {password}, "action": {"allow"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
+	return form
+}
+
+func (f *mcpFixture) consent(client, redirect, challenge, password, origin, resource string) *http.Response {
+	f.t.Helper()
+	form := authorizeForm(client, redirect, challenge, resource)
+	form.Set("password", password)
+	form.Set("action", "allow")
 	req, err := http.NewRequest(http.MethodPost, f.server.URL+"/oauth/authorize", strings.NewReader(form.Encode()))
 	if err != nil {
 		f.t.Fatal(err)
@@ -134,11 +145,15 @@ func (f *mcpFixture) consent(client, redirect, challenge, password, origin strin
 	return resp
 }
 
-func (f *mcpFixture) exchange(client, redirect, code, verifier string) (int, map[string]string) {
+func (f *mcpFixture) exchange(client, redirect, code, verifier, resource string) (int, map[string]string) {
 	f.t.Helper()
-	resp, err := http.PostForm(f.server.URL+"/oauth/token", url.Values{
+	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "client_id": {client}, "redirect_uri": {redirect}, "code_verifier": {verifier},
-	})
+	}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
+	resp, err := http.PostForm(f.server.URL+"/oauth/token", form)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -152,10 +167,10 @@ func (f *mcpFixture) exchange(client, redirect, code, verifier string) (int, map
 func (f *mcpFixture) signIn() string {
 	f.t.Helper()
 	redirect := "http://127.0.0.1:9/callback"
-	_, reg := f.register(redirect)
+	_, reg := f.register("Test client", redirect)
 	client, _ := reg["client_id"].(string)
 	verifier, challenge := pkce()
-	resp := f.consent(client, redirect, challenge, mcpPassword, f.server.URL)
+	resp := f.consent(client, redirect, challenge, mcpPassword, f.server.URL, "")
 	if resp.StatusCode != http.StatusFound {
 		f.t.Fatalf("consent: %d", resp.StatusCode)
 	}
@@ -163,7 +178,7 @@ func (f *mcpFixture) signIn() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	status, tok := f.exchange(client, redirect, loc.Query().Get("code"), verifier)
+	status, tok := f.exchange(client, redirect, loc.Query().Get("code"), verifier, "")
 	if status != http.StatusOK || tok["access_token"] == "" || tok["token_type"] != "Bearer" {
 		f.t.Fatalf("token: %d %v", status, tok)
 	}
@@ -242,22 +257,35 @@ func TestMCPDiscovery(t *testing.T) {
 func TestOAuthRefusesUnsafeRequests(t *testing.T) {
 	f := newMCPFixture(t)
 	for _, redirect := range []string{"http://example.com/cb", "javascript:alert(1)", "https://example.com/cb#frag", "https://a.example;script-src:443/cb"} {
-		if resp, _ := f.register(redirect); resp.StatusCode != http.StatusBadRequest {
+		if resp, _ := f.register("Test client", redirect); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("registered %q: %d", redirect, resp.StatusCode)
 		}
 	}
 	redirect := "https://client.example/cb"
-	_, reg := f.register(redirect)
+	_, reg := f.register("Test client", redirect)
 	client := reg["client_id"].(string)
 	verifier, challenge := pkce()
 
 	// A redirect the client did not register is never followed.
-	if resp := f.consent(client, "https://attacker.example/cb", challenge, mcpPassword, f.server.URL); resp.StatusCode != http.StatusBadRequest {
+	if resp := f.consent(client, "https://attacker.example/cb", challenge, mcpPassword, f.server.URL, ""); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("unregistered redirect: %d", resp.StatusCode)
 	}
 	// A forged client ID fails its MAC.
-	if resp := f.consent(client+"x", redirect, challenge, mcpPassword, f.server.URL); resp.StatusCode != http.StatusBadRequest {
+	if resp := f.consent(client+"x", redirect, challenge, mcpPassword, f.server.URL, ""); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("forged client: %d", resp.StatusCode)
+	}
+	for _, resources := range [][]string{{""}, {"https://other.example/mcp/readonly"}, {f.server.URL + "/mcp", f.server.URL + "/mcp/readonly"}} {
+		q := authorizeForm(client, redirect, challenge, "")
+		q["resource"] = resources
+		resp, err := noRedirect.Get(f.server.URL + "/oauth/authorize?" + q.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		loc, err := resp.Location()
+		if err != nil || resp.StatusCode != http.StatusFound || loc.Query().Get("error") != "invalid_target" {
+			t.Fatalf("invalid resource: %d, %v, %v", resp.StatusCode, loc, err)
+		}
 	}
 	// A browser sends the consent form with a real Origin only if the page allows it.
 	page, err := http.Get(f.server.URL + "/oauth/authorize?" + url.Values{"client_id": {client}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}.Encode())
@@ -272,24 +300,135 @@ func TestOAuthRefusesUnsafeRequests(t *testing.T) {
 	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' https://client.example;") {
 		t.Errorf("consent page CSP %q", csp)
 	}
-	if resp := f.consent(client, redirect, challenge, mcpPassword, "https://attacker.example"); resp.StatusCode != http.StatusForbidden {
+	if resp := f.consent(client, redirect, challenge, mcpPassword, "https://attacker.example", ""); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("cross-site consent: %d", resp.StatusCode)
 	}
-	if resp := f.consent(client, redirect, challenge, "wrong", f.server.URL); resp.StatusCode != http.StatusUnauthorized {
+	if resp := f.consent(client, redirect, challenge, "wrong", f.server.URL, ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("wrong password: %d", resp.StatusCode)
 	}
-	resp := f.consent(client, redirect, challenge, mcpPassword, f.server.URL)
+	resp := f.consent(client, redirect, challenge, mcpPassword, f.server.URL, "")
 	loc, _ := url.Parse(resp.Header.Get("Location"))
 	if resp.StatusCode != http.StatusFound || loc.Host != "client.example" || loc.Query().Get("state") != "s1" {
 		t.Fatalf("consent: %d %s", resp.StatusCode, loc)
 	}
 	code := loc.Query().Get("code")
-	if status, _ := f.exchange(client, redirect, code, strings.Repeat("w", 50)); status != http.StatusBadRequest {
+	if status, _ := f.exchange(client, redirect, code, strings.Repeat("w", 50), ""); status != http.StatusBadRequest {
 		t.Errorf("wrong verifier: %d", status)
 	}
 	// The failed exchange used the code up.
-	if status, _ := f.exchange(client, redirect, code, verifier); status != http.StatusBadRequest {
+	if status, _ := f.exchange(client, redirect, code, verifier, ""); status != http.StatusBadRequest {
 		t.Errorf("reused code: %d", status)
+	}
+}
+
+func TestOAuthMCPResources(t *testing.T) {
+	const redirect = "https://client.example/cb"
+	long := "<script>" + strings.Repeat("가", 52)
+	for _, tc := range []struct {
+		path, scope, registered, display string
+	}{
+		{"/mcp", auth.ScopeMCP, "", "client.example"},
+		{"/mcp/readonly", auth.ScopeMCPRead, " \x00<script>\u202e\n" + strings.Repeat("가", 100), long},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			f := newMCPFixture(t)
+			resource := f.server.URL + tc.path
+			resp, reg := f.register(tc.registered, redirect)
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("register: %d %v", resp.StatusCode, reg)
+			}
+			client := reg["client_id"].(string)
+			verifier, challenge := pkce()
+			page, err := http.Get(f.server.URL + "/oauth/authorize?" + authorizeForm(client, redirect, challenge, resource).Encode())
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(page.Body)
+			page.Body.Close()
+			if err != nil || page.StatusCode != http.StatusOK {
+				t.Fatalf("consent page: %d, %v", page.StatusCode, err)
+			}
+			for _, want := range []string{"<strong>" + html.EscapeString(tc.display) + "</strong>", `<span class="host">client.example</span>`, `name="resource" value="` + resource + `"`} {
+				if !bytes.Contains(body, []byte(want)) {
+					t.Errorf("consent missing %q", want)
+				}
+			}
+			if bytes.Contains(body, []byte("<script>")) || bytes.ContainsAny(body, "\x00\u202e") || bytes.Contains(body, []byte(strings.Repeat("가", 53))) {
+				t.Error("consent did not escape and sanitize client name")
+			}
+
+			codeFor := func(resource string) string {
+				t.Helper()
+				resp := f.consent(client, redirect, challenge, mcpPassword, f.server.URL, resource)
+				loc, err := resp.Location()
+				if err != nil || resp.StatusCode != http.StatusFound || loc.Query().Get("code") == "" {
+					t.Fatalf("consent: %d, %v, %v", resp.StatusCode, loc, err)
+				}
+				return loc.Query().Get("code")
+			}
+			other := f.server.URL + "/mcp/readonly"
+			if tc.scope == auth.ScopeMCPRead {
+				other = f.server.URL + "/mcp"
+			}
+			for _, pair := range [][2]string{{resource, other}, {resource, ""}, {"", resource}} {
+				if status, tok := f.exchange(client, redirect, codeFor(pair[0]), verifier, pair[1]); status != http.StatusBadRequest || tok["error"] != "invalid_target" {
+					t.Fatalf("resource mismatch: %d %v", status, tok)
+				}
+			}
+			status, tok := f.exchange(client, redirect, codeFor(resource), verifier, resource)
+			if status != http.StatusOK || tok["scope"] != tc.scope || tok["access_token"] == "" {
+				t.Fatalf("token: %d %v", status, tok)
+			}
+			token := tok["access_token"]
+			if text, isErr := callTool(t, f.connect(tc.path, token), "list_projects", nil); isErr || text != "[]" {
+				t.Fatalf("list_projects: %s", text)
+			}
+			status, out := f.api(http.MethodGet, "/api/tokens", f.full, "")
+			var tokens []auth.TokenSummary
+			if err := json.Unmarshal([]byte(out), &tokens); status != http.StatusOK || err != nil || len(tokens) != 2 ||
+				tokens[0].Scope != "" || tokens[0].ClientName != "" || tokens[1].Scope != tc.scope || tokens[1].ClientName != tc.display {
+				t.Fatalf("token list: %d %s", status, out)
+			}
+			if tc.scope == auth.ScopeMCPRead {
+				checkReadOnlyToken(t, f, token)
+			}
+		})
+	}
+}
+
+func checkReadOnlyToken(t *testing.T, f *mcpFixture, token string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.server.URL+"/mcp", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	challenge := resp.Header.Get("WWW-Authenticate")
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(challenge, "Bearer ") ||
+		!strings.Contains(challenge, `error="insufficient_scope"`) || !strings.Contains(challenge, `scope="mcp"`) ||
+		!strings.Contains(challenge, `resource_metadata="`+f.server.URL+`/.well-known/oauth-protected-resource/mcp"`) {
+		t.Errorf("read-only token on /mcp: %d %s", resp.StatusCode, challenge)
+	}
+	if status, out := f.api(http.MethodGet, "/api/v1/issues", token, ""); status != http.StatusUnauthorized {
+		t.Errorf("direct REST call: %d %s", status, out)
+	}
+	next := f.auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for _, tc := range []struct {
+		method string
+		status int
+	}{{http.MethodGet, http.StatusNoContent}, {http.MethodPost, http.StatusForbidden}, {http.MethodDelete, http.StatusForbidden}} {
+		req := httptest.NewRequestWithContext(auth.WithMCPCall(t.Context()), tc.method, "/api/v1/issues", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		next.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("in-process %s: %d, want %d", tc.method, w.Code, tc.status)
+		}
 	}
 }
 

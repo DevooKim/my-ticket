@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -41,8 +43,8 @@ type OAuth struct {
 }
 
 type oauthCode struct {
-	client, redirect, challenge string
-	expires                     time.Time
+	client, redirect, challenge, resource, name string
+	expires                                     time.Time
 }
 
 type oauthClient struct {
@@ -54,7 +56,7 @@ const (
 	codeLifetime    = time.Minute
 	maxRedirectURIs = 5
 	maxRedirectLen  = 512
-	maxClientName   = 100
+	maxClientName   = 60
 )
 
 // OAuth returns the authorization server. publicURL may be empty.
@@ -246,10 +248,7 @@ func (o *OAuth) Register(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	name := strings.TrimSpace(body.ClientName)
-	if len([]rune(name)) > maxClientName {
-		name = string([]rune(name)[:maxClientName])
-	}
+	name := cleanClientName(body.ClientName)
 	id, err := o.clientID(oauthClient{Redirects: body.RedirectURIs, Name: name})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -266,15 +265,26 @@ func (o *OAuth) Register(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func cleanClientName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, name)
+	runes := []rune(strings.TrimSpace(name))
+	return strings.TrimSpace(string(runes[:min(len(runes), maxClientName)]))
+}
+
 type authorizeRequest struct {
-	ClientID, RedirectURI, State, Challenge, Method, ResponseType string
-	client                                                        oauthClient
+	ClientID, RedirectURI, State, Challenge, Method, ResponseType, Resource string
+	client                                                                  oauthClient
 }
 
 func readAuthorize(v url.Values) authorizeRequest {
 	return authorizeRequest{
 		ClientID: v.Get("client_id"), RedirectURI: v.Get("redirect_uri"), State: v.Get("state"),
-		Challenge: v.Get("code_challenge"), Method: v.Get("code_challenge_method"), ResponseType: v.Get("response_type"),
+		Challenge: v.Get("code_challenge"), Method: v.Get("code_challenge_method"), ResponseType: v.Get("response_type"), Resource: v.Get("resource"),
 	}
 }
 
@@ -316,9 +326,14 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	values := r.URL.Query()
-	if r.Method == http.MethodPost {
-		values = r.PostForm
+	values := r.PostForm
+	if r.Method == http.MethodGet {
+		var err error
+		values, err = url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
 	}
 	req := readAuthorize(values)
 	c, ok := o.client(req.ClientID)
@@ -336,6 +351,12 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(code, description string) {
 		redirectWith(w, r, req.RedirectURI, url.Values{"error": {code}, "error_description": {description}, "state": {req.State}, "iss": {o.BaseURL(r)}})
+	}
+	base := o.BaseURL(r)
+	if values.Has("resource") && (len(values["resource"]) != 1 ||
+		(req.Resource != base+"/mcp" && req.Resource != base+"/mcp/readonly")) {
+		fail("invalid_target", "resource must be one of the MCP endpoints")
+		return
 	}
 	if req.ResponseType != "code" {
 		fail("unsupported_response_type", "response_type must be code")
@@ -374,7 +395,10 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 			delete(o.codes, k)
 		}
 	}
-	o.codes[code] = oauthCode{client: req.ClientID, redirect: req.RedirectURI, challenge: req.Challenge, expires: now.Add(codeLifetime)}
+	o.codes[code] = oauthCode{
+		client: req.ClientID, redirect: req.RedirectURI, challenge: req.Challenge,
+		resource: req.Resource, name: req.displayName(), expires: now.Add(codeLifetime),
+	}
 	o.mu.Unlock()
 	redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {o.BaseURL(r)}})
 }
@@ -416,19 +440,35 @@ func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "client_id, redirect_uri or code_verifier does not match")
 		return
 	}
-	token, err := o.a.issuePersonToken(r.Context())
+	resources := r.PostForm["resource"]
+	if len(resources) > 1 || (len(resources) == 1 && resources[0] == "") || r.PostForm.Get("resource") != grant.resource {
+		oauthError(w, http.StatusBadRequest, "invalid_target", "resource does not match the authorization request")
+		return
+	}
+	scope := scopeForResource(grant.resource)
+	token, err := o.a.issuePersonToken(r.Context(), scope, grant.name)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "issue OAuth token", "error", err)
 		oauthError(w, http.StatusInternalServerError, "server_error", "could not issue a token")
 		return
 	}
-	jsonResponse(w, http.StatusOK, map[string]string{"access_token": token, "token_type": "Bearer"})
+	jsonResponse(w, http.StatusOK, map[string]string{"access_token": token, "token_type": "Bearer", "scope": scope})
 }
 
 // ScopeMCP marks a token issued to an MCP client. /api accepts it only for
 // calls the MCP tools make in process, so a connected service gets the tools
 // and nothing else: not projects, settings, tokens or runners.
-const ScopeMCP = "mcp"
+const (
+	ScopeMCP     = "mcp"
+	ScopeMCPRead = "mcp:read"
+)
+
+func scopeForResource(resource string) string {
+	if strings.HasSuffix(resource, "/mcp/readonly") {
+		return ScopeMCPRead
+	}
+	return ScopeMCP
+}
 
 type mcpCallKey struct{}
 
@@ -441,19 +481,19 @@ func WithMCPCall(ctx context.Context) context.Context {
 func mcpCall(ctx context.Context) bool { ok, _ := ctx.Value(mcpCallKey{}).(bool); return ok }
 
 // issuePersonToken makes an MCP-scoped API token for the person, the one human actor.
-func (a *Auth) issuePersonToken(ctx context.Context) (string, error) {
+func (a *Auth) issuePersonToken(ctx context.Context, scope, name string) (string, error) {
 	value, err := secret()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("generate MCP token: %w", err)
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("generate MCP token ID: %w", err)
 	}
-	result, err := a.db.ExecContext(ctx, `INSERT INTO api_tokens(id, hash, actor_id, scope)
-		SELECT ?, ?, id, ? FROM actors WHERE kind='human' AND deleted_at IS NULL ORDER BY id LIMIT 1`, id.String(), a.hash(value), ScopeMCP)
+	result, err := a.db.ExecContext(ctx, `INSERT INTO api_tokens(id, hash, actor_id, scope, client_name)
+		SELECT ?, ?, id, ?, ? FROM actors WHERE kind='human' AND deleted_at IS NULL ORDER BY id LIMIT 1`, id.String(), a.hash(value), scope, name)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("insert MCP token: %w", err)
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return "", errors.New("no human actor")
@@ -461,19 +501,18 @@ func (a *Auth) issuePersonToken(ctx context.Context) (string, error) {
 	return value, nil
 }
 
-// TokenActor returns the actor of an API token. Run tokens are refused: they
+// TokenActor returns the actor and scope of an API token. Run tokens are refused: they
 // belong to one bot run and its worktree (SPEC §8.7), not to MCP clients.
-func (a *Auth) TokenActor(ctx context.Context, token string) (string, error) {
-	var id string
-	var run sql.NullString
-	err := a.db.QueryRowContext(ctx, tokenQuery, a.hash(token)).Scan(&id, &run)
+func (a *Auth) TokenActor(ctx context.Context, token string) (id, scope string, err error) {
+	var run, storedScope sql.NullString
+	err = a.db.QueryRowContext(ctx, scopedTokenQuery, a.hash(token)).Scan(&id, &run, &storedScope)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && run.Valid {
-		return "", ErrUnknownToken
+		return "", "", ErrUnknownToken
 	}
 	if err != nil {
-		return "", err
+		return "", "", fmt.Errorf("lookup MCP token: %w", err)
 	}
-	return id, nil
+	return id, storedScope.String, nil
 }
 
 // ErrUnknownToken means the token is missing, deleted or not usable here.
@@ -482,21 +521,32 @@ var ErrUnknownToken = errors.New("unknown token")
 type consentPage struct {
 	Client, Host, Error string
 	Fields              map[string]string
+	ReadOnly            bool
+}
+
+func (r authorizeRequest) redirectHost() string {
+	if u, err := url.Parse(r.RedirectURI); err == nil {
+		return u.Host
+	}
+	return r.RedirectURI
+}
+
+func (r authorizeRequest) displayName() string {
+	if name := cleanClientName(r.client.Name); name != "" {
+		return name
+	}
+	return r.redirectHost()
 }
 
 func (o *OAuth) consent(req authorizeRequest, message string) consentPage {
-	host := req.RedirectURI
-	if u, err := url.Parse(req.RedirectURI); err == nil {
-		host = u.Host
-	}
-	name := req.client.Name
-	if name == "" {
-		name = host
-	}
-	return consentPage{Client: name, Host: host, Error: message, Fields: map[string]string{
+	fields := map[string]string{
 		"client_id": req.ClientID, "redirect_uri": req.RedirectURI, "state": req.State,
 		"code_challenge": req.Challenge, "code_challenge_method": req.Method, "response_type": req.ResponseType,
-	}}
+	}
+	if req.Resource != "" {
+		fields["resource"] = req.Resource
+	}
+	return consentPage{Client: req.displayName(), Host: req.redirectHost(), Error: message, Fields: fields, ReadOnly: scopeForResource(req.Resource) == ScopeMCPRead}
 }
 
 func (o *OAuth) page(w http.ResponseWriter, status int, p consentPage) {
@@ -514,7 +564,7 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!DOCTYPE htm
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:oklch(0.16 0 0);color:oklch(0.985 0 0);font:14px/20px -apple-system,BlinkMacSystemFont,"SUIT",sans-serif}
 main{box-sizing:border-box;width:min(360px,calc(100vw - 32px));padding:24px;border-radius:14px;background:oklch(1 0 0 / 4.5%);border:1px solid oklch(1 0 0 / 11%)}
 h1{margin:0 0 8px;font-size:20px;line-height:28px;font-weight:500}
-p{margin:0 0 16px;color:oklch(0.72 0 0)}
+p{margin:0 0 16px;color:oklch(0.72 0 0);overflow-wrap:anywhere}
 .host{font-family:ui-monospace,monospace;color:oklch(0.6 0 0)}
 .error{color:oklch(0.704 0.191 22.216)}
 input[type=password]{box-sizing:border-box;width:100%;height:36px;padding:0 12px;margin:0 0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font-size:16px}
@@ -525,7 +575,7 @@ button[value=allow]{background:oklch(0.94 0 0);color:oklch(0.18 0 0);border:0}
 </style></head><body><main>
 {{if .Fields}}
 <h1>my-ticket 연결</h1>
-<p><strong>{{.Client}}</strong>이(가) my-ticket을 쓰려고 합니다. 이슈를 보고, 만들고, 승인할 수 있습니다.<br><span class="host">{{.Host}}</span></p>
+<p><strong>{{.Client}}</strong>이(가) my-ticket을 쓰려고 합니다. {{if .ReadOnly}}이슈를 볼 수 있습니다. (읽기 전용){{else}}이슈를 보고, 만들고, 승인할 수 있습니다.{{end}}<br><span class="host">{{.Host}}</span></p>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <form method="post" action="/oauth/authorize">
 {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}

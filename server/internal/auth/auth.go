@@ -249,8 +249,15 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			hash := a.hash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			var scope sql.NullString
 			_ = a.db.QueryRowContext(r.Context(), scopedTokenQuery, hash).Scan(&id, &run, &scope)
-			if scope.String == ScopeMCP && !mcpCall(r.Context()) {
-				id = ""
+			if scope.String == ScopeMCP || scope.String == ScopeMCPRead {
+				if !mcpCall(r.Context()) {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				if scope.String == ScopeMCPRead && r.Method != http.MethodGet {
+					http.Error(w, "insufficient scope", http.StatusForbidden)
+					return
+				}
 			}
 			if id != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 				ctx, cancel := context.WithCancel(r.Context())
@@ -346,6 +353,13 @@ func (a *Auth) extendSession(ctx context.Context, hash []byte, expires string, n
 	}
 }
 
+type TokenSummary struct {
+	ID         string `json:"id"`
+	ActorID    string `json:"actor_id"`
+	Scope      string `json:"scope,omitempty" enum:"mcp,mcp:read"`
+	ClientName string `json:"client_name,omitempty"`
+}
+
 func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 	var kind string
 	if err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM actors WHERE id=? AND deleted_at IS NULL`, ActorID(r.Context())).Scan(&kind); err != nil || kind != "human" {
@@ -354,20 +368,20 @@ func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id FROM api_tokens WHERE deleted_at IS NULL AND actor_id IS NOT NULL AND run_id IS NULL ORDER BY id`)
+		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id, coalesce(scope, ''), coalesce(client_name, '') FROM api_tokens WHERE deleted_at IS NULL AND actor_id IS NOT NULL AND run_id IS NULL ORDER BY id`)
 		if err != nil {
 			http.Error(w, "internal error", 500)
 			return
 		}
 		defer rows.Close()
-		tokens := []map[string]string{}
+		tokens := []TokenSummary{}
 		for rows.Next() {
-			var id, actor string
-			if rows.Scan(&id, &actor) != nil {
+			var token TokenSummary
+			if rows.Scan(&token.ID, &token.ActorID, &token.Scope, &token.ClientName) != nil {
 				http.Error(w, "internal error", 500)
 				return
 			}
-			tokens = append(tokens, map[string]string{"id": id, "actor_id": actor})
+			tokens = append(tokens, token)
 		}
 		if rows.Err() != nil {
 			http.Error(w, "internal error", 500)

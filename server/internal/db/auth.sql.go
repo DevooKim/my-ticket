@@ -53,7 +53,7 @@ func (q *Queries) DeletePushSubscription(ctx context.Context, hash []byte) error
 }
 
 const getAPIToken = `-- name: GetAPIToken :one
-SELECT id, hash, deleted_at, actor_id, run_id, scope FROM api_tokens WHERE id = ?
+SELECT id, hash, deleted_at, actor_id, run_id, scope, client_name FROM api_tokens WHERE id = ?
 `
 
 func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) {
@@ -66,6 +66,7 @@ func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) 
 		&i.ActorID,
 		&i.RunID,
 		&i.Scope,
+		&i.ClientName,
 	)
 	return i, err
 }

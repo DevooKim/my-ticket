@@ -26,12 +26,13 @@ type Actor struct {
 }
 
 type ApiToken struct {
-	ID        string
-	Hash      []byte
-	DeletedAt sql.NullString
-	ActorID   sql.NullString
-	RunID     sql.NullString
-	Scope     sql.NullString
+	ID         string
+	Hash       []byte
+	DeletedAt  sql.NullString
+	ActorID    sql.NullString
+	RunID      sql.NullString
+	Scope      sql.NullString
+	ClientName sql.NullString
 }
 
 type Attachment struct {
