@@ -10,7 +10,7 @@ import { actorChoices, projectChoices, statusChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
 import { select } from './selection'
 import { useAfterSheets } from './sheet-history'
-import { store, useRows } from './store/hooks'
+import { store, useRows, useStore } from './store/hooks'
 import { uuid7, type Status } from './store/model'
 
 const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
@@ -34,6 +34,7 @@ async function sendImages(issue: string, description: string, images: readonly (
 export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
   const navigate = useNavigate()
   const afterSheets = useAfterSheets()
+  const { online } = useStore()
   const { pathname } = useLocation()
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const actors = useRows('actors')
@@ -57,7 +58,8 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
     if (!project || !title.trim() || busy) return
     const text = description.trim()
     const quoted = images.quoted(text)
-    if (quoted.length && !navigator.onLine) {
+    // The create waits in the outbox until the socket is back, and the uploads need the issue on the server.
+    if (quoted.length && !online) {
       store.notify(uploadErrors.offline)
       return
     }
@@ -91,13 +93,13 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   }
 
   return <Sheet title="새 이슈" open={open} onOpenChange={onOpenChange} trigger={trigger} panelClass="create-sheet" quiet>
-    {project ? <form onSubmit={submit} className="grid gap-4">
+    {project ? <form onSubmit={submit} className="grid gap-4" onKeyDown={event => {
+      // The button promises this key, so it works from the title and the badges too.
+      if (submitKey(event)) { event.preventDefault(); event.currentTarget.requestSubmit() }
+    }}>
       <input className="field create-title" name="title" aria-label="제목" placeholder="제목" autoComplete="off" autoFocus required value={title} onChange={event => setTitle(event.target.value)} />
       <AutoTextarea ref={area} className="create-description" name="description" aria-label="설명" placeholder="설명 추가" rows={2} value={description}
-        onChange={event => setDescription(event.target.value)} {...images.bind}
-        onKeyDown={event => {
-          if (submitKey(event)) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
-        }} />
+        onChange={event => setDescription(event.target.value)} {...images.bind} />
       <div className="flex flex-wrap items-center gap-2">
         <Picker label="상태" choices={statusChoices} selected={status} trigger={<><StatusIcon status={status} />{statuses[status]}</>} onSelect={id => setStatus(id as Status)} />
         <Picker label="담당자" choices={actorChoices(actors)} selected={assignee} trigger={actor ? <ActorName actor={actor} /> : <><User />담당자 없음</>} onSelect={id => { setAssignee(id); setModel(''); setEffort('') }} />
@@ -108,7 +110,8 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
       </div>}
       <div className="flex items-center gap-2">
         <AttachButton busy={false} onFiles={images.add} />
-        <Button type="submit" size="lg" className="create-submit ml-auto" disabled={busy || !title.trim()}>등록<kbd className="kbd">{modifier}↵</kbd></Button>
+        {bot && status === 'todo' && <span className="create-hint">할 일로 등록하면 바로 실행됩니다</span>}
+        <Button type="submit" size="lg" className={`create-submit ${bot && status === 'todo' ? '' : 'ml-auto'}`} disabled={busy || !title.trim()}>등록<kbd className="kbd" aria-hidden="true">{modifier}↵</kbd></Button>
       </div>
     </form> : <p className="text-muted-foreground">프로젝트 없음</p>}
   </Sheet>
