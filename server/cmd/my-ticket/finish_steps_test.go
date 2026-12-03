@@ -437,6 +437,11 @@ func TestDefaultBranchIsChecked(t *testing.T) {
 	gitIn(t, other, "branch", "-m", "main", "trunk")
 	f.setRepo(other)
 	wait("trunk 1")
+	// Changing the default branch back asks again on the same connection.
+	f.mutate("project.update", map[string]any{"id": f.project, "patch": map[string]any{"default_branch": "main"}})
+	wait("main 0")
+	f.mutate("project.update", map[string]any{"id": f.project, "patch": map[string]any{"default_branch": "trunk"}})
+	wait("trunk 1")
 	stop()
 	f.mutate("project.update", map[string]any{"id": f.project, "patch": map[string]any{"default_branch": "main"}})
 	f.startRunner([]string{"claude"}, nil)

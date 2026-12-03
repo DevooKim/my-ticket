@@ -730,6 +730,11 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 	case runner.TypeModels:
 		return h.models(ctx, s, msg)
 	case runner.TypeBranch:
+		// Answered: the same question may be due again once the path or the
+		// default branch changes and changes back.
+		s.mu.Lock()
+		delete(s.branching, msg.ID+"\x00"+msg.Body+"\x00"+msg.Name)
+		s.mu.Unlock()
 		err := h.service.RunnerBranch(ctx, s.runner, msg.ID, msg.Body, msg.Name, msg.State)
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Error: err.Error()})
