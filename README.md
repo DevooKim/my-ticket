@@ -40,6 +40,10 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 `--dir DIR`로 `DIR/mt/SKILL.md`만 쓸 수도 있다.
 
+## mt 프로필
+
+서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --profile work --url … --token …`으로 저장하고, `mt profile list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. 어느 프로필을 쓸지는 `--profile NAME`, `MT_PROFILE`, 폴더 규칙(`mt profile dir ~/Dev/work work`), 기본 프로필 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 프로필 없이 쓰던 설정 파일은 `default` 프로필로 읽는다.
+
 ## MCP
 
 다른 AI 도구에서 my-ticket을 MCP 서버로 연결한다(SPEC §18). 엔드포인트는 `/mcp`(읽기와 쓰기)와 `/mcp/readonly`(읽기만)다. OAuth를 지원하는 클라이언트는 주소만 넣으면 동의 화면에서 비밀번호로 로그인한다. 아니면 설정에서 만든 API 토큰을 `Authorization: Bearer` 헤더로 넘긴다.

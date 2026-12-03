@@ -6,6 +6,7 @@
 
 ### 추가
 
+- **mt 프로필**: `mt login --profile work`처럼 서버와 계정을 이름으로 저장하고, 명령마다 `--profile`(또는 `MT_PROFILE`)로 고릅니다. `mt profile dir ~/Dev/work work`로 폴더마다 쓸 프로필을 정할 수도 있습니다. `mt profile list|use|dir|remove`로 관리합니다. 지금 설정 파일은 그대로 `default` 프로필로 읽습니다.
 - **에이전트 스킬**: `mt skill install`로 Claude Code 같은 에이전트에 `mt` 스킬을 깔면, 다른 저장소에서 일하던 에이전트가 티켓을 올리고 보고 봇에게 맡길 수 있습니다. `mt project list`와 `mt inbox`가 새로 생겼습니다. `mt issue update`로 설명(`--desc`, `-`는 표준 입력)을 고치고 `--assign ""`로 담당자를 비울 수 있습니다.
 - **Mac 앱 단축키**: Mac 앱 창에서도 웹처럼 C(새 이슈), J/K(위아래), S(상태), A(담당), Esc(닫기)를 씁니다.
 

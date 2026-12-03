@@ -20,6 +20,16 @@ mt project list
   설정은 `~/.config/my-ticket/config.toml`이다. 이 파일을 읽거나 고치지 않고, 토큰을 대신 만들거나 찾지 않는다.
 - 연결이 안 되면(`contact server`) 메시지를 그대로 알리고 멈춘다.
 
+## 프로필
+
+프로필은 서버 주소와 계정(토큰)이다. 사용자가 업무용과 개인용처럼 여러 개를 둘 수 있다. 어느 프로필로 요청을 보낼지는 `mt`가 폴더 규칙과 기본 프로필로 알아서 고른다. 이 설명서 맨 위에 `프로필: …` 줄이 있으면 지금 쓰는 프로필과 이유다.
+
+- 사용자가 "업무용에", "개인용에"처럼 프로필을 말하면 모든 명령에 `--profile 이름`을 붙인다. `mt issue create --profile work --project WEB --title "…"`
+- 말이 없으면 고르지 않는다. `--profile`을 붙이지 않고 폴더 규칙과 기본을 따른다.
+- 프로필 이름은 `mt profile list`로 본다. 이름, 서버 주소, 기본 표시, 폴더 규칙이 나온다(`--json` 가능). 토큰은 나오지 않는다.
+- 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓴다. 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다.
+- 없는 이름을 쓰면 고를 수 있는 이름과 함께 실패한다. 이름을 짐작해 바꿔 쓰지 않고 사용자에게 묻는다.
+
 ## 가리키는 법
 
 - 이슈: 키. `WEB-12`
@@ -114,7 +124,7 @@ mt issue update WEB-12 --assign worker --status todo
 
 ## 하지 않는 것
 
-- `mt runner …`, `mt login`, `mt password-hash`, `mt vapid-keys`는 쓰지 않는다. 설정 파일(`~/.config/my-ticket`)도 고치지 않는다.
+- `mt runner …`, `mt login`, `mt profile use|dir|remove`, `mt password-hash`, `mt vapid-keys`는 쓰지 않는다. 설정 파일(`~/.config/my-ticket`)도 고치지 않는다.
 - `mt context`, `mt log`, `mt ask`, `mt done`, `mt fail`은 봇 실행의 워크트리 안에서 봇이 쓰는 명령이다. 여기서는 쓰지 않는다.
 - 사용자가 시키지 않은 이슈를 만들거나 고치지 않는다.
 
