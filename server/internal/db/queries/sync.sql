@@ -9,8 +9,8 @@ SELECT * FROM changes WHERE seq > sqlc.arg(since) ORDER BY seq LIMIT sqlc.arg(pa
 
 -- name: CreateChange :one
 INSERT INTO changes (
-    entity, entity_id, op, row, mutation_id, actor_id
-) VALUES (?, ?, ?, ?, ?, ?)
+    entity, entity_id, op, row, mutation_id, actor_id, project_id, account_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING seq;
 
 -- name: GetMutation :one

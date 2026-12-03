@@ -32,8 +32,9 @@ type changeMessage struct {
 	MutationID *string         `json:"mid"`
 }
 
-// ServeWS serves /api/sync/ws for an account. A watch of a run whose bot is
-// not the account's sends nothing, as for a run that does not exist.
+// ServeWS serves /api/sync/ws for an account: the changes it sees (SPEC
+// §7.6), or resync when its view has changed (§7.7). A watch of a run whose
+// bot is not the account's sends nothing, as for a run that does not exist.
 func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) {
 	var since int64
 	if raw := r.URL.Query().Get("since"); raw != "" {
@@ -71,11 +72,18 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 		}
 		// Subscribe before querying so a commit during catch-up cannot be missed.
 		wake := s.Subscribe()
-		page, err := s.Changes(ctx, since, PageSize)
+		page, err := s.Changes(ctx, account, since, PageSize)
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.ErrorContext(ctx, "read WebSocket changes", "error", err)
 				_ = conn.Close(websocket.StatusInternalError, "could not read changes")
+			}
+			return
+		}
+		if page.Resync {
+			// The device starts over with a bootstrap and connects again (SPEC §7.7).
+			if writeMessage(ctx, conn, bareMessage{Type: "resync"}) == nil {
+				_ = conn.Close(websocket.StatusNormalClosure, "resync")
 			}
 			return
 		}
@@ -93,7 +101,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 		if err != nil {
 			return
 		}
-		if more || len(page.Changes) == PageSize {
+		if more || page.more {
 			continue
 		}
 		select {
@@ -101,7 +109,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 			return
 		case <-wake:
 		case <-ticker.C:
-			if err := writeMessage(ctx, conn, pingMessage{Type: "ping"}); err != nil {
+			if err := writeMessage(ctx, conn, bareMessage{Type: "ping"}); err != nil {
 				return
 			}
 			// Waiting here would stall the reader, which has to run for the pong to arrive.
@@ -120,7 +128,8 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 	}
 }
 
-type pingMessage struct {
+// bareMessage is a message with no body: ping or resync.
+type bareMessage struct {
 	Type string `json:"t"`
 }
 

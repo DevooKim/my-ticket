@@ -12,8 +12,8 @@ import (
 
 const createChange = `-- name: CreateChange :one
 INSERT INTO changes (
-    entity, entity_id, op, row, mutation_id, actor_id
-) VALUES (?, ?, ?, ?, ?, ?)
+    entity, entity_id, op, row, mutation_id, actor_id, project_id, account_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING seq
 `
 
@@ -24,6 +24,8 @@ type CreateChangeParams struct {
 	Row        string
 	MutationID sql.NullString
 	ActorID    sql.NullString
+	ProjectID  sql.NullString
+	AccountID  sql.NullString
 }
 
 func (q *Queries) CreateChange(ctx context.Context, arg CreateChangeParams) (int64, error) {
@@ -34,6 +36,8 @@ func (q *Queries) CreateChange(ctx context.Context, arg CreateChangeParams) (int
 		arg.Row,
 		arg.MutationID,
 		arg.ActorID,
+		arg.ProjectID,
+		arg.AccountID,
 	)
 	var seq int64
 	err := row.Scan(&seq)
@@ -57,7 +61,7 @@ func (q *Queries) CreateMutation(ctx context.Context, arg CreateMutationParams) 
 }
 
 const getChange = `-- name: GetChange :one
-SELECT seq, entity, entity_id, op, "row", mutation_id, actor_id, at FROM changes WHERE seq = ?
+SELECT seq, entity, entity_id, op, "row", mutation_id, actor_id, at, project_id, account_id FROM changes WHERE seq = ?
 `
 
 func (q *Queries) GetChange(ctx context.Context, seq int64) (Change, error) {
@@ -72,6 +76,8 @@ func (q *Queries) GetChange(ctx context.Context, seq int64) (Change, error) {
 		&i.MutationID,
 		&i.ActorID,
 		&i.At,
+		&i.ProjectID,
+		&i.AccountID,
 	)
 	return i, err
 }
@@ -99,7 +105,7 @@ func (q *Queries) LatestSeq(ctx context.Context) (int64, error) {
 }
 
 const listChanges = `-- name: ListChanges :many
-SELECT seq, entity, entity_id, op, "row", mutation_id, actor_id, at FROM changes WHERE seq > ?1 ORDER BY seq LIMIT ?2
+SELECT seq, entity, entity_id, op, "row", mutation_id, actor_id, at, project_id, account_id FROM changes WHERE seq > ?1 ORDER BY seq LIMIT ?2
 `
 
 type ListChangesParams struct {
@@ -125,6 +131,8 @@ func (q *Queries) ListChanges(ctx context.Context, arg ListChangesParams) ([]Cha
 			&i.MutationID,
 			&i.ActorID,
 			&i.At,
+			&i.ProjectID,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}

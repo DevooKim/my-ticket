@@ -35,31 +35,6 @@ type Querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func readRows(ctx context.Context, tx *sql.Tx, entity string, id *string) ([]json.RawMessage, error) {
-	query, key, err := rowQuery(entity)
-	if err != nil {
-		return nil, err
-	}
-	var args []any
-	if id != nil {
-		query += " WHERE " + key + " = ?"
-		args = append(args, *id)
-	}
-	rows, err := queryRows(ctx, tx, entity, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]json.RawMessage, 0, len(rows))
-	for _, row := range rows {
-		data, err := json.Marshal(row)
-		if err != nil {
-			return nil, fmt.Errorf("encode %s: %w", entity, err)
-		}
-		result = append(result, data)
-	}
-	return result, nil
-}
-
 // queryRows runs query and returns each row as a column map, with the same value
 // conversions as the rows written to the change log, so a row read here encodes
 // exactly like its sync counterpart.
@@ -103,22 +78,40 @@ func queryRows(ctx context.Context, q Querier, entity, query string, args ...any
 	return result, nil
 }
 
-// Record takes the post-write image in the caller's transaction.
+// Record takes the post-write image in the caller's transaction, once for
+// each scope the row belongs to (SPEC §7.1). It answers the last seq.
 func Record(ctx context.Context, tx *sql.Tx, entity, id, op, mutationID, actorID string) (int64, error) {
-	rows, err := readRows(ctx, tx, entity, &id)
+	query, key, err := rowQuery(entity)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := queryRows(ctx, tx, entity, query+" WHERE "+key+" = ?", id)
 	if err != nil {
 		return 0, err
 	}
 	if len(rows) != 1 {
 		return 0, fmt.Errorf("record %s %s: %w", entity, id, sql.ErrNoRows)
 	}
-	seq, err := db.New(tx).CreateChange(ctx, db.CreateChangeParams{
-		Entity: entity, EntityID: id, Op: op, Row: string(rows[0]),
-		MutationID: sql.NullString{String: mutationID, Valid: mutationID != ""},
-		ActorID:    sql.NullString{String: actorID, Valid: actorID != ""},
-	})
+	data, err := json.Marshal(rows[0])
 	if err != nil {
-		return 0, fmt.Errorf("append %s change: %w", entity, err)
+		return 0, fmt.Errorf("encode %s: %w", entity, err)
+	}
+	scopes, err := scopesOf(ctx, tx, entity, rows[0])
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	for _, s := range scopes {
+		seq, err = db.New(tx).CreateChange(ctx, db.CreateChangeParams{
+			Entity: entity, EntityID: id, Op: op, Row: string(data),
+			MutationID: sql.NullString{String: mutationID, Valid: mutationID != ""},
+			ActorID:    sql.NullString{String: actorID, Valid: actorID != ""},
+			ProjectID:  sql.NullString{String: s.project, Valid: s.project != ""},
+			AccountID:  sql.NullString{String: s.account, Valid: s.account != ""},
+		})
+		if err != nil {
+			return 0, fmt.Errorf("append %s change: %w", entity, err)
+		}
 	}
 	return seq, nil
 }

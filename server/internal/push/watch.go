@@ -69,7 +69,7 @@ func (w *Watcher) Run(ctx context.Context) {
 
 func (w *Watcher) pass(ctx context.Context) error {
 	for {
-		page, err := w.store.Changes(ctx, w.seq, watchPage)
+		page, err := w.store.Log(ctx, w.seq, watchPage)
 		if err != nil {
 			return fmt.Errorf("read changes: %w", err)
 		}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -244,17 +245,31 @@ func (f *accountsFixture) runner(c creds) (id, token string) {
 	return out.ID, out.Token
 }
 
+// bootstrap is what every account's bootstrap holds.
 func (f *accountsFixture) bootstrap() string {
 	f.t.Helper()
-	snapshot, err := mtsync.New(f.conn).Bootstrap(f.t.Context())
+	accounts, err := f.conn.QueryContext(f.t.Context(), `SELECT actor_id FROM accounts ORDER BY actor_id`)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	data, err := json.Marshal(snapshot)
-	if err != nil {
-		f.t.Fatal(err)
+	defer accounts.Close()
+	var out strings.Builder
+	for accounts.Next() {
+		var account string
+		if err := accounts.Scan(&account); err != nil {
+			f.t.Fatal(err)
+		}
+		snapshot, err := mtsync.New(f.conn).Bootstrap(f.t.Context(), account)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out.Write(data)
 	}
-	return string(data)
+	return out.String()
 }
 
 // noSecrets checks responses, the change log, a bootstrap and the logs for
@@ -391,6 +406,11 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A device that synced on 0.1.0 holds the last seq of the old log.
+	var oldSince int64
+	if err := old.QueryRowContext(t.Context(), `SELECT max(seq) FROM changes`).Scan(&oldSince); err != nil || oldSince == 0 {
+		t.Fatalf("old log: %d %v", oldSince, err)
+	}
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -415,6 +435,31 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 		f.expect(creds{token: runnerToken}, http.MethodGet, "/api/runner", nil, http.StatusOK)
 	}
 	stillWorks()
+
+	// That device goes on from its cursor: every change of the upgrade reaches
+	// it and none is skipped, since the old log is the first account's (SPEC
+	// §6.4 step 10). The old browser's session reads the same.
+	var upgraded, unscoped int64
+	if err := conn.QueryRowContext(t.Context(), `SELECT count(*), count(*) FILTER (WHERE project_id IS NULL AND account_id IS NULL)
+		FROM changes WHERE seq > ?`, oldSince).Scan(&upgraded, &unscoped); err != nil || unscoped != 0 {
+		t.Fatalf("changes after the upgrade: %d without a scope, %v", unscoped, err)
+	}
+	for _, c := range []creds{{token: personToken}, {cookies: []*http.Cookie{{Name: auth.LegacyCookie, Value: oldCookie}}}} {
+		var page mtsync.Page
+		if err := json.Unmarshal([]byte(f.expect(c, http.MethodGet, fmt.Sprintf("/api/sync/changes?since=%d", oldSince), nil, http.StatusOK)), &page); err != nil {
+			t.Fatal(err)
+		}
+		entities := map[string]bool{}
+		for i, change := range page.Changes {
+			entities[change.Entity] = true
+			if change.Seq != oldSince+1+int64(i) {
+				t.Fatalf("the old device skipped to %d after %d changes", change.Seq, i)
+			}
+		}
+		if page.Resync || int64(len(page.Changes)) != upgraded || !entities["project_members"] || !entities["labels"] || !entities["settings"] {
+			t.Fatalf("the old device after the upgrade: %d of %d changes, %v, resync %v", len(page.Changes), upgraded, entities, page.Resync)
+		}
+	}
 
 	// The first account owns what there was and goes on using it (MY-83).
 	var label string

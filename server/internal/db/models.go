@@ -92,6 +92,8 @@ type Change struct {
 	MutationID sql.NullString
 	ActorID    sql.NullString
 	At         string
+	ProjectID  sql.NullString
+	AccountID  sql.NullString
 }
 
 type Comment struct {

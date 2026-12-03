@@ -36,6 +36,20 @@ const (
 	AccountOf = `CASE a.kind WHEN 'human' THEN a.id ELSE a.owner_id END`
 )
 
+// SQL fragments for what an account syncs (SPEC §7.6). They name the account
+// ?1, so one statement can repeat them; do not mix them with plain `?`.
+const (
+	// LiveProjects lists the live projects the account is a member of. A
+	// deleted project leaves the account's devices with everything in it.
+	LiveProjects = `SELECT m.project_id FROM project_members m JOIN projects p ON p.id = m.project_id
+		WHERE m.actor_id = ?1 AND m.deleted_at IS NULL AND p.deleted_at IS NULL`
+	// LiveIssues lists the issues of those projects.
+	LiveIssues = `SELECT id FROM issues WHERE project_id IN (` + LiveProjects + `)`
+	// SeenAccounts lists the accounts whose people and bots the account sees:
+	// itself, and the members and former members of its live projects.
+	SeenAccounts = `SELECT ?1 UNION SELECT o.actor_id FROM project_members o WHERE o.project_id IN (` + LiveProjects + `)`
+)
+
 // Role is an account's place in a project.
 type Role string
 

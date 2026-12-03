@@ -713,6 +713,7 @@ export interface components {
              */
             readonly $schema?: string;
             changes: components["schemas"]["Change"][] | null;
+            resync?: boolean;
             /** Format: int64 */
             seq: number;
         };

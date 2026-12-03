@@ -34,14 +34,20 @@ type mutationResponse struct {
 
 func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store, service *mutate.Service) {
 	huma.Get(api, "/api/sync/bootstrap", func(ctx context.Context, _ *struct{}) (*struct{ Body mtsync.Snapshot }, error) {
-		snapshot, err := store.Bootstrap(ctx)
+		snapshot, err := store.Bootstrap(ctx, auth.AccountID(ctx))
+		if errors.Is(err, mtsync.ErrNoAccount) {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
 		if err != nil {
 			return nil, syncError(ctx, err)
 		}
 		return &struct{ Body mtsync.Snapshot }{Body: snapshot}, nil
 	}, func(op *huma.Operation) { op.OperationID = "get-sync-bootstrap" })
 	huma.Get(api, "/api/sync/changes", func(ctx context.Context, input *changeQuery) (*struct{ Body mtsync.Page }, error) {
-		page, err := store.Changes(ctx, input.Since, input.Limit)
+		page, err := store.Changes(ctx, auth.AccountID(ctx), input.Since, input.Limit)
+		if errors.Is(err, mtsync.ErrNoAccount) {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
 		if err != nil {
 			return nil, syncError(ctx, err)
 		}
@@ -61,7 +67,12 @@ func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store, service 
 	}, func(op *huma.Operation) { op.OperationID = "post-mutations" })
 	registerRunEvents(api, store)
 	router.Get("/api/sync/ws", func(w http.ResponseWriter, r *http.Request) {
-		store.ServeWS(w, r, auth.AccountID(r.Context()))
+		account := auth.AccountID(r.Context())
+		if account == "" {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		store.ServeWS(w, r, account)
 	})
 }
 
