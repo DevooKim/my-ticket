@@ -17,12 +17,12 @@ export function setupSteps(runners: readonly Row[], projects: readonly Row[], re
     { id: 'project', label: '프로젝트 만들기', done: active.length > 0 },
     { id: 'repo', label: '저장소 연결', done: active.some(project => linked.has(String(project.id))), projectId: unlinked ? String(unlinked.id) : undefined },
   ]
-  if (push.kind !== 'unsupported' && push.kind !== 'server-off') steps.push({ id: 'push', label: '알림 켜기', done: push.kind === 'ready' && push.on })
+  // Until this device's push state is known the step waits, so it never shows as undone on a device that cannot do it.
+  if (push.kind === 'ready' || push.kind === 'denied') steps.push({ id: 'push', label: '알림 켜기', done: push.kind === 'ready' && push.on })
   return steps
 }
 
-// Hidden while loading the push state too, so the list does not flash in and out.
-export const setupVisible = (steps: readonly SetupStep[], push: PushState) => push.kind !== 'loading' && steps.some(step => !step.done)
+export const setupVisible = (steps: readonly SetupStep[]) => steps.some(step => !step.done)
 
 // One line under a runner's name: its state, then what it reported (tool, ADEs, models), or when it was last seen.
 export function runnerLine(runner: Row, now: number): string {

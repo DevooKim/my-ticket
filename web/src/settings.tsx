@@ -115,7 +115,7 @@ function stepLink(step: SetupStep) {
 export function SetupList({ className = '' }: { className?: string }) {
   const { push } = useSettingsData()
   const steps = setupSteps(useRows('runners'), useRows('projects'), useRows('project_repos'), push.state)
-  if (!setupVisible(steps, push.state)) return null
+  if (!setupVisible(steps)) return null
   return <Group title="시작하기" className={className}>
     {steps.map((step, index) => <Link key={step.id} {...stepLink(step)} className="set-row set-link" data-done={step.done || undefined}>
       <span className="set-step" aria-hidden="true">{step.done ? <Check /> : index + 1}</span>
