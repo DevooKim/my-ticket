@@ -16,6 +16,7 @@ dev:
 	PORT="$(PORT)" WEB_PORT="$(WEB_PORT)" node scripts/dev.mjs
 
 lint:
+	scripts/check-gofmt.sh
 	cd server && go vet ./...
 	cd web && pnpm lint
 

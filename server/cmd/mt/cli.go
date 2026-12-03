@@ -36,16 +36,16 @@ type cli struct {
 	client         *http.Client
 	profileTimeout time.Duration
 	configPath     string
-	runnerPath string
-	stateDir   string
-	agentsDir  string
-	home       string
-	unitsDir   string
-	goos       string
-	newAdapter func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
-	launchctl  func(ctx context.Context, args ...string) error
-	systemctl  func(ctx context.Context, args ...string) error
-	executable func() (string, error)
+	runnerPath     string
+	stateDir       string
+	agentsDir      string
+	home           string
+	unitsDir       string
+	goos           string
+	newAdapter     func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
+	launchctl      func(ctx context.Context, args ...string) error
+	systemctl      func(ctx context.Context, args ...string) error
+	executable     func() (string, error)
 }
 
 func newCLI() (*cli, error) {
