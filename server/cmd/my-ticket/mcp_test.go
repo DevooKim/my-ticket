@@ -241,7 +241,7 @@ func TestMCPDiscovery(t *testing.T) {
 
 func TestOAuthRefusesUnsafeRequests(t *testing.T) {
 	f := newMCPFixture(t)
-	for _, redirect := range []string{"http://example.com/cb", "javascript:alert(1)", "https://example.com/cb#frag"} {
+	for _, redirect := range []string{"http://example.com/cb", "javascript:alert(1)", "https://example.com/cb#frag", "https://a.example;script-src:443/cb"} {
 		if resp, _ := f.register(redirect); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("registered %q: %d", redirect, resp.StatusCode)
 		}

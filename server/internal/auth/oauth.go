@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -136,13 +137,16 @@ func oauthError(w http.ResponseWriter, status int, code, description string) {
 	jsonResponse(w, status, map[string]string{"error": code, "error_description": description})
 }
 
+// The consent page's CSP names the redirect host, so url.Parse's looser host (it lets ';' through) is not enough.
+var redirectHost = regexp.MustCompile(`^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?$`)
+
 // validRedirect accepts HTTPS, and HTTP only to the loopback address, as OAuth 2.1 requires.
 func validRedirect(raw string) bool {
 	if len(raw) > maxRedirectLen {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil {
+	if err != nil || !redirectHost.MatchString(u.Host) || u.Fragment != "" || u.User != nil {
 		return false
 	}
 	if u.Scheme == "https" {
