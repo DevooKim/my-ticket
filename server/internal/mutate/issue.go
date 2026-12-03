@@ -56,6 +56,9 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 	if err := m.validateAssignment(values, old); err != nil {
 		return err
 	}
+	if err := m.checkSameRunner(id, values, old); err != nil {
+		return err
+	}
 	if status, ok := values["status"]; ok && (old == nil || status != old.Status) {
 		if status == "done" {
 			values["completed_at"] = m.now
@@ -129,6 +132,79 @@ func (m *mutation) checkHierarchy(id string, values map[string]any, old *db.Issu
 		return rejected("an issue with sub-issues cannot change its project")
 	}
 	return nil
+}
+
+// checkSameRunner keeps a sub-issue's bot on the runner of its parent's bot:
+// approving a sub-issue merges its branch into the parent's branch, which
+// happens inside one machine's repository (SPEC §9).
+func (m *mutation) checkSameRunner(id string, values map[string]any, old *db.Issue) error {
+	_, assign := values["assignee_id"]
+	_, reparent := values["parent_id"]
+	if old != nil && !assign && !reparent {
+		return nil
+	}
+	var assignee, parent sql.NullString
+	if old != nil {
+		assignee, parent = old.AssigneeID, old.ParentID
+	}
+	assignee = patchedString(values, "assignee_id", assignee)
+	parent = patchedString(values, "parent_id", parent)
+	if !assignee.Valid {
+		return nil
+	}
+	if parent.Valid {
+		var parentAssignee sql.NullString
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT assignee_id FROM issues WHERE id = ?`, parent.String).Scan(&parentAssignee); err != nil {
+			return fmt.Errorf("read parent assignee: %w", err)
+		}
+		if parentAssignee.Valid {
+			if err := m.sameRunner(assignee.String, parentAssignee.String); err != nil {
+				return err
+			}
+		}
+	}
+	if old == nil || !assign {
+		return nil
+	}
+	children, err := m.ids(`SELECT DISTINCT assignee_id FROM issues WHERE parent_id = ? AND assignee_id IS NOT NULL
+		AND deleted_at IS NULL AND status NOT IN ('done', 'canceled') ORDER BY assignee_id`, id)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		if err := m.sameRunner(child, assignee.String); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sameRunner rejects a sub-issue bot on another runner than the parent's bot.
+// People and bots still waiting for their first runner fit anywhere.
+func (m *mutation) sameRunner(child, parent string) error {
+	type placed struct{ bot, runner, runnerName string }
+	read := func(actor string) (placed, bool, error) {
+		var p placed
+		err := m.tx.QueryRowContext(m.ctx, `SELECT a.name, r.id, r.name FROM bots b JOIN actors a ON a.id = b.actor_id
+			JOIN runners r ON r.id = b.runner_id WHERE b.actor_id = ? AND b.deleted_at IS NULL`, actor).Scan(&p.bot, &p.runner, &p.runnerName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return p, false, nil
+		}
+		if err != nil {
+			return p, false, fmt.Errorf("read bot runner: %w", err)
+		}
+		return p, true, nil
+	}
+	c, ok, err := read(child)
+	if err != nil || !ok {
+		return err
+	}
+	p, ok, err := read(parent)
+	if err != nil || !ok || c.runner == p.runner {
+		return err
+	}
+	return rejected(fmt.Sprintf("sub-issue bot runs on another runner: %s is on %s, the parent issue's %s is on %s",
+		c.bot, c.runnerName, p.bot, p.runnerName))
 }
 
 func patchedString(values map[string]any, field string, old sql.NullString) sql.NullString {

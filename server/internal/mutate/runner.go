@@ -167,7 +167,9 @@ func (s *Service) AssignRun(ctx context.Context, in AssignInput) (Job, string, e
 		err = m.tx.QueryRowContext(m.ctx, `SELECT pr.path FROM project_repos pr JOIN issues i ON i.project_id = pr.project_id
 			WHERE i.id = ? AND pr.runner_id = ? AND pr.deleted_at IS NULL`, run.IssueID, in.Runner).Scan(&repo)
 		if errors.Is(err, sql.ErrNoRows) {
-			reason = ReasonNoRepo
+			if reason, err = m.noRepo(in.Runner); err != nil {
+				return err
+			}
 			if err := m.update("runs", in.Run, map[string]any{"runner_id": in.Runner, "tool": in.Tool}); err != nil {
 				return err
 			}
@@ -223,6 +225,38 @@ func (s *Service) AssignRun(ctx context.Context, in AssignInput) (Job, string, e
 		return err
 	})
 	return job, reason, err
+}
+
+// noRepo is the failure for a project without a repository path on the
+// runner; the name says which machine needs one.
+func (m *mutation) noRepo(runner string) (string, error) {
+	var name string
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT name FROM runners WHERE id = ?`, runner).Scan(&name); err != nil {
+		return "", fmt.Errorf("read runner name: %w", err)
+	}
+	return ReasonNoRepo + ": " + name, nil
+}
+
+// FailWithoutRepo fails a starting run whose project has no repository path on
+// the runner, whether or not that runner is connected.
+func (s *Service) FailWithoutRepo(ctx context.Context, run, runner string) error {
+	return s.runWrite(ctx, func(m *mutation) error {
+		current, err := m.getRun(run)
+		if err != nil {
+			return err
+		}
+		if current.State != "starting" || current.RunnerID.Valid {
+			return nil
+		}
+		reason, err := m.noRepo(runner)
+		if err != nil {
+			return err
+		}
+		if err := m.fail(run, reason); err != nil {
+			return err
+		}
+		return m.promote()
+	})
 }
 
 // ReleaseRun returns a starting run to the dispatcher after its runner lost it.
@@ -393,7 +427,23 @@ func (s *Service) CreateRunner(ctx context.Context, id, name string, tokenHash [
 			id, strings.TrimSpace(name), tokenHash); err != nil {
 			return fmt.Errorf("create runner: %w", err)
 		}
-		return m.record("runners", id, "put")
+		if err := m.record("runners", id, "put"); err != nil {
+			return err
+		}
+		// Bots made before any runner existed (the seed bots of a new install) run here.
+		bots, err := m.ids(`SELECT actor_id FROM bots WHERE runner_id IS NULL AND deleted_at IS NULL ORDER BY actor_id`)
+		if err != nil {
+			return err
+		}
+		for _, bot := range bots {
+			if err := m.updateBot(bot, map[string]any{"runner_id": id}); err != nil {
+				return err
+			}
+			if err := m.record("bots", bot, "put"); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -405,6 +455,16 @@ func (s *Service) DeleteRunner(ctx context.Context, id string) error {
 		}
 		if err := m.record("runners", id, "delete"); err != nil {
 			return err
+		}
+		// Its bots can run nowhere else (SPEC §3).
+		bots, err := m.ids(`SELECT actor_id FROM bots WHERE runner_id = ? AND deleted_at IS NULL ORDER BY actor_id`, id)
+		if err != nil {
+			return err
+		}
+		for _, bot := range bots {
+			if err := m.deleteBot(bot); err != nil {
+				return err
+			}
 		}
 		// Its runs can never report back, so they would hold run slots forever.
 		runs, err := m.ids(`SELECT id FROM runs WHERE runner_id = ? AND `+openRun+` ORDER BY id`, id)

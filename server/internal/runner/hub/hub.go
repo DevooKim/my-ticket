@@ -172,10 +172,7 @@ func (h *Hub) pass(ctx context.Context) error {
 			return err
 		}
 	}
-	if len(sessions) == 0 {
-		// Runs wait in `starting` until a runner connects.
-		return nil
-	}
+	// Runs wait in `starting` until their bot's runner connects.
 	return h.dispatch(ctx, sessions)
 }
 
@@ -372,21 +369,26 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 	return nil
 }
 
+// dispatch hands each starting run to its bot's runner (SPEC §3). A bot runs
+// on that one runner only: while it is away its runs wait, and nothing moves
+// them elsewhere. The runner is matched by its token, not by what it reports,
+// so a runner from before bots had runners is routed the same way.
 func (h *Hub) dispatch(ctx context.Context, sessions []*session) error {
-	// A later attempt goes back to the runner that holds the issue's worktree.
-	rows, err := h.conn.QueryContext(ctx, `SELECT r.id, r.ade, i.project_id, COALESCE((SELECT o.runner_id FROM runs o
-		WHERE o.issue_id = r.issue_id AND o.attempt < r.attempt AND o.runner_id IS NOT NULL AND o.deleted_at IS NULL
-		ORDER BY o.attempt DESC LIMIT 1), '')
-		FROM runs r JOIN issues i ON i.id = r.issue_id
+	rows, err := h.conn.QueryContext(ctx, `SELECT r.id, r.ade, COALESCE(b.runner_id, ''),
+		EXISTS (SELECT 1 FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = b.runner_id AND pr.deleted_at IS NULL)
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN bots b ON b.actor_id = r.bot_id
 		WHERE r.state = 'starting' AND r.runner_id IS NULL AND r.deleted_at IS NULL ORDER BY r.created_at, r.id`)
 	if err != nil {
 		return fmt.Errorf("read starting runs: %w", err)
 	}
-	type pending struct{ id, ade, project, previous string }
+	type pending struct {
+		id, ade, runner string
+		repo            bool
+	}
 	var list []pending
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.id, &p.ade, &p.project, &p.previous); err != nil {
+		if err := rows.Scan(&p.id, &p.ade, &p.runner, &p.repo); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan starting run: %w", err)
 		}
@@ -397,35 +399,26 @@ func (h *Hub) dispatch(ctx context.Context, sessions []*session) error {
 		return fmt.Errorf("iterate starting runs: %w", err)
 	}
 	for _, p := range list {
-		var candidates []*session
-		for _, s := range sessions {
-			if slices.Contains(s.ades, p.ade) {
-				candidates = append(candidates, s)
-			}
+		if p.runner == "" {
+			// No runner yet: the bot gets the first one registered.
+			continue
 		}
-		if len(candidates) == 0 {
-			// Connected runners report their ADEs, so none of them can run this bot.
-			if err := h.service.FailRun(ctx, p.id, mutate.ReasonNoADE+p.ade); err != nil {
+		if !p.repo {
+			if err := h.service.FailWithoutRepo(ctx, p.id, p.runner); err != nil {
 				return err
 			}
 			continue
 		}
-		target := candidates[0]
-		if i := slices.IndexFunc(candidates, func(s *session) bool { return s.runner == p.previous }); i >= 0 {
-			candidates = []*session{candidates[i]}
-			target = candidates[0]
+		i := slices.IndexFunc(sessions, func(s *session) bool { return s.runner == p.runner })
+		if i < 0 {
+			continue
 		}
-		for _, s := range candidates {
-			var found int
-			err := h.conn.QueryRowContext(ctx, `SELECT 1 FROM project_repos WHERE project_id = ? AND runner_id = ? AND deleted_at IS NULL`,
-				p.project, s.runner).Scan(&found)
-			if err == nil {
-				target = s
-				break
+		target := sessions[i]
+		if !slices.Contains(target.ades, p.ade) {
+			if err := h.service.FailRun(ctx, p.id, mutate.ReasonNoADE+p.ade); err != nil {
+				return err
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("read project repository: %w", err)
-			}
+			continue
 		}
 		if err := h.start(ctx, target, p.id); err != nil {
 			return err

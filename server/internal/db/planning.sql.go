@@ -358,7 +358,7 @@ func (q *Queries) GetAttachment(ctx context.Context, id string) (Attachment, err
 }
 
 const getBot = `-- name: GetBot :one
-SELECT actor_id, ade, model, effort, role, scope, instructions, enabled, deleted_at FROM bots WHERE actor_id = ?
+SELECT actor_id, ade, model, effort, role, scope, instructions, enabled, deleted_at, runner_id FROM bots WHERE actor_id = ?
 `
 
 func (q *Queries) GetBot(ctx context.Context, actorID string) (Bot, error) {
@@ -374,6 +374,7 @@ func (q *Queries) GetBot(ctx context.Context, actorID string) (Bot, error) {
 		&i.Instructions,
 		&i.Enabled,
 		&i.DeletedAt,
+		&i.RunnerID,
 	)
 	return i, err
 }

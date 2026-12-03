@@ -238,13 +238,26 @@ type finishCall struct {
 	worktree string
 }
 
+// machine is one runner's side: its token, state folder and terminals.
+type machine struct {
+	id, token string
+	state     runner.State
+	tool      *fake.Adapter
+}
+
 // startRunner runs a runner until the returned stop is called. A nil
 // finished keeps the runner's real finish steps.
 func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) func() {
 	f.t.Helper()
+	return f.startMachine(machine{id: f.runnerID, token: f.token, state: f.state, tool: f.tool}, ades, finished)
+}
+
+// startMachine is startRunner for any registered runner.
+func (f *runnerFixture) startMachine(m machine, ades []string, finished chan<- finishCall) func() {
+	f.t.Helper()
 	r := &runner.Runner{
-		URL: f.server.URL, Token: f.token, Name: "test-runner", Tool: "fake", ADEs: ades, Version: runnerBuild.String(),
-		State: f.state, HomeDir: f.home, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		URL: f.server.URL, Token: m.token, Name: "test-runner", Tool: "fake", ADEs: ades, Version: runnerBuild.String(),
+		State: m.state, HomeDir: f.home, Adapter: m.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
 		ModelExec: f.modelExec, Trust: f.trust,
@@ -267,21 +280,23 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 			cancel()
 			<-done
 			// Wait until the server has dropped the socket, as after a real restart.
-			eventually(f.t, func() bool { return !f.connected() }, func() string { return "runner still connected" })
+			eventually(f.t, func() bool { return !f.connectedAs(m.token) }, func() string { return "runner still connected" })
 		})
 	}
 	f.t.Cleanup(stop)
-	eventually(f.t, f.connected, func() string { return "runner did not connect" })
+	eventually(f.t, func() bool { return f.connectedAs(m.token) }, func() string { return "runner did not connect" })
 	return stop
 }
 
 // connected reports the server's view; a deleted runner counts as gone.
-func (f *runnerFixture) connected() bool {
+func (f *runnerFixture) connected() bool { return f.connectedAs(f.token) }
+
+func (f *runnerFixture) connectedAs(token string) bool {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, f.server.URL+"/api/runner", nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := f.server.Client().Do(req)
 	if err != nil {
 		f.t.Fatal(err)
@@ -552,15 +567,17 @@ func TestRunnerTokensStayOnRunnerRoutes(t *testing.T) {
 		t.Fatalf("bot set a repository path: %+v", out.Results)
 	}
 
-	// Deleting the runner revokes its token and ends the runs it held.
+	// Deleting the runner revokes its token and deletes its bots, which cancels their runs.
 	f.setRepo(gitRepo(t))
 	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
 	issue := f.assign(seedBot)
 	f.waitState(issue, "running")
 	f.call(http.MethodDelete, "/api/runners/"+f.runnerID, f.human, nil, nil, http.StatusNoContent)
 	f.call(http.MethodGet, "/api/runner", f.token, nil, nil, http.StatusUnauthorized)
-	if run := f.waitState(issue, "failed"); run.Error.String != mutate.ReasonRunnerDeleted {
-		t.Fatalf("deleted runner run error %q", run.Error.String)
+	f.waitState(issue, "canceled")
+	var deleted bool
+	if err := f.conn.QueryRow(`SELECT deleted_at IS NOT NULL FROM bots WHERE actor_id = ?`, seedBot).Scan(&deleted); err != nil || !deleted {
+		t.Fatalf("bot of the deleted runner: deleted %t, %v", deleted, err)
 	}
 }
 

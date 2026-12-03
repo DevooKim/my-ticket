@@ -122,6 +122,7 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 		for _, query := range []string{
 			`DELETE FROM goose_db_version WHERE version_id >= 15`,
 			`ALTER TABLE api_tokens DROP COLUMN scope`, // 00016
+			`ALTER TABLE bots DROP COLUMN runner_id`,   // 00017
 			`DELETE FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `' AND seq > (SELECT min(seq) FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `')`,
 		} {
 			if _, err := conn.ExecContext(ctx, query); err != nil {

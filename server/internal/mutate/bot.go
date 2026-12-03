@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -20,16 +21,7 @@ func (m *mutation) bot(action string, args object) error {
 		if len(args) != 0 {
 			return rejected("unexpected delete arguments")
 		}
-		if err := m.updateBot(id, map[string]any{"deleted_at": m.now}); err != nil {
-			return err
-		}
-		if err := m.delete("actors", id, args); err != nil {
-			return err
-		}
-		if err := m.record("bots", id, "delete"); err != nil {
-			return err
-		}
-		if err := m.cancelRuns("bot_id", id); err != nil {
+		if err := m.deleteBot(id); err != nil {
 			return err
 		}
 		return m.promote()
@@ -47,7 +39,7 @@ func (m *mutation) bot(action string, args object) error {
 	}
 	values, err := fields.fields(map[string]field{
 		"name": nonempty, "ade": nonempty, "model": optionalText, "effort": optionalText,
-		"role": nonempty, "scope": nonempty, "instructions": text, "enabled": boolean,
+		"role": nonempty, "scope": nonempty, "instructions": text, "enabled": boolean, "runner_id": idField,
 	})
 	if err != nil {
 		return err
@@ -56,6 +48,9 @@ func (m *mutation) bot(action string, args object) error {
 		if value, ok := values[key].(string); ok && strings.TrimSpace(value) == "" {
 			values[key] = nil
 		}
+	}
+	if err := m.placeBot(action, id, values); err != nil {
+		return err
 	}
 	name, rename := values["name"]
 	delete(values, "name")
@@ -95,6 +90,92 @@ func (m *mutation) bot(action string, args object) error {
 		return m.schedule("i.assignee_id = ?", id)
 	}
 	return nil
+}
+
+// placeBot settles which runner a bot runs on (SPEC §3) and checks that the
+// runner has its ADE. A new bot without a runner goes to the runner
+// registered first, like the bots the migration placed; with no runner at all
+// it waits for one (CreateRunner).
+func (m *mutation) placeBot(action, id string, values map[string]any) error {
+	runnerValue, moving := values["runner_id"]
+	adeValue, changingADE := values["ade"]
+	if action == "create" && !moving {
+		first, err := m.ids(`SELECT id FROM runners WHERE deleted_at IS NULL ORDER BY id LIMIT 1`)
+		if err != nil {
+			return err
+		}
+		if len(first) == 0 {
+			return nil
+		}
+		runnerValue, moving = first[0], true
+		values["runner_id"] = first[0]
+	}
+	if !moving && !changingADE {
+		return nil
+	}
+	runnerID, _ := runnerValue.(string)
+	ade, _ := adeValue.(string)
+	if action == "update" {
+		bot, err := m.q.GetBot(m.ctx, id)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && bot.DeletedAt.Valid) {
+			return rejected("bot not found")
+		}
+		if err != nil {
+			return fmt.Errorf("read bot: %w", err)
+		}
+		if moving && runnerID != bot.RunnerID.String {
+			// A run finishes in the worktree on the machine it started on.
+			open, err := m.ids(`SELECT id FROM runs WHERE bot_id = ? AND `+openRun+` LIMIT 1`, id)
+			if err != nil {
+				return err
+			}
+			if len(open) > 0 {
+				return rejected("cannot move a bot with an open run")
+			}
+		}
+		if !moving {
+			runnerID = bot.RunnerID.String
+		}
+		if !changingADE {
+			ade = bot.Ade
+		}
+	}
+	if runnerID == "" {
+		return nil
+	}
+	var name, reported string
+	var seen sql.NullString
+	err := m.tx.QueryRowContext(m.ctx, `SELECT name, ades, last_seen_at FROM runners WHERE id = ? AND deleted_at IS NULL`, runnerID).
+		Scan(&name, &reported, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rejected("runner not found")
+	}
+	if err != nil {
+		return fmt.Errorf("read bot runner: %w", err)
+	}
+	var ades []string
+	if json.Unmarshal([]byte(reported), &ades) != nil {
+		ades = nil
+	}
+	// A runner that never reported may still be set up; the run fails later if the ADE is missing.
+	if seen.Valid && len(ades) > 0 && !slices.Contains(ades, ade) {
+		return rejected(fmt.Sprintf("runner has no ADE: %s is not on %s", ade, name))
+	}
+	return nil
+}
+
+// deleteBot removes a bot and cancels its open runs.
+func (m *mutation) deleteBot(id string) error {
+	if err := m.updateBot(id, map[string]any{"deleted_at": m.now}); err != nil {
+		return err
+	}
+	if err := m.delete("actors", id, nil); err != nil {
+		return err
+	}
+	if err := m.record("bots", id, "delete"); err != nil {
+		return err
+	}
+	return m.cancelRuns("bot_id", id)
 }
 
 func (m *mutation) updateBot(id string, values map[string]any) error {
