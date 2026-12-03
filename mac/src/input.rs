@@ -118,6 +118,9 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     selecting: bool,
+    /// `MT_DEBUG_IME`: log every input method call, so a person can tell an
+    /// input method that never composes from text drawn wrong.
+    log_ime: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -132,6 +135,19 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.),
             selecting: false,
+            log_ime: std::env::var_os("MT_DEBUG_IME").is_some(),
+        }
+    }
+
+    fn log_ime(&self, call: std::fmt::Arguments) {
+        if self.log_ime {
+            eprintln!(
+                "[mt] ime {call} -> text={:?} marked={:?} selected={:?} active={}",
+                self.editor.text(),
+                self.editor.marked_utf16(),
+                self.editor.selected_utf16().0,
+                crate::platform::is_active()
+            );
         }
     }
 
@@ -330,6 +346,7 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.editor.unmark();
+        self.log_ime(format_args!("unmarkText"));
     }
 
     fn replace_text_in_range(
@@ -339,7 +356,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor.replace(range, text);
+        self.editor.replace(range.clone(), text);
+        self.log_ime(format_args!("insertText {text:?} replacement={range:?}"));
         self.changed(cx);
     }
 
@@ -351,7 +369,11 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor.replace_and_mark(range, text, selected);
+        self.editor
+            .replace_and_mark(range.clone(), text, selected.clone());
+        self.log_ime(format_args!(
+            "setMarkedText {text:?} selected={selected:?} replacement={range:?}"
+        ));
         self.changed(cx);
     }
 
@@ -362,14 +384,24 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        // Where the input method puts its candidate window.
-        let layout = self.last_layout.as_ref()?;
+        // Where the input method puts its candidate window. An empty field has
+        // no layout yet; its left edge keeps the window by the field.
+        let range16 = range.clone();
         let range = self.editor.range_from_utf16(&range);
         let left = bounds.left() - self.scroll_x;
-        Some(Bounds::from_corners(
-            point(left + layout.x_for_index(range.start), bounds.top()),
-            point(left + layout.x_for_index(range.end), bounds.bottom()),
-        ))
+        let (start, end) = match self.last_layout.as_ref() {
+            Some(layout) => (
+                layout.x_for_index(range.start),
+                layout.x_for_index(range.end),
+            ),
+            None => (px(0.), px(0.)),
+        };
+        let rect = Bounds::from_corners(
+            point(left + start, bounds.top()),
+            point(left + end, bounds.bottom()),
+        );
+        self.log_ime(format_args!("firstRect {range16:?} = {rect:?}"));
+        Some(rect)
     }
 
     fn character_index_for_point(
