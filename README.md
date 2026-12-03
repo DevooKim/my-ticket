@@ -25,6 +25,22 @@ make gen    # sqlc Go 쿼리와 OpenAPI 웹 타입 생성
 
 빌드 결과는 `bin/my-ticket`(API + 내장 웹), `bin/mt`(CLI 뼈대)다. 서버의 기본 포트는 8080이며 `MT_ADDR`로 수신 주소를, `PORT`로 기본 주소의 포트만 바꿀 수 있다. `make dev`는 두 서버를 로컬에서만 열며 `MT_ADDR` 대신 `PORT`를 쓴다. 서버는 시작할 때 `MT_DATA_DIR`(기본 `./data`)에 `my-ticket.db`를 만들고 마이그레이션을 적용한다. 환경 변수 목록은 [`.env.example`](.env.example)에 있다. `.env`는 자동으로 읽지 않는다.
 
+## Mac 앱
+
+메뉴 막대에 상주하는 GPUI 앱이다(`mac/`, SPEC §12). 확인함, 이슈 목록과 상세, 빠른 등록을 보여 주고, 확인할 것 수를 메뉴 막대에 띄우며, `mt runner start`를 자식 프로세스로 띄운다. Rust와 Xcode Command Line Tools가 필요하다.
+
+```sh
+make mac-app          # bin/my-ticket.app (안에 mt가 함께 들어 있다)
+open bin/my-ticket.app
+```
+
+- 첫 실행: 서버 주소(`https://…`)와 API 토큰을 넣는다. 토큰은 웹의 설정 > API 토큰에서 사람 계정으로 만든다. 토큰은 macOS 키체인(서비스 `my-ticket`)에, 서버 주소와 동기화한 데이터는 `~/Library/Application Support/my-ticket-mac/`에 둔다.
+- 전역 단축키 ⌃⌥⌘J로 어디서든 빠른 등록 창이 열린다. 제목을 쓰고 Enter로 등록, Esc로 닫는다. 앱 안에서는 ⌘N.
+- 러너: 앱은 `mt runner register`로 등록된 러너 설정(`~/.config/my-ticket/runner.toml`)으로 러너를 띄우고, 죽으면 다시 띄우고, 앱을 끄면 끝낸다. 터미널은 실행 도구(Herdr)에 남는다. `mt runner install`로 만든 launchd 항목(`my-ticket.runner`)이 켜져 있으면 앱은 러너를 띄우지 않는다. 앱으로 옮기려면 `launchctl bootout gui/$(id -u)/my-ticket.runner`로 끄고, 되돌리려면 `mt runner install`을 다시 실행한다. 러너 출력은 앱 데이터 폴더의 `runner.log`에 쌓인다.
+- 시스템 알림은 `.app`(번들 ID `local.my-ticket.mac`)으로 띄웠을 때만 보낸다. 처음 한 번 macOS가 알림 허용을 묻는다.
+- 검사: `make mac-check`(포맷, clippy, 단위 테스트). 서버와 함께 돌리는 시험은 `make build` 뒤 `python3 mac/scripts/server_test.py`(동기화)와 `(cd mac && cargo build) && python3 mac/scripts/app_e2e.py`(앱, 러너, 빠른 등록). 둘 다 `127.0.0.1:18048`에 임시 서버를 띄우고, 러너는 임시 폴더와 `tool = "fake"`로 돌리며, 키체인과 알림은 쓰지 않는다.
+- 시험용 환경 변수: `MT_MAC_DIR`(데이터 폴더), `MT_SERVER`와 `MT_TOKEN`(키체인 대신), `MT_SECRETS=memory`, `MT_BIN`(mt 경로), `MT_NO_RUNNER`, `MT_LAUNCHD_LABEL`, `MT_NO_NOTIFY`, 그리고 화면 없이 확인하는 `MT_DEBUG_DRAW`, `MT_DEBUG_QUICK`, `MT_DEBUG_SIGN_IN`, `MT_DEBUG_QUIT_FILE`, `MT_DEBUG_EXIT_SECS`(설명은 `mac/src/main.rs`).
+
 ## Docker
 
 ```sh

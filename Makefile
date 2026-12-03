@@ -1,4 +1,4 @@
-.PHONY: dev test lint build check gen docker mac-check
+.PHONY: dev test lint build check gen docker mac-check mac-app
 
 PORT ?= 8080
 WEB_PORT ?= 5173
@@ -42,6 +42,17 @@ mac-check:
 	cd mac && cargo fmt --check
 	cd mac && cargo clippy --all-targets -- -D warnings
 	cd mac && cargo test
+
+# The menu bar app as bin/my-ticket.app with mt inside (SPEC §12). Not part of `check`.
+# Signed ad hoc so macOS can tell builds apart; notifications need the bundle id.
+mac-app:
+	cd server && CGO_ENABLED=0 go build -trimpath -o ../bin/mt ./cmd/mt
+	cd mac && cargo build --release
+	rm -rf bin/my-ticket.app
+	mkdir -p bin/my-ticket.app/Contents/MacOS
+	cp mac/Info.plist bin/my-ticket.app/Contents/Info.plist
+	cp mac/target/release/my-ticket-mac bin/mt bin/my-ticket.app/Contents/MacOS/
+	codesign --force --sign - bin/my-ticket.app
 
 docker:
 	DOCKER_DEFAULT_PLATFORM="$(PLATFORM)" docker buildx build --load -t "$(IMAGE)" .

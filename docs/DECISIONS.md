@@ -83,3 +83,32 @@ cd mac && MT_SERVER=http://127.0.0.1:18031 MT_PASSWORD=<비밀번호> cargo run
 - 화면이 켜진 상태에서 실제 표시까지 재려면 `MT_SPIKE_FORCE_DRAW` 없이 앱을 띄우고 `mac/scripts/latency.py <앱 로그>`를 돌린다.
 - `mac/scripts/seed.py N`은 이슈 N개를 넣고, `mac/scripts/latency.py APP_LOG`는 지연을 잰다. 둘 다 `MT_SERVER`와 `MT_COOKIE` 또는 `MT_TOKEN`이 필요하다.
 - `make mac-check`는 포맷, clippy, 테스트를 돌린다. Rust가 필요하므로 `make check`에는 넣지 않았다.
+
+## MY-48 Mac 앱
+
+2026-12-03. 코드는 `mac/`. GPUI와 무관한 것(동기화, 기기 안 저장소, outbox, 확인함과 이슈 화면의 값, 요청 조립, 입력 칸의 편집 규칙, 러너 감독, 키체인, 알림 판단)은 라이브러리 `mtcore`(`mac/src/core/`)에 두고 단위 테스트를 붙였다. 화면은 바이너리 쪽(`mac/src/*.rs`)이다.
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| 데이터 | `web/src/store/model.ts`의 `replay`, `settle`, `rejectionText`, `rowID`를 Rust로 옮겼다. SQLite는 저장만 한다(행, `last_seq`, outbox) | 웹과 같은 행과 outbox면 같은 화면이 나와야 한다. 받아들여진 요청은 그 변경이 도착할 때까지 outbox에 남는 규칙까지 같다 |
+| 동기화 | 스레드 둘: WebSocket 읽기(처음이면 bootstrap 먼저), outbox 보내기. 45초 동안 아무 메시지가 없으면 끊고 1, 2, 4…30초로 다시 붙는다. 붙으면 outbox부터 보낸다 | SPEC §7.2, §7.4 |
+| TLS | `tungstenite`에 `rustls-tls-native-roots`, `ureq`는 기본 rustls | 운영은 Tailscale HTTPS. 시험 서버는 평문이라 `wss`는 실제로 붙어 보지 않았다 |
+| 입력 칸 | GPUI 예제(`examples/input.rs`)를 따라 직접 만들었다. 편집 규칙은 `mtcore::edit`에 따로 두고 한글 자모 입력 순서를 흉내 낸 테스트를 붙였다. 예제의 `replace_and_mark_text_in_range`는 새 선택의 끝을 바꾼 범위의 끝만큼 밀어서, 앞에 글자가 있을 때 조합 중인 글자를 바꾸면 범위가 글 밖을 가리킨다. 고쳐서 옮겼다 | GPUI 0.2.2에 입력 부품이 없다 |
+| gpui-component | 쓰지 않는다 | crates.io의 0.12.0은 GPUI를 `gpui-pre`/`gpui-fast`로 따로 받는다. 우리가 고정한 `gpui =0.2.2`와 맞지 않아 GPUI를 바꾸고 큰 의존성을 들여야 한다. 색과 반경도 §10.5 토큰이 아니다 |
+| 입력 칸의 범위 | 한 줄 입력만 만들었다(제목, 답변, 수정 요청 의견, 댓글). 줄바꿈은 붙여 넣을 때 빈칸으로 바뀐다 | 여러 줄 편집은 줄 나누기와 세로 커서가 필요해 품이 크다. 긴 글은 웹에서 쓴다 |
+| 터미널 키 보내기 | Mac 확인함은 "터미널에서 확인 필요", 터미널 화면, "터미널 명령 복사"까지만 보인다. 위·아래·Enter·Esc와 터미널 입력은 없다 | `/api/notices/{id}/terminal-input`은 사람의 로그인 세션만 받는다(SPEC §8.5). 앱은 API 토큰을 쓴다. 쿠키를 따로 저장하지 않았다 |
+| 속성 고르기 | 상태와 담당자를 누르면 목록이 열린다. 검색 칸은 없다 | 값이 몇 개뿐이다. §10.1의 검색 목록과 다르다 |
+| 빠른 등록 | 제목, 상태, 담당자, 프로젝트. 모델과 effort 칸은 없다 | SPEC §10.2에서 고르지 않아도 되는 칸이다. 고르면 웹에서 한다 |
+| 메뉴 막대 | 아이콘 옆에 열린 확인함 항목 수(0이면 숫자 없음). 누르면 항목 10개까지와 "확인함", "my-ticket 종료" | 숫자는 웹의 확인함과 같은 규칙(해결되지 않았고 이슈가 살아 있는 항목)으로 센다. MY-31은 `read_at`도 걸렀는데 웹은 그러지 않는다 |
+| 전역 단축키 | ⌃⌥⌘J | 흔한 앱이 쓰지 않는 조합. SPEC에 정한 키가 없다 |
+| 알림 | `mac-notification-sys`(NSUserNotification)로 보낸다. 실행 중인 번들의 ID가 `local.my-ticket.mac`일 때만 보낸다. 누르면 그 이슈가 열린다. 글은 웹 푸시와 같다(제목줄 "리뷰 요청 · LIB-22", 본문 이슈 제목과 한 줄 요약). `push_*` 설정을 따른다 | MY-31이 권한 접수까지 확인한 크레이트다. UNUserNotificationCenter는 objc 델리게이트를 직접 써야 해서 이번에는 미뤘다. 앱을 켜기 전부터 열려 있던 항목은 알리지 않는다 |
+| 번들 | `make mac-app` → `bin/my-ticket.app`. `LSUIElement`(Dock 아이콘 없음), 번들 ID `local.my-ticket.mac`, 안에 `mt`, ad hoc 서명 | 메뉴 막대 상주 앱. 개인 정보가 없는 ID를 골랐다 |
+| 토큰 | 키체인 일반 암호, 서비스 `my-ticket`, 계정은 서버 주소. 서버 주소는 기기 DB의 `meta`. `MT_TOKEN`이 있으면 키체인을 읽지도 않는다 | SPEC §13. MY-31은 SQLite에 두었다 |
+| 러너 내장 | `mt runner start`를 자식으로 띄운다. `mt`는 `MT_BIN`, 앱 옆(번들 안), PATH 순으로 찾고 `/usr/bin` 등 시스템 폴더는 건너뛴다(macOS에 테이프 도구 `/usr/bin/mt`가 있다). 설정·상태 폴더를 `MT_CONFIG_DIR`/`MT_STATE_DIR`로 넘기고 `XDG_*`는 뺀다(`mt runner install`과 같다). 번들로 띄우면 로그인 셸에서 PATH를 한 번 읽는다(5초 제한). 죽으면 1초부터 두 배씩 최대 60초 뒤 다시 띄운다. 끌 때 SIGTERM, 5초 뒤 SIGKILL. 앱이 죽어 남은 러너는 다음 실행 때 pid 파일로 찾아 끝낸다 | 터미널은 Herdr에 남으므로 러너만 다시 붙으면 된다 |
+| launchd와 함께 돌지 않기 | `launchctl print gui/<uid>/my-ticket.runner`가 성공하면(항목이 올라와 있으면) 앱은 러너를 띄우지 않고, 사이드바에 끄는 명령을 보인다. 10초마다 다시 보고, 앱의 러너가 도는 중에 항목이 생기면 앱의 러너를 끝낸다 | 같은 러너 토큰으로 둘이 붙으면 실행을 두 번 받는다 |
+| 글꼴 | 시스템 글꼴(한글은 Apple SD Gothic Neo), 고정폭은 Menlo | Geist와 SUIT는 웹에 woff2로만 있다. 번들에 넣는 일은 미뤘다 |
+| 색 | §10.5의 oklch를 sRGB로 바꿔 상수로 두었다(변환식 테스트 포함). 프로젝트 색 문자열(`oklch(…)`)도 같은 식으로 바꾼다. 유리 효과는 없다 | GPUI에 뒤를 흐리게 하는 판이 없다 |
+
+화면에 새로 쓴 말(§10.6에 없음): "서버 주소", "API 토큰"(웹 설정의 제목과 같다), "launchd 러너가 실행 중입니다. 끄면 앱이 러너를 실행합니다.", "러너가 등록되지 않았습니다", "mt를 찾을 수 없습니다", 메뉴의 "my-ticket 종료", 수정 요청 칸의 자리 글 "의견"(웹의 칸 이름과 같다). 그 밖의 말은 웹과 §10.6에서 가져왔다.
+
+확인하는 법은 README의 "Mac 앱"에 있다. 화면을 사람이 본 적은 아직 없다(MY-48 보고의 "사용자 확인 필요").
