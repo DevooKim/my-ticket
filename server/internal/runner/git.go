@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -107,6 +108,9 @@ type branchOwner struct {
 	legacy     bool
 	prior      bool
 	githubRepo string
+	// wait is how long to wait for another runner's run to leave the
+	// branch's worktree.
+	wait time.Duration
 }
 
 // prepareWorktree makes or reuses the run worktree on its branch and returns
@@ -187,7 +191,7 @@ func claimBranch(ctx context.Context, repo, worktree, branch string, owner branc
 	recorded, _ := git(ctx, repo, "config", "--get", serverKey(branch))
 	switch {
 	case recorded != "" && recorded == owner.server:
-		return claimExistingBranch(ctx, repo, worktree, branch)
+		return claimExistingBranch(ctx, repo, worktree, branch, owner.wait)
 	case recorded != "":
 		return "브랜치가 이미 있음: " + branch + " (다른 서버의 러너가 만든 브랜치)"
 	}
@@ -226,7 +230,7 @@ func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool)
 // out into worktree. If it is not checked out elsewhere it is reused directly.
 // If another runner's worktree holds it and has no live run and no uncommitted
 // changes, that worktree is removed so this runner can continue on the branch.
-func claimExistingBranch(ctx context.Context, repo, worktree, branch string) string {
+func claimExistingBranch(ctx context.Context, repo, worktree, branch string, wait time.Duration) string {
 	refused := "브랜치가 이미 있음: " + branch
 	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -251,13 +255,14 @@ func claimExistingBranch(ctx context.Context, repo, worktree, branch string) str
 		return refused + " (다른 워크트리: " + otherPath + ". 그 워크트리에서 다른 브랜치로 옮기거나 정리한 뒤 다시 시도하세요)"
 	}
 	otherState := State{Dir: filepath.Dir(filepath.Dir(otherPath))}
-	if files, err := otherState.List(); err == nil {
-		target := resolved(otherPath)
-		for _, file := range files {
-			if !file.Ended && resolved(file.Worktree) == target {
-				return refused + " (다른 실행이 사용 중: " + otherPath + ". 그 실행이 끝난 뒤 다시 시도하세요)"
-			}
+	// The run there is usually the one this start replaces, canceled by the
+	// same change: its runner gets to it a moment later.
+	deadline := time.Now().Add(wait)
+	for liveRun(otherState, otherPath) {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return refused + " (다른 실행이 사용 중: " + otherPath + ". 그 실행이 끝난 뒤 다시 시도하세요)"
 		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	held, err := dirty(ctx, otherPath)
 	if err != nil {
@@ -270,6 +275,22 @@ func claimExistingBranch(ctx context.Context, repo, worktree, branch string) str
 		return "다른 러너의 워크트리 정리 실패: " + otherPath + ": " + err.Error()
 	}
 	return ""
+}
+
+// liveRun reports whether a run file of state that has not ended works in
+// worktree.
+func liveRun(state State, worktree string) bool {
+	files, err := state.List()
+	if err != nil {
+		return false
+	}
+	target := resolved(worktree)
+	for _, file := range files {
+		if !file.Ended && resolved(file.Worktree) == target {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanupClosed removes the worktree of a canceled or failed run once its

@@ -121,6 +121,27 @@ func TestBranchOfAnotherRunner(t *testing.T) {
 	if _, reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", testOwner); !strings.Contains(reason, "다른 실행이 사용 중") || !strings.Contains(reason, theirs.Worktree("LIB-1")) {
 		t.Fatalf("live run worktree: %q", reason)
 	}
+	// The run there is being canceled by the same change: it ends a moment
+	// later and the branch is carried over.
+	waiting := testOwner
+	waiting.wait = 5 * time.Second
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		file, _ := theirs.Load(liveRun)
+		file.Ended = true
+		_ = theirs.Save(file)
+	}()
+	meanwhile := State{Dir: t.TempDir()}.Worktree("LIB-1")
+	if _, reason := prepareWorktree(ctx, repo, meanwhile, "mt/lib-1", "main", waiting); reason != "" {
+		t.Fatalf("run ending meanwhile: %q", reason)
+	}
+	// Back to their worktree for the cases below.
+	if _, err := git(ctx, repo, "worktree", "remove", meanwhile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, repo, "worktree", "add", theirs.Worktree("LIB-1"), "mt/lib-1"); err != nil {
+		t.Fatal(err)
+	}
 	if err := theirs.Remove(liveRun); err != nil {
 		t.Fatal(err)
 	}

@@ -129,7 +129,7 @@ func (r *Runner) defaults() {
 }
 
 func (r *Runner) branchOwner(job Job) branchOwner {
-	return branchOwner{server: r.URL, legacy: r.Profile == "", prior: job.Brief.Previous != nil, githubRepo: job.Brief.GithubRepo}
+	return branchOwner{server: r.URL, legacy: r.Profile == "", prior: job.Brief.Previous != nil, githubRepo: job.Brief.GithubRepo, wait: 10 * time.Second}
 }
 
 // WebSocketURL turns the server URL into the runner socket address.
