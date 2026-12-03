@@ -445,7 +445,7 @@ func (q *Queries) GetIssueLabel(ctx context.Context, id string) (IssueLabel, err
 }
 
 const getLabel = `-- name: GetLabel :one
-SELECT id, name, color, deleted_at FROM labels WHERE id = ?
+SELECT id, name, color, deleted_at, project_id FROM labels WHERE id = ?
 `
 
 func (q *Queries) GetLabel(ctx context.Context, id string) (Label, error) {
@@ -456,12 +456,13 @@ func (q *Queries) GetLabel(ctx context.Context, id string) (Label, error) {
 		&i.Name,
 		&i.Color,
 		&i.DeletedAt,
+		&i.ProjectID,
 	)
 	return i, err
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, "key", color, default_branch, finish, test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via, merge_method, next_number, archived_at, deleted_at FROM projects WHERE id = ?
+SELECT id, name, "key", color, default_branch, finish, test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via, merge_method, next_number, archived_at, deleted_at, owner_id FROM projects WHERE id = ?
 `
 
 func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
@@ -483,6 +484,7 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 		&i.NextNumber,
 		&i.ArchivedAt,
 		&i.DeletedAt,
+		&i.OwnerID,
 	)
 	return i, err
 }

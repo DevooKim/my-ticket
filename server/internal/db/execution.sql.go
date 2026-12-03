@@ -131,24 +131,8 @@ func (q *Queries) CreateRunner(ctx context.Context, arg CreateRunnerParams) erro
 	return err
 }
 
-const createSetting = `-- name: CreateSetting :exec
-INSERT INTO settings (
-    key, value
-) VALUES (?, ?)
-`
-
-type CreateSettingParams struct {
-	Key   string
-	Value string
-}
-
-func (q *Queries) CreateSetting(ctx context.Context, arg CreateSettingParams) error {
-	_, err := q.db.ExecContext(ctx, createSetting, arg.Key, arg.Value)
-	return err
-}
-
 const getNotice = `-- name: GetNotice :one
-SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at, body, in_terminal, created_at FROM notices WHERE id = ?
+SELECT id, type, issue_id, run_id, read_at, resolved_at, deleted_at, body, in_terminal, created_at, account_id FROM notices WHERE id = ?
 `
 
 func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
@@ -165,6 +149,7 @@ func (q *Queries) GetNotice(ctx context.Context, id string) (Notice, error) {
 		&i.Body,
 		&i.InTerminal,
 		&i.CreatedAt,
+		&i.AccountID,
 	)
 	return i, err
 }
@@ -246,13 +231,24 @@ func (q *Queries) GetRunner(ctx context.Context, id string) (Runner, error) {
 }
 
 const getSetting = `-- name: GetSetting :one
-SELECT "key", value, deleted_at FROM settings WHERE key = ?
+SELECT id, account_id, "key", value, deleted_at FROM settings WHERE account_id = ? AND key = ?
 `
 
-func (q *Queries) GetSetting(ctx context.Context, key string) (Setting, error) {
-	row := q.db.QueryRowContext(ctx, getSetting, key)
+type GetSettingParams struct {
+	AccountID string
+	Key       string
+}
+
+func (q *Queries) GetSetting(ctx context.Context, arg GetSettingParams) (Setting, error) {
+	row := q.db.QueryRowContext(ctx, getSetting, arg.AccountID, arg.Key)
 	var i Setting
-	err := row.Scan(&i.Key, &i.Value, &i.DeletedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Key,
+		&i.Value,
+		&i.DeletedAt,
+	)
 	return i, err
 }
 
@@ -392,16 +388,22 @@ const updateSetting = `-- name: UpdateSetting :exec
 UPDATE settings
 SET value = ?,
     deleted_at = ?
-WHERE key = ?
+WHERE account_id = ? AND key = ?
 `
 
 type UpdateSettingParams struct {
 	Value     string
 	DeletedAt sql.NullString
+	AccountID string
 	Key       string
 }
 
 func (q *Queries) UpdateSetting(ctx context.Context, arg UpdateSettingParams) error {
-	_, err := q.db.ExecContext(ctx, updateSetting, arg.Value, arg.DeletedAt, arg.Key)
+	_, err := q.db.ExecContext(ctx, updateSetting,
+		arg.Value,
+		arg.DeletedAt,
+		arg.AccountID,
+		arg.Key,
+	)
 	return err
 }

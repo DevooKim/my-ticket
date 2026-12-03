@@ -135,6 +135,7 @@ type Label struct {
 	Name      string
 	Color     string
 	DeletedAt sql.NullString
+	ProjectID sql.NullString
 }
 
 type Mutation struct {
@@ -153,6 +154,7 @@ type Notice struct {
 	Body       string
 	InTerminal bool
 	CreatedAt  sql.NullString
+	AccountID  sql.NullString
 }
 
 type Project struct {
@@ -171,6 +173,16 @@ type Project struct {
 	NextNumber     int64
 	ArchivedAt     sql.NullString
 	DeletedAt      sql.NullString
+	OwnerID        sql.NullString
+}
+
+type ProjectMember struct {
+	ID        string
+	ProjectID string
+	ActorID   string
+	Role      string
+	CreatedAt string
+	DeletedAt sql.NullString
 }
 
 type ProjectRepo struct {
@@ -191,7 +203,7 @@ type PushSubscription struct {
 	P256dh    string
 	Auth      string
 	CreatedAt string
-	AccountID sql.NullString
+	AccountID string
 }
 
 type Relation struct {
@@ -304,6 +316,8 @@ type Session struct {
 }
 
 type Setting struct {
+	ID        string
+	AccountID string
 	Key       string
 	Value     string
 	DeletedAt sql.NullString

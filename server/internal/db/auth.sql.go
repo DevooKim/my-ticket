@@ -43,12 +43,26 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
-const deletePushSubscription = `-- name: DeletePushSubscription :exec
+const deleteExpiredPushSubscription = `-- name: DeleteExpiredPushSubscription :exec
 DELETE FROM push_subscriptions WHERE hash = ?
 `
 
-func (q *Queries) DeletePushSubscription(ctx context.Context, hash []byte) error {
-	_, err := q.db.ExecContext(ctx, deletePushSubscription, hash)
+func (q *Queries) DeleteExpiredPushSubscription(ctx context.Context, hash []byte) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredPushSubscription, hash)
+	return err
+}
+
+const deletePushSubscription = `-- name: DeletePushSubscription :exec
+DELETE FROM push_subscriptions WHERE account_id = ? AND hash = ?
+`
+
+type DeletePushSubscriptionParams struct {
+	AccountID string
+	Hash      []byte
+}
+
+func (q *Queries) DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, deletePushSubscription, arg.AccountID, arg.Hash)
 	return err
 }
 
@@ -89,11 +103,11 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 }
 
 const listPushSubscriptions = `-- name: ListPushSubscriptions :many
-SELECT id, hash, endpoint, p256dh, auth, created_at, account_id FROM push_subscriptions ORDER BY id
+SELECT id, hash, endpoint, p256dh, auth, created_at, account_id FROM push_subscriptions WHERE account_id = ? ORDER BY id
 `
 
-func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription, error) {
-	rows, err := q.db.QueryContext(ctx, listPushSubscriptions)
+func (q *Queries) ListPushSubscriptions(ctx context.Context, accountID string) ([]PushSubscription, error) {
+	rows, err := q.db.QueryContext(ctx, listPushSubscriptions, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,9 +173,9 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 
 const upsertPushSubscription = `-- name: UpsertPushSubscription :exec
 INSERT INTO push_subscriptions (
-    id, hash, endpoint, p256dh, auth, created_at
-) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(hash) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
+    id, hash, endpoint, p256dh, auth, created_at, account_id
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(account_id, hash) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
 `
 
 type UpsertPushSubscriptionParams struct {
@@ -171,6 +185,7 @@ type UpsertPushSubscriptionParams struct {
 	P256dh    string
 	Auth      string
 	CreatedAt string
+	AccountID string
 }
 
 func (q *Queries) UpsertPushSubscription(ctx context.Context, arg UpsertPushSubscriptionParams) error {
@@ -181,6 +196,7 @@ func (q *Queries) UpsertPushSubscription(ctx context.Context, arg UpsertPushSubs
 		arg.P256dh,
 		arg.Auth,
 		arg.CreatedAt,
+		arg.AccountID,
 	)
 	return err
 }

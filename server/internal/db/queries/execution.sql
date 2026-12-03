@@ -72,15 +72,10 @@ SET name = ?,
 WHERE id = ?;
 
 -- name: GetSetting :one
-SELECT * FROM settings WHERE key = ?;
-
--- name: CreateSetting :exec
-INSERT INTO settings (
-    key, value
-) VALUES (?, ?);
+SELECT * FROM settings WHERE account_id = ? AND key = ?;
 
 -- name: UpdateSetting :exec
 UPDATE settings
 SET value = ?,
     deleted_at = ?
-WHERE key = ?;
+WHERE account_id = ? AND key = ?;

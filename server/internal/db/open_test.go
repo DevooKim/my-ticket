@@ -65,11 +65,12 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 
 			queries := db.New(conn)
 			const key = "max_running"
-			setting, err := queries.GetSetting(ctx, key)
+			const first = "01938240-6c00-7000-8000-000000000001"
+			setting, err := queries.GetSetting(ctx, db.GetSettingParams{AccountID: first, Key: key})
 			if err != nil || setting.Value != tc.maxRunning {
 				t.Fatalf("setting = %+v, want %q (err: %v)", setting, tc.maxRunning, err)
 			}
-			if err := queries.UpdateSetting(ctx, db.UpdateSettingParams{Key: key, Value: "3"}); err != nil {
+			if err := queries.UpdateSetting(ctx, db.UpdateSettingParams{AccountID: first, Key: key, Value: "3"}); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -121,10 +122,22 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 	rewind := func(text string) {
 		for _, query := range []string{
 			`DELETE FROM goose_db_version WHERE version_id >= 15`,
-			`ALTER TABLE api_tokens DROP COLUMN scope`,              // 00016
-			`ALTER TABLE bots DROP COLUMN runner_id`,                // 00017
-			`ALTER TABLE api_tokens DROP COLUMN client_name`,        // 00018
-			`DROP TABLE run_leftovers`,                              // 00019
+			`ALTER TABLE api_tokens DROP COLUMN scope`,       // 00016
+			`ALTER TABLE bots DROP COLUMN runner_id`,         // 00017
+			`ALTER TABLE api_tokens DROP COLUMN client_name`, // 00018
+			`DROP TABLE run_leftovers`,                       // 00019
+			`ALTER TABLE labels DROP COLUMN project_id`,      // 00021
+			`DROP TABLE push_subscriptions`,
+			`CREATE TABLE push_subscriptions (id TEXT PRIMARY KEY NOT NULL, hash BLOB NOT NULL UNIQUE, endpoint TEXT NOT NULL,
+				p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, account_id TEXT REFERENCES actors(id))`,
+			`DROP TABLE settings`,
+			`CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK (json_valid(value)), deleted_at TEXT)`,
+			`INSERT INTO settings (key, value) VALUES ('max_running', '2')`,
+			`DROP INDEX notices_account`,
+			`ALTER TABLE notices DROP COLUMN account_id`,
+			`DROP TABLE project_members`,
+			`ALTER TABLE projects DROP COLUMN owner_id`,
+			`DELETE FROM changes WHERE entity IN ('projects', 'project_members', 'notices', 'settings', 'labels', 'issue_labels')`,
 			`ALTER TABLE push_subscriptions DROP COLUMN account_id`, // 00020
 			`ALTER TABLE runners DROP COLUMN owner_id`,
 			`ALTER TABLE sessions DROP COLUMN account_id`,
