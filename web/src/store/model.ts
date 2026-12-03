@@ -48,7 +48,7 @@ export function mySettings(settings: readonly Row[], account: string | null | un
 }
 
 // What a project's runs do after a bot finishes, when the account set nothing (SPEC §6.1).
-export const runDefaults: Readonly<Record<string, unknown>> = { finish: 'review', test_cmd: null, deploy_cmd: null, push_after_merge: false }
+export const runDefaults: Readonly<Record<string, unknown>> = { approve: true, test_cmd: null, deploy_cmd: null, push_after_merge: false }
 
 // myRunSettings is the account's own run settings row for a project. Sync sends only the account's own (SPEC §7.6).
 export function myRunSettings(rows: readonly Row[], project: string, account: string | null | undefined): Row | undefined {

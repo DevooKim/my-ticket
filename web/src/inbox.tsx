@@ -14,7 +14,9 @@ import { CopyCommand, PullStatus, useNow } from './run-block'
 import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
-import { issueNumber, issueRef, relativeTime, type Row } from './store/model'
+import { issueNumber, issueRef, myRunSettings, relativeTime, type Row } from './store/model'
+import { currentAccount } from './account'
+import { approvalLine, approvalOf } from './finish-steps'
 
 const kindLabels: Record<NoticeKind, string> = {
   review: '리뷰 요청',
@@ -221,8 +223,23 @@ function FailedActions({ item }: { item: InboxItem }) {
   </div>
 }
 
+// What 승인 sets off, in one line (SPEC §10.6). The run settings are mine: I review my bots' issues.
+export function ApproveLine({ item, className = 'approve-line' }: { item: Target; className?: string }) {
+  const bots = useRows('bots')
+  const settings = myRunSettings(useRows('run_settings'), String(item.project?.id ?? ''), currentAccount())
+  if (!item.run || !item.issue || !item.project) return null
+  const bot = bots.find(row => row.actor_id === item.run?.bot_id)
+  return <span className={className}>{approvalLine(approvalOf(item.run, item.issue, item.project, bot, settings))}</span>
+}
+
 export function NoticeActions({ item, keys, reworking, onReworking }: { item: InboxItem; keys?: boolean; reworking?: boolean; onReworking?: (open: boolean) => void }) {
-  if (item.notice.type === 'review' && item.issue) return <ReviewActions item={{ issue: item.issue, project: item.project, run: item.run }} keys={keys} reworking={reworking} onReworking={onReworking} />
+  if (item.notice.type === 'review' && item.issue) {
+    const target = { issue: item.issue, project: item.project, run: item.run }
+    return <>
+      <ApproveLine item={target} />
+      <ReviewActions item={target} keys={keys} reworking={reworking} onReworking={onReworking} />
+    </>
+  }
   if (item.notice.type === 'failed') return <FailedActions item={item} />
   if (inTerminal(item)) return <TerminalNote item={item} copy />
   return item.run ? <AnswerForm run={item.run} /> : null

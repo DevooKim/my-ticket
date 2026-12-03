@@ -29,7 +29,7 @@ const roles = [
 ] as const
 const scopes = [
   ['commit', '커밋까지', '구현과 커밋까지 합니다. 나머지는 러너가 합니다.'],
-  ['deploy', '배포까지', '머지와 배포를 봇이 직접 합니다.'],
+  ['deploy', '배포까지', '테스트, 머지, 배포를 봇이 직접 합니다. GitHub PR은 봇이 열고 러너가 머지합니다.'],
 ] as const
 
 function Choose({ label, options, value, onChange }: {

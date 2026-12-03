@@ -14,7 +14,6 @@ export const statuses = {
 } satisfies Record<Status, string>
 export const statusKeys = Object.keys(statuses) as Status[]
 export const priorities = ['없음', '긴급', '높음', '보통', '낮음']
-export const finishText = new Map([['review', '리뷰 요청'], ['merge', '자동 머지'], ['deploy', '자동 배포']])
 
 export function StatusIcon({ status }: { status: Status }) {
   return <StatusGlyph status={status} />

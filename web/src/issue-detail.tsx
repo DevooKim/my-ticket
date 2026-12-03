@@ -14,7 +14,7 @@ import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
 import { ReviewGlyph } from './glyphs'
-import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
+import { ApproveLine, ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
 import { inTerminal } from './notices'
 import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
@@ -249,7 +249,8 @@ function ReviewBar({ item }: { item: InboxItem }) {
   const asked = typeof item.notice.created_at === 'string' ? Date.parse(item.notice.created_at) : Number.NaN
   if (!item.issue) return null
   return <div className="glass-panel review-bar">
-    <ReviewGlyph /><span>{['리뷰 요청', Number.isNaN(asked) ? '' : formatDuration(now - asked), ciLabel(item.run)].filter(Boolean).join(' · ')}</span>
+    <ReviewGlyph /><span className="review-bar-text"><span>{['리뷰 요청', Number.isNaN(asked) ? '' : formatDuration(now - asked), ciLabel(item.run)].filter(Boolean).join(' · ')}</span>
+      <ApproveLine item={{ issue: item.issue, project: item.project, run: item.run }} className="review-bar-line" /></span>
     <ReviewActions item={{ issue: item.issue, project: item.project, run: item.run }} note={false} />
   </div>
 }

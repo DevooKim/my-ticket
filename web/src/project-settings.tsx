@@ -1,18 +1,17 @@
-import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Radio } from '@base-ui/react/radio'
-import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { ChevronRight, Plus, TriangleAlert } from 'lucide-react'
 import { api } from './api'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
-import { Dot, Sheet, colors, finishText } from './issue-ui'
+import { Dot, Sheet, colors } from './issue-ui'
 import { projectKeyProblem } from './project-key'
 import { RepoPathField } from './repo-path-field'
 import { trustResults, trustSummary } from './repo-trust'
 import { useNow } from './run-block'
 import { finishWarnings, runnerConnected, runnerState, runnerStateText } from './runs'
+import { projectSummary } from './finish-steps'
 import { SetupList } from './settings'
 import { currentAccount } from './account'
 import { MembersGroup } from './project-members'
@@ -60,11 +59,6 @@ function useOriginSuggestion(projectId: string, enabled: boolean): string {
 
 const repoPath = (repos: readonly Row[], projectId: string) => repos.filter(repo => repo.project_id === projectId && typeof repo.path === 'string' && repo.path !== '').map(repo => String(repo.path))
 
-// The list's one line: my own finish (SPEC §10.2) and the project's merge path.
-function summary(project: Project, settings: Row | undefined) {
-  return [`완료 시 ${finishText.get(String(saved(settings, runDefaults, 'finish'))) ?? '리뷰 요청'}`, project.merge_via === 'github' ? 'GitHub PR' : ''].filter(Boolean).join(' · ')
-}
-
 function NeedsRepo() {
   return <span className="set-badge" data-tone="ask"><TriangleAlert />저장소 연결 필요</span>
 }
@@ -74,7 +68,7 @@ function ProjectRow({ project, paths, settings }: { project: Project; paths: rea
     <Dot color={project.color} />
     <div className="set-grow">
       <span className="truncate">{project.name} <span className="issue-key">{project.key}</span></span>
-      <span className="set-sub">{summary(project, settings)}</span>
+      <span className="set-sub">{projectSummary(project, settings)}</span>
     </div>
     {project.archived_at == null && (paths.length ? <span className="set-path max-md:hidden" title={paths.join("\n")}><bdi dir="ltr">{paths[0]}</bdi></span> : <NeedsRepo />)}
     <ChevronRight className="text-faint" />
@@ -162,7 +156,14 @@ function RepoTrustLine({ repo }: { repo: Row }) {
   </span>
 }
 
-function RepoRow({ runner, repo, path, onChange }: { runner: Row; repo?: Row; path: string; onChange: (path: string) => void }) {
+// The runner looked for the project's default branch in this repository (SPEC §8.4). Only a missing one is said;
+// an answer about another branch is stale until the runner checks again.
+function RepoBranchLine({ repo, branch }: { repo: Row; branch: string }) {
+  if (repo.branch_found !== false || repo.branch_checked !== branch) return null
+  return <span className="set-sub" data-failed>기본 브랜치 {branch} 없음</span>
+}
+
+function RepoRow({ runner, repo, path, branch, onChange }: { runner: Row; repo?: Row; path: string; branch: string; onChange: (path: string) => void }) {
   const now = useNow()
   const { online } = useStore()
   const [confirm, setConfirm] = useState(false)
@@ -174,6 +175,7 @@ function RepoRow({ runner, repo, path, onChange }: { runner: Row; repo?: Row; pa
     <div className="set-grow set-repo-name">
       <span className="truncate">{String(runner.name)}</span>
       {trust ?? <span className="set-sub">{connected ? runnerStateText[state] : `${runnerStateText[state]} · 경로 직접 입력`}</span>}
+      {repo && <RepoBranchLine repo={repo} branch={branch} />}
     </div>
     <div className="set-repo-path">
       <RepoPathField runner={runner} path={path} savedPath={String(repo?.path ?? '')} onChange={onChange} />
@@ -186,20 +188,26 @@ function RepoRow({ runner, repo, path, onChange }: { runner: Row; repo?: Row; pa
   </div>
 }
 
-const finishChoices = [
-  ['review', '봇이 끝내면 확인함에 올라옵니다. 승인하면 머지합니다.'],
-  ['merge', '테스트 명령이 통과하면 바로 머지합니다.'],
-  ['deploy', '머지한 뒤 배포 명령까지 실행합니다.'],
-] as const
+// One finish step: its number, its name and what sets it (SPEC §10.2).
+function StepRow({ n, name, hint, children }: { n: number; name: string; hint?: string; children: ReactNode }) {
+  return <div className="set-row set-finish-step">
+    <span className="set-step" aria-hidden="true">{n}</span>
+    <span className="set-finish-name">{name}</span>
+    <div className="set-grow">{children}{hint && <span className="set-sub">{hint}</span>}</div>
+  </div>
+}
+
+const approveChoices = [['on', '확인함에서 승인'], ['off', '승인 없이 진행']] as const
+const methodNames = { merge: '머지 커밋', squash: '스쿼시' } as const
 
 // "내 실행 설정": what my runners do in this project, mine alone (SPEC §10.2). One row per runner of mine,
-// then when done, the commands and the push. Saving a path also registers the folder as trusted with the
-// runner's ADEs (SPEC §8.4); one save sends both.
+// then the finish steps in the order the runner takes them. Saving a path also registers the folder as
+// trusted with the runner's ADEs (SPEC §8.4); one save sends both.
 function RunGroup({ project, runners, repos, settings }: { project: Project; runners: readonly Row[]; repos: readonly Row[]; settings: Row | undefined }) {
   const bots = useRows('bots')
   const repoOf = (runner: Row) => repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)
   const [paths, setPaths] = useState<Record<string, string>>(() => Object.fromEntries(runners.map(runner => [String(runner.id), String(repoOf(runner)?.path ?? '')])))
-  const [finish, setFinish] = useState(String(saved(settings, runDefaults, 'finish')))
+  const [approve, setApprove] = useState(saved(settings, runDefaults, 'approve') !== false)
   const [testCmd, setTestCmd] = useState(String(settings?.test_cmd ?? ''))
   const [deployCmd, setDeployCmd] = useState(String(settings?.deploy_cmd ?? ''))
   const [push, setPush] = useState(settings?.push_after_merge === true)
@@ -208,12 +216,15 @@ function RunGroup({ project, runners, repos, settings }: { project: Project; run
     const value = (paths[String(runner.id)] ?? '').trim()
     return value !== '' && value !== (repoOf(runner)?.path ?? '')
   })
-  const patch = changes(settings, runDefaults, { finish, test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null, push_after_merge: push })
-  // A command that is already set stays visible, so a value that still applies is never hidden.
-  const showTest = finish !== 'review' || settings?.test_cmd != null
-  const showDeploy = finish === 'deploy' || settings?.deploy_cmd != null
-  // Pushing after a merge only applies to local merges; a GitHub PR is merged on GitHub.
-  const showPush = project.merge_via !== 'github' || settings?.push_after_merge === true
+  const patch = changes(settings, runDefaults, { approve, test_cmd: testCmd.trim() || null, deploy_cmd: deployCmd.trim() || null, push_after_merge: push })
+  const github = project.merge_via === 'github'
+  const branch = String(saved(project, projectDefaults, 'default_branch'))
+  const method = project.merge_method === 'squash' ? 'squash' : 'merge'
+  // A local squash says so; a merge commit is the plain local merge.
+  const merge = github ? `GitHub PR · ${methodNames[method]}` : ['로컬', branch, method === 'squash' ? methodNames.squash : ''].filter(Boolean).join(' · ')
+  // While runs wait for approval the runner does not test them; a scope `deploy` bot still tests what it merges.
+  const deployBot = bots.some(bot => bot.enabled !== false && bot.scope === 'deploy')
+  const testHint = !approve ? '비우면 건너뜁니다' : deployBot ? '승인받을 때는 배포까지 봇만 실행합니다' : '승인 없이 진행할 때만 실행합니다'
   async function save() {
     setBusy(true)
     for (const runner of edits) {
@@ -224,29 +235,35 @@ function RunGroup({ project, runners, repos, settings }: { project: Project; run
     setBusy(false)
   }
   const linked = repoPath(repos, project.id).length > 0
+  let n = 0
   return <Group title="내 실행 설정" extra={<>
     <span className="set-card-note">내 러너에만 적용됩니다</span>
     {!linked && <NeedsRepo />}
   </>} dirty={edits.length > 0 || Object.keys(patch).length > 0} busy={busy} onSave={save}>
-    {runners.map(runner => <RepoRow key={String(runner.id)} runner={runner} repo={repoOf(runner)} path={paths[String(runner.id)] ?? ''}
+    {runners.map(runner => <RepoRow key={String(runner.id)} runner={runner} repo={repoOf(runner)} path={paths[String(runner.id)] ?? ''} branch={branch}
       onChange={value => setPaths(current => ({ ...current, [String(runner.id)]: value }))} />)}
     {!runners.length && <div className="set-row"><span className="set-grow text-muted-foreground">러너 없음</span><Button variant="outline" className="mobile-control" render={<Link to="/settings/runners" />} nativeButton={false}>러너 추가</Button></div>}
-    <RadioGroup aria-label="완료 시" value={finish} onValueChange={setFinish} className="set-divide">
-      <span className="set-row set-label">완료 시</span>
-      {finishChoices.map(([value, note]) => <label key={value} className="set-row set-pick">
-        <Radio.Root value={value} className="radio"><Radio.Indicator className="radio-dot" /></Radio.Root>
-        <span className="set-grow"><span>{finishText.get(value)}</span><span className="set-sub">{note}</span></span>
-      </label>)}
-    </RadioGroup>
-    {(showTest || showDeploy) && <div className="set-fields set-divide">
-      {showTest && <label className="set-field">테스트 명령<input className="field path-field" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}
-      {showDeploy && <label className="set-field">배포 명령<input className="field path-field" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}
-    </div>}
-    {finishWarnings(finish, testCmd, deployCmd, bots).map(warning => <p key={warning} role="status" className="set-row text-status-ask">{warning}</p>)}
-    {showPush && <label className="set-row switch-row">
-      <span className="set-grow">머지 후 push</span>
-      <Switch.Root className="switch" checked={push} onCheckedChange={setPush}><Switch.Thumb className="switch-thumb" /></Switch.Root>
-    </label>}
+    <div className="set-finish set-divide" role="group" aria-label="완료 단계">
+      <div className="set-row set-label"><span>완료 단계</span><span className="set-card-note">봇이 끝내면 내 러너가 차례로 실행합니다</span></div>
+      <StepRow n={++n} name="테스트" hint={testHint}>
+        <input className="field path-field" aria-label="테스트 명령" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} />
+      </StepRow>
+      <StepRow n={++n} name="승인">
+        <Segmented label="승인" value={approve ? 'on' : 'off'} choices={approveChoices} onChange={value => setApprove(value === 'on')} />
+      </StepRow>
+      <StepRow n={++n} name="머지" hint="공통 설정"><span>{merge}</span></StepRow>
+      {/* Pushing after a merge only applies to local merges; a GitHub PR is merged on GitHub. */}
+      {!github && <StepRow n={++n} name="push">
+        <label className="switch-row set-finish-switch">
+          <Switch.Root className="switch" checked={push} onCheckedChange={setPush}><Switch.Thumb className="switch-thumb" /></Switch.Root>
+          <span>머지 후 push</span>
+        </label>
+      </StepRow>}
+      <StepRow n={++n} name="배포" hint="비우면 배포하지 않습니다">
+        <input className="field path-field" aria-label="배포 명령" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} />
+      </StepRow>
+    </div>
+    {finishWarnings(approve, testCmd, bots).map(warning => <p key={warning} role="status" className="set-row text-status-ask">{warning}</p>)}
   </Group>
 }
 
@@ -297,7 +314,8 @@ function CommonGroup({ project, owner, shared }: { project: Project; owner: bool
       {/* Each member's bots merge in that member's own clone (SPEC §8.8). */}
       {shared && via === 'local' && <span className="set-sub">로컬 머지는 봇을 실행한 사람의 Mac에만 합쳐집니다</span>}
     </div>
-    {via === 'github' && <div className="set-field"><span>머지 방식</span><Segmented label="머지 방식" value={method} choices={[['merge', '머지 커밋'], ['squash', '스쿼시']]} onChange={setMethod} disabled={locked} /></div>}
+    {/* Both paths merge the way chosen here; a sub-issue goes back into its parent with a merge commit (SPEC §8.6). */}
+    <div className="set-field"><span>머지 방식</span><Segmented label="머지 방식" value={method} choices={[['merge', '머지 커밋'], ['squash', '스쿼시']]} onChange={setMethod} disabled={locked} /></div>
     {via === 'github' && <label className="set-field set-span">GitHub 저장소<span className="flex flex-wrap items-center gap-2">
       <input className="field path-field" value={repo} disabled={locked} onChange={event => setRepo(event.target.value)} placeholder="acme/web-app" autoComplete="off" spellCheck={false} aria-invalid={repo.trim() !== '' && repoProblem} />
       {owner && suggestion && suggestion !== repo.trim() && <Button type="button" variant="outline" className="mobile-control font-mono" title="origin" aria-label={`origin의 저장소 ${suggestion} 입력`} onClick={() => setRepo(suggestion)}>{suggestion}</Button>}
@@ -346,7 +364,7 @@ export function ProjectSettings({ projectId, inProject = false }: { projectId: s
   return <div className="settings-stack">
     <nav aria-label="위치" className="set-crumb set-desktop">{inProject ? <Link to="/projects/$projectId" params={{ projectId }}>프로젝트</Link> : <Link to={list}>프로젝트</Link>}<ChevronRight /><span>{inProject ? '프로젝트 설정' : project.name}</span></nav>
     <MembersGroup project={project} list={list} />
-    <RunGroup key={repoKey + own(settings, 'finish', 'test_cmd', 'deploy_cmd', 'push_after_merge')} project={project} runners={runners} repos={repos} settings={settings} />
+    <RunGroup key={repoKey + own(settings, 'approve', 'test_cmd', 'deploy_cmd', 'push_after_merge')} project={project} runners={runners} repos={repos} settings={settings} />
     <CommonGroup key={own(project, 'name', 'key', 'color', 'default_branch', 'merge_via', 'github_repo', 'merge_method') + String(owner)} project={project} owner={owner} shared={members.length > 1} />
     <LabelSettings key={projectId} project={project} locked={!canEditLabels} />
     {owner && <ArchiveGroup project={project} />}

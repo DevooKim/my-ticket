@@ -130,14 +130,11 @@ export function latestRun(runs: readonly Row[]): Row | undefined {
     || (Number(run.attempt) === Number(best.attempt) && String(run.created_at) > String(best.created_at)) ? run : best, undefined)
 }
 
-// Runners test, merge and deploy for scope `commit` bots with the project's commands (SPEC §8.6).
-// A GitHub project tests before it merges the pull request and deploys after it, so the same commands count.
-export function finishWarnings(finish: string, testCmd: string, deployCmd: string, bots: readonly Row[]): string[] {
-  if (finish === 'review' || !bots.some(bot => bot.enabled !== false && bot.scope !== 'deploy')) return []
-  const warnings: string[] = []
-  if (!testCmd.trim()) warnings.push('테스트 명령이 없어 테스트 없이 머지합니다')
-  if (finish === 'deploy' && !deployCmd.trim()) warnings.push('배포 명령이 없어 배포하지 않습니다')
-  return warnings
+// Without approval the work goes into the base branch once a bot is done, so a missing test command is the one
+// thing to warn about; any bot of mine would merge untested (SPEC §8.6). A deploy left empty is simply off.
+export function finishWarnings(approve: boolean, testCmd: string, bots: readonly Row[]): string[] {
+  if (approve || testCmd.trim() || !bots.some(bot => bot.enabled !== false)) return []
+  return ['테스트 명령이 없어 테스트 없이 머지합니다']
 }
 
 // A bot's todo issue that its owner has not allowed to start (SPEC §8.2): another member moved it to todo or changed

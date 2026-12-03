@@ -20,9 +20,11 @@ export function committed(tx: IDBTransaction): Promise<void> {
 
 // Version 2 (0.2.0): settings are kept by id, and project_members is new.
 // Version 3 (0.3.0): run_settings is new.
+// Version 4 (0.4.0): run_settings rows say approve instead of finish, and
+// project_repos rows carry the default branch check.
 // The rows of an older version are dropped and loaded again; requests waiting
 // to be sent stay.
-const version = 3
+const version = 4
 
 export async function openCache(account: string) {
   const request = indexedDB.open(database(account), version)

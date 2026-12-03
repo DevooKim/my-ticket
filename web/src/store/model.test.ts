@@ -146,6 +146,8 @@ test('server rejection reasons read in Korean and unknown ones never show their 
     .toBe('하위 이슈는 상위 이슈 담당 봇과 같은 러너의 봇에게만 맡길 수 있습니다')
   expect(rejectionText('runner has no ADE: codex is not on mac')).toBe('러너에 ADE 없음: codex')
   expect(rejectionText('cannot move a bot with an open run')).toBe('실행이 끝나지 않은 봇은 러너를 바꿀 수 없습니다')
+  // An unknown finish mode from a 0.3.0 device reads like any other bad value (SPEC §10.6).
+  expect(rejectionText('invalid finish')).toBe('값이 올바르지 않습니다')
   expect(rejectionText('invalid login')).toBe('아이디는 영문 소문자, 숫자, - 2~31자입니다')
   expect(rejectionText('invalid name')).toBe('값이 올바르지 않습니다')
   expect(rejectionText('login is already in use')).toBe('이미 있는 아이디')
@@ -234,17 +236,17 @@ test('a ping carries the cursor past changes the account does not see (SPEC §7.
 
 test('run settings are shown at once: a new row from the defaults, then the patch on top of it', () => {
   const rows = replay(makeRows(), [
-    pending('first', 'run_setting.set', { project_id: 'project', patch: { finish: 'merge', test_cmd: 'make test' } }),
+    pending('first', 'run_setting.set', { project_id: 'project', patch: { approve: false, test_cmd: 'make test' } }),
     pending('second', 'run_setting.set', { project_id: 'project', patch: { push_after_merge: true } }),
   ])
   expect([...rows.run_settings.values()]).toHaveLength(1)
   expect(myRunSettings([...rows.run_settings.values()], 'project', null)).toMatchObject({
-    id: 'first', project_id: 'project', finish: 'merge', test_cmd: 'make test', deploy_cmd: null, push_after_merge: true, deleted_at: null,
+    id: 'first', project_id: 'project', approve: false, test_cmd: 'make test', deploy_cmd: null, push_after_merge: true, deleted_at: null,
   })
   // A row the server deleted (the member left) comes back from the defaults, not from its old values.
-  const gone = makeRows({ run_settings: [{ id: 'old', project_id: 'project', account_id: 'me', finish: 'deploy', deploy_cmd: 'make ship', push_after_merge: false, deleted_at: '2026-01-01' }] })
-  expect(replay(gone, [pending('again', 'run_setting.set', { project_id: 'project', patch: { finish: 'merge' } })]).run_settings.get('old'))
-    .toMatchObject({ finish: 'merge', deploy_cmd: null, deleted_at: null })
+  const gone = makeRows({ run_settings: [{ id: 'old', project_id: 'project', account_id: 'me', approve: false, deploy_cmd: 'make ship', push_after_merge: false, deleted_at: '2026-01-01' }] })
+  expect(replay(gone, [pending('again', 'run_setting.set', { project_id: 'project', patch: { test_cmd: 'make test' } })]).run_settings.get('old'))
+    .toMatchObject({ approve: true, test_cmd: 'make test', deploy_cmd: null, deleted_at: null })
 })
 
 // SPEC §8.2: the device mirrors who allowed a bot to start, as the server sets it.
