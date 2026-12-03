@@ -147,5 +147,8 @@ test('builds confirmation copy for reassigning an issue with an open run', () =>
     body: 'claude-opus의 실행을 취소합니다.',
     children: undefined,
   })
+  // A queued run's issue is already '할 일': the new bot starts right away.
+  expect(reassignConfirm({ state: 'queued', bot_id: 'b1' }, actors[1], actors, 0, false, 'todo')?.body).toBe('claude-opus의 실행을 취소합니다. sonnet이 바로 시작합니다.')
+  expect(reassignConfirm({ state: 'queued', bot_id: 'b1' }, actors[1], actors, 0, false, 'in_progress')?.body).toBe("claude-opus의 실행을 취소합니다. sonnet은 '할 일'로 옮기면 시작합니다.")
   expect(reassignConfirm({ state: 'failed', bot_id: 'b1' }, actors[1], actors, 0)).toBeUndefined()
 })

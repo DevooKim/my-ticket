@@ -179,7 +179,7 @@ export type ReassignPrompt = { title: string; body: string; children?: string }
 
 // Confirmation copy when the bot's owner changes the assignee of an issue with
 // an open run (SPEC §8.2, §10.6).
-export function reassignConfirm(run: Row | undefined, nextActor: Row | undefined, actors: readonly Row[], childRuns = 0, startsOnSwap = false): ReassignPrompt | undefined {
+export function reassignConfirm(run: Row | undefined, nextActor: Row | undefined, actors: readonly Row[], childRuns = 0, startsOnSwap = false, issueStatus = ''): ReassignPrompt | undefined {
   if (!run || !isOpenRun(run)) return undefined
   const prevBot = String(actors.find(actor => actor.id === run.bot_id)?.name ?? '봇')
   const children = childRuns > 0 ? `하위 이슈 실행 ${childRuns}개도 함께 취소됩니다.` : undefined
@@ -196,6 +196,10 @@ export function reassignConfirm(run: Row | undefined, nextActor: Row | undefined
     }
     if (startsOnSwap) {
       return { title, body: `${prevBot}의 실행을 취소합니다. ${nextName}${subj} 같은 브랜치에서 다시 시작합니다.`, children }
+    }
+    // A queued or starting run's issue is in '할 일' already, so the new bot starts.
+    if (issueStatus === 'todo') {
+      return { title, body: `${prevBot}의 실행을 취소합니다. ${nextName}${subj} 바로 시작합니다.`, children }
     }
     return { title, body: `${prevBot}의 실행을 취소합니다. ${nextName}${topic} '할 일'로 옮기면 시작합니다.`, children }
   }

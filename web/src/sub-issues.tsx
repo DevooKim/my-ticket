@@ -125,7 +125,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
     if (id === child.assignee_id) return
     const nextActor = id ? actorMap.get(id) : undefined
     const startsOnSwap = child.status === 'in_progress' || child.status === 'in_review'
-    const prompt = reassignConfirm(run, nextActor, actors, 0, startsOnSwap)
+    const prompt = reassignConfirm(run, nextActor, actors, 0, startsOnSwap, child.status)
     if (prompt) void afterSheets().then(() => setConfirming({ issue: child, id, prompt }))
     else reassign(child, id)
   }

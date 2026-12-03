@@ -363,7 +363,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
         if (id === String(issue.assignee_id ?? '')) return
         const nextActor = id ? actors.find(actor => actor.id === id) : undefined
         const childRuns = cancelEffects(issues, allRuns, issue.id).runs
-        const prompt = reassignConfirm(openRun, nextActor, actors, childRuns)
+        const prompt = reassignConfirm(openRun, nextActor, actors, childRuns, false, issue.status)
         if (prompt) void afterSheets().then(() => setConfirming({ id, prompt }))
         else applyAssignee(id)
       }} />,

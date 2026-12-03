@@ -91,7 +91,7 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp, onConfirmRea
             if (mode === 'assignee' && openRun) {
               const nextActor = choice.id ? actors.find(actor => actor.id === choice.id) : undefined
               const childRuns = cancelEffects(issues, runs, issue.id).runs
-              const prompt = reassignConfirm(openRun, nextActor, actors, childRuns)
+              const prompt = reassignConfirm(openRun, nextActor, actors, childRuns, false, issue.status)
               if (prompt) {
                 onConfirmReassign({ issue, id: choice.id, prompt })
                 return

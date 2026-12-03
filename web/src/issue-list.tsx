@@ -253,7 +253,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const handleReassign = (issue: Issue, run: Row | undefined, id: string) => {
     const nextActor = id ? actorMap.get(id) : undefined
     const childRuns = cancelEffects(issues, allRuns, issue.id).runs
-    const prompt = reassignConfirm(run, nextActor, actors, childRuns)
+    const prompt = reassignConfirm(run, nextActor, actors, childRuns, false, issue.status)
     if (prompt) void afterSheets().then(() => setConfirming({ issue, id, prompt }))
     else updateIssue(issue, { assignee_id: id || null })
   }
