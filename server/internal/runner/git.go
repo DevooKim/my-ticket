@@ -287,13 +287,13 @@ func cleanupClosed(ctx context.Context, repo, worktree, branch, base string) (st
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		return "", nil
 	}
-	if base != "" {
-		if _, err := git(ctx, repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base); err == nil {
-			if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
-				return "", &leftover{fmt.Errorf("브랜치 정리 실패: %w", err)}
-			}
-			return "", nil
+	// A squash merge leaves the branch out of base's history, so merged()
+	// also asks whether merging it would change nothing.
+	if base != "" && merged(ctx, repo, branch, base) {
+		if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
+			return "", &leftover{fmt.Errorf("브랜치 정리 실패: %w", err)}
 		}
+		return "", nil
 	}
 	return "워크트리 정리됨 (머지되지 않은 브랜치는 남김: " + branch + ")", nil
 }

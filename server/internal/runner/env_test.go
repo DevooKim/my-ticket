@@ -416,3 +416,60 @@ func TestBranchOfAnotherServer(t *testing.T) {
 		t.Fatalf("server not recorded: %q", got)
 	}
 }
+
+// A closed issue's leftover branch goes when it is in base, also after a
+// squash, and stays when it has work base does not.
+func TestCleanupClosedKeepsOnlyUnmergedBranches(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		squash bool
+		merge  bool
+		gone   bool
+	}{
+		{"merge commit", false, true, true},
+		{"squash", true, true, true},
+		{"not merged", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := gitRepo(t)
+			worktree := State{Dir: t.TempDir()}.Worktree("LIB-1")
+			if _, reason := prepareWorktree(ctx, repo, worktree, "mt/lib-1", "main", testOwner); reason != "" {
+				t.Fatal(reason)
+			}
+			if err := os.WriteFile(filepath.Join(worktree, "work.txt"), []byte("work\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", "work.txt"}, {"-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "work"}} {
+				if _, err := git(ctx, worktree, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.merge {
+				args := []string{"merge", "--no-ff", "--no-edit", "mt/lib-1"}
+				if tc.squash {
+					args = []string{"merge", "--squash", "mt/lib-1"}
+				}
+				if _, err := git(ctx, repo, args...); err != nil {
+					t.Fatal(err)
+				}
+				if tc.squash {
+					if _, err := git(ctx, repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "LIB-1"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			body, err := cleanupClosed(ctx, repo, worktree, "mt/lib-1", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+				t.Fatalf("worktree left: %v", err)
+			}
+			_, missing := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/mt/lib-1")
+			if gone := missing != nil; gone != tc.gone {
+				t.Fatalf("branch gone = %v, want %v (body %q)", gone, tc.gone, body)
+			}
+		})
+	}
+}
