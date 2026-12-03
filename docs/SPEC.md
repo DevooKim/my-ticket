@@ -183,7 +183,7 @@ my-ticket/
 | `actors` | id, kind(`human`\|`bot`), name | 예 |
 | `bots` | actor_id, ade, model, effort, role(`worker`\|`orchestrator`), scope(`commit`\|`deploy`), instructions, enabled | 예 |
 | `projects` | id, name, key, color, default_branch, finish(`review`\|`merge`\|`deploy`), test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`), next_number, archived_at | 예 |
-| `project_repos` | project_id, runner_id, path | 예 |
+| `project_repos` | project_id, runner_id, path, trust_request(답을 기다리는 신뢰 등록 요청), trust(러너가 알려 준 ADE별 결과 JSON), trust_at | 예 |
 | `issues` | id, project_id, number, title, description, status, priority, assignee_id, assign_model, assign_effort, reviewer_id, parent_id, created_by, completed_at | 예 |
 | `labels`, `issue_labels` | name, color / issue_id, label_id | 예 |
 | `relations` | id, issue_id, other_id, type(`blocks`\|`related`) | 예 |
@@ -269,6 +269,7 @@ POST /api/mutations
 - 댓글, 활동 기록, 실행 기록은 덧붙이기만 하므로 충돌하지 않는다.
 - 요청 이름(v1): `issue.create|update|delete`, `comment.create|update|delete`, `label.*`, `relation.create|delete`, `project.*`, `bot.*`, `notice.read|resolve`, `issue.approve`, `issue.rework`, `run.answer`, `run.retry`(재실행), `run.cancel`, `setting.set`.
 - `issue.create`와 `issue.update`는 `blocked_by`(막는 이슈 ID 목록)를 받아 같은 요청 안에서 `blocks` 관계를 만든다. 요청의 다른 칸이 거절되면 관계도 남지 않는다.
+- `project.repo.set`은 `trust`를 받는다. true면 그 요청의 `id`로 러너에 ADE 신뢰 등록을 요청한다(§8.4). 경로가 바뀌면 지난 결과를 지운다. 이미 연결된 저장소는 `project.repo.trust`로 다시 요청한다. 둘 다 사람만 할 수 있다(§13).
 - REST API(`/api/v1/...`)와 `mt` CLI도 같은 처리기를 거친다. 그래서 봇이 바꾼 것도 같은 변경 기록으로 흐른다.
 
 ### 7.4 웹 쪽 저장소
@@ -342,8 +343,8 @@ queued → starting → running ⇄ waiting(질문 대기)
 
 - 등록: 웹 설정에서 러너 토큰을 만든다 → `mt runner register --url … --token …`.
 - 연결: 러너가 서버로 WebSocket(`/api/runner/ws`)을 연다. 서버는 밖에서 러너로 들어가지 않는다.
-- 서버 → 러너: `start`(실행 시작), `deliver`(터미널에 글 전달), `terminal_input`(사람이 누른 터미널 키나 짧은 글 전달), `cancel`, `finish`(테스트·합치기·배포).
-- 러너 → 서버: 상태 변화, 터미널 주소, 오류, 30초마다 생존 신호.
+- 서버 → 러너: `start`(실행 시작), `deliver`(터미널에 글 전달), `terminal_input`(사람이 누른 터미널 키나 짧은 글 전달), `cancel`, `finish`(테스트·합치기·배포), `trust`(저장소 신뢰 등록).
+- 러너 → 서버: 상태 변화, 터미널 주소, 오류, 30초마다 생존 신호, `trusted`(신뢰 등록 결과).
 - 러너가 90초 넘게 조용하면 화면에 "러너 연결 끊김"을 보인다. 실행은 그대로 둔다. 다시 붙으면 러너가 살아 있는 터미널을 보고 상태를 맞춘다.
 - 프로젝트 설정에서 러너별 저장소 경로를 직접 입력하거나 폴더 목록에서 고른다. 사람만 `GET /api/runners/{id}/directories`를 쓸 수 있다. 연결된 러너가 `directories` 요청에 홈 폴더 또는 그 안의 폴더 목록을 돌려준다. 숨김 폴더와 심볼릭 링크 항목은 보이지 않고, 한 번에 최대 200개 폴더 이름과 Git 저장소 최상위 여부만 돌려준다. 홈 밖은 열지 않는다. 목록에서는 Git 저장소 최상위만 선택할 수 있다.
 - 상태 폴더(`~/.local/state/my-ticket/`): 워크트리, 실행별 토큰과 맥락 파일(권한 0600).
@@ -352,6 +353,20 @@ queued → starting → running ⇄ waiting(질문 대기)
 - 러너는 ADE마다 쓸 수 있는 모델과 effort도 감지해 알린다(§8.5). 연결한 직후와 다시 붙을 때 `models`로 알리고(`hello`를 늦추지 않도록 따로 보낸다), 서버가 `detect`를 보내면 다시 감지한다. 서버는 `runners.models`에 적어 동기화한다. 러너가 꺼져 있어도 마지막 목록이 남고 `models_at`이 감지한 시각이다.
 - 자동 시작: `mt runner install`이 launchd 항목을 만든다.
   - 항목에는 `PATH`와 설정·상태 폴더(`MT_CONFIG_DIR`, `MT_STATE_DIR`)만 넘긴다. `XDG_*`는 넘기지 않는다. 실행 도구(`hc`)도 이 값을 읽어 다른 Herdr 코어를 찾을 수 있다.
+
+**ADE 신뢰 등록**
+
+Claude Code와 Codex는 처음 보는 저장소에서 "이 폴더를 신뢰합니까" 창을 띄운다. 프로젝트에 저장소 경로를 넣는 것은 봇이 그 저장소에서 일해도 된다는 결정이므로, 그때 러너가 그 저장소를 기기의 ADE에 신뢰함으로 등록한다.
+
+- 설정의 저장소 경로 옆 "ADE에서 신뢰함으로 등록"(기본 켜짐)을 켠 채 저장하면 서버가 그 경로의 러너에 `trust`를 보낸다. 러너가 연결돼 있지 않으면 연결될 때 보낸다. 러너가 여러 대면 러너마다 자기 기기에서 등록한다. 이미 연결된 저장소는 "신뢰 등록"으로 요청한다.
+- 등록하는 경로는 저장소의 주 작업 폴더(`git rev-parse --git-common-dir`의 부모, 링크를 푼 경로)다. 봇의 워크트리는 연결된 워크트리라 두 ADE 모두 주 작업 폴더의 신뢰를 본다.
+- 공식 명령이 없어서 ADE가 창에서 승인할 때 쓰는 항목을 설정 파일에 더한다.
+  - `claude`: `$CLAUDE_CONFIG_DIR/.claude.json`(없으면 `~/.claude.json`)의 `projects["<경로>"].hasTrustDialogAccepted = true`. 항목이 없으면 Claude Code가 만드는 기본 항목을 더한다. Claude Code와 같은 잠금(`<파일>.lock` 폴더)을 잡고 고친다.
+  - `codex`: `$CODEX_HOME/config.toml`(없으면 `~/.codex/config.toml`)에 `[projects."<경로>"]` `trust_level = "trusted"`. 다른 꼴로 `projects`를 정의한 파일이나 `trust_level`이 다른 값인 항목은 건드리지 않는다.
+  - `agy`: 신뢰를 어디에 어떻게 맞춰 보는지 확인하지 못해 등록하지 않는다("지원 안 함"). `pi`는 창이 없다.
+- 고칠 때: 그 저장소 항목만 바꾸고, 바꾸기 전 파일을 `<파일>.my-ticket-backup` 하나로 남기고, 임시 파일에 쓴 뒤 이름을 바꾼다. 쓰기 직전에 파일이 바뀌었으면 다시 읽어서 한다. 파일이 없거나 깨졌거나 예상한 모양이 아니면 건드리지 않고 실패로 알린다. 이미 신뢰된 저장소는 파일을 바꾸지 않는다.
+- 러너는 ADE별 결과(등록됨, 이미 신뢰됨, 실패와 이유, 지원 안 함)를 `trusted`로 알리고, 서버는 `project_repos.trust`에 적는다. 실패한 ADE는 첫 실행에서 창이 뜨고, 확인함의 "터미널에서 확인 필요"로 넘긴다.
+- 경로를 지워도 신뢰는 되돌리지 않는다(다른 용도로 쓰고 있을 수 있다).
 
 **워크트리와 브랜치**
 
@@ -561,7 +576,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | 빠른 등록 | 제목, 프로젝트, 담당(봇 포함), 상태. 모델이나 effort를 비워 둔 봇을 고르면 그 자리에서 고를 수 있다(안 골라도 된다). 폰은 아래에서 올라오는 시트, 데스크톱은 가운데 창 |
 | 봇 | 실행 중, 대기 중, 봇 목록(이름, ADE와 모델, 역할), 러너 상태. 상위 이슈의 실행 아래에 그 하위 이슈의 실행을 들여 써서 상태와 마지막 줄을 보인다 |
 | 검색 | 기기 안 데이터에서 번호, 제목, 설명, 댓글을 찾는다 |
-| 설정 | 프로젝트(키, 저장소 경로, 완료 단계, 명령), 봇(이름, ADE, 모델, effort, 역할, 범위, 지시문), 러너(실행 도구, 깔린 ADE)와 토큰, 동시 실행 수, 비밀번호, 알림 |
+| 설정 | 프로젝트(키, 저장소 경로와 ADE 신뢰 등록, 완료 단계, 명령), 봇(이름, ADE, 모델, effort, 역할, 범위, 지시문), 러너(실행 도구, 깔린 ADE)와 토큰, 동시 실행 수, 비밀번호, 알림 |
 
 ### 10.3 폰
 
@@ -672,6 +687,8 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | 기기 연결 상태 | 다시 연결 중, 오프라인, 전송 대기 3개. 온라인일 때는 아무것도 보이지 않는다. 전송 대기가 있을 때 로그아웃을 누르면 토스트로 "전송 대기 3개", 푸시 구독을 해제하지 못하면 "로그아웃 실패" |
 | 취소와 삭제 | 창의 취소는 "취소", 지우는 단추는 "삭제". "지우기", "닫기"(창을 닫는 뜻)는 쓰지 않는다. 항목 만들기는 "프로젝트 만들기", "봇 만들기", "러너 만들기", "토큰 만들기", "라벨 만들기" |
 | 설정의 안내 | 이미 있는 이름, 이미 있는 키, 키는 영문 2~5자, 지금만 볼 수 있습니다. 복사해 두세요. |
+| 저장소 경로의 ADE 신뢰 등록(§8.4) | 선택: ADE에서 신뢰함으로 등록. 단추: 신뢰 등록. ADE별 결과: Claude Code 등록됨, Codex 이미 신뢰됨, Antigravity 지원 안 함, Claude Code 실패: <이유>. 답을 기다릴 때: 등록 중. 경로가 있을 때의 안내: 경로를 삭제해도 ADE의 신뢰는 그대로 남습니다. |
+| 신뢰 등록 실패 이유(러너가 적는 말) | 저장소가 아님, 설정 파일 없음, 설정 파일을 읽지 못함, 설정 파일 형식이 다름, 설정 파일이 잠겨 있음, 설정 파일이 계속 바뀜, 설정 파일 쓰기 실패, 신뢰 안 함으로 설정됨, 경로에 따옴표나 역슬래시가 있음 |
 | 거절 사유(서버 영어 문장의 화면 표시) | 확인자만 할 수 있습니다, 값이 올바르지 않습니다, 이미 사용 중인 값입니다, 대상을 찾을 수 없습니다, 저장소 경로는 /로 시작해야 합니다, 동시 실행은 1 이상이어야 합니다, GitHub 저장소를 입력하세요, PR을 여는 중입니다. 서버의 `… not found`는 모두 "대상을 찾을 수 없습니다". 표에 없는 사유는 영어 원문을 보이지 않고 "서버가 거절했습니다" (나머지는 `store/model.ts`의 `rejectionText`) |
 | 실패 이유(서버가 적는 말) | 완료 보고 없이 터미널이 끝남, 완료 보고 없이 멈춤, 러너가 이 실행을 찾지 못함, 러너에 ADE 없음: pi, 저장소 경로 없음, 러너 삭제됨, 터미널에서 확인 필요(터미널 창 질문), gh 없음: 러너 기기에 gh를 설치하세요 (brew install gh), gh 로그인 필요: 러너 기기에서 gh auth login을 실행하세요, PR을 찾지 못함: mt/lib-22 (push하고 gh pr create를 실행한 뒤 mt done), push 실패: …, PR 열기 실패: …, PR 찾기 실패: …, PR 목록 읽기 실패: …, PR 주소가 올바르지 않음: …, PR 주소를 읽지 못함: …, GitHub 저장소 설정 없음, PR을 머지하지 않고 닫음, 완료 단계 실패: PR 머지 실패: GitHub가 알려 준 이유, 완료 단계 실패: PR #12이 머지되지 않고 닫힘, 배포 준비 실패: … |
 
@@ -709,7 +726,7 @@ Mac 앱이 나오기 전에는 Safari의 "Dock에 추가"와 launchd로 띄운 `
 - CLI, 러너, Mac 앱은 API 토큰을 쓴다. 서버에는 해시만 둔다. 설정에서 만들고 지운다. 토큰을 지우거나 실행이 끝나 실행 토큰이 폐기되면 그 토큰으로 열어 둔 동기화 연결도 10초 안에 끊긴다(로그아웃한 세션의 연결은 바로 끊긴다).
 - 접속은 내부망과 Tailscale 안에서만. 밖으로 열지 않는다.
 - 러너는 내 Mac에서 에이전트를 넓은 권한으로 돌린다. 그래서 이슈를 만들 수 있는 길은 로그인한 나와 토큰을 가진 봇뿐이어야 한다. 밖에서 이슈를 만드는 연동(§16)을 붙일 때 이 점을 다시 검토한다.
-- 봇(API 토큰과 실행 토큰)은 프로젝트(완료 단계, 테스트·배포 명령, 저장소 경로, GitHub 설정)와 `settings`를 바꾸지 못하고, 이슈의 확인자(`reviewer_id`)를 정하거나 상위 이슈(`parent_id`)를 바꾸지 못한다. 러너가 셸로 돌릴 명령과 기준 브랜치에 들어갈 것을 정하는 일이기 때문이다. 봇이 만든 하위 이슈의 확인자는 서버가 그 봇으로 정한다(§6.2).
+- 봇(API 토큰과 실행 토큰)은 프로젝트(완료 단계, 테스트·배포 명령, 저장소 경로와 ADE 신뢰 등록, GitHub 설정)와 `settings`를 바꾸지 못하고, 이슈의 확인자(`reviewer_id`)를 정하거나 상위 이슈(`parent_id`)를 바꾸지 못한다. 러너가 셸로 돌릴 명령과 기준 브랜치에 들어갈 것을 정하는 일이기 때문이다. 봇이 만든 하위 이슈의 확인자는 서버가 그 봇으로 정한다(§6.2).
 - 비밀값은 환경 변수로만 읽는다. 코드, 테스트, 문서에 쓰지 않는다.
 - GitHub 인증은 러너 기기의 `gh`에만 있다. 서버와 DB에는 GitHub 토큰이 없다.
 
