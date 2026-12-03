@@ -441,7 +441,7 @@ func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resources := r.PostForm["resource"]
-	if len(resources) > 1 || (len(resources) == 1 && resources[0] == "") || r.PostForm.Get("resource") != grant.resource {
+	if len(resources) > 0 && (len(resources) != 1 || resources[0] == "" || resources[0] != grant.resource) {
 		oauthError(w, http.StatusBadRequest, "invalid_target", "resource does not match the authorization request")
 		return
 	}

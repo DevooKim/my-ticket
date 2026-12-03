@@ -145,14 +145,12 @@ func (f *mcpFixture) consent(client, redirect, challenge, password, origin, reso
 	return resp
 }
 
-func (f *mcpFixture) exchange(client, redirect, code, verifier, resource string) (int, map[string]string) {
+func (f *mcpFixture) exchange(client, redirect, code, verifier string, resources ...string) (int, map[string]string) {
 	f.t.Helper()
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "client_id": {client}, "redirect_uri": {redirect}, "code_verifier": {verifier},
 	}
-	if resource != "" {
-		form.Set("resource", resource)
-	}
+	form["resource"] = resources
 	resp, err := http.PostForm(f.server.URL+"/oauth/token", form)
 	if err != nil {
 		f.t.Fatal(err)
@@ -178,7 +176,7 @@ func (f *mcpFixture) signIn() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	status, tok := f.exchange(client, redirect, loc.Query().Get("code"), verifier, "")
+	status, tok := f.exchange(client, redirect, loc.Query().Get("code"), verifier)
 	if status != http.StatusOK || tok["access_token"] == "" || tok["token_type"] != "Bearer" {
 		f.t.Fatalf("token: %d %v", status, tok)
 	}
@@ -312,11 +310,11 @@ func TestOAuthRefusesUnsafeRequests(t *testing.T) {
 		t.Fatalf("consent: %d %s", resp.StatusCode, loc)
 	}
 	code := loc.Query().Get("code")
-	if status, _ := f.exchange(client, redirect, code, strings.Repeat("w", 50), ""); status != http.StatusBadRequest {
+	if status, _ := f.exchange(client, redirect, code, strings.Repeat("w", 50)); status != http.StatusBadRequest {
 		t.Errorf("wrong verifier: %d", status)
 	}
 	// The failed exchange used the code up.
-	if status, _ := f.exchange(client, redirect, code, verifier, ""); status != http.StatusBadRequest {
+	if status, _ := f.exchange(client, redirect, code, verifier); status != http.StatusBadRequest {
 		t.Errorf("reused code: %d", status)
 	}
 }
@@ -370,27 +368,40 @@ func TestOAuthMCPResources(t *testing.T) {
 			if tc.scope == auth.ScopeMCPRead {
 				other = f.server.URL + "/mcp"
 			}
-			for _, pair := range [][2]string{{resource, other}, {resource, ""}, {"", resource}} {
-				if status, tok := f.exchange(client, redirect, codeFor(pair[0]), verifier, pair[1]); status != http.StatusBadRequest || tok["error"] != "invalid_target" {
-					t.Fatalf("resource mismatch: %d %v", status, tok)
+			for _, test := range []struct {
+				authorized string
+				requested  []string
+			}{
+				{resource, []string{other}}, {resource, []string{""}},
+				{"", []string{resource}}, {resource, []string{resource, resource}},
+			} {
+				if status, tok := f.exchange(client, redirect, codeFor(test.authorized), verifier, test.requested...); status != http.StatusBadRequest || tok["error"] != "invalid_target" {
+					t.Fatalf("invalid token request resource %q: %d %v", test.requested, status, tok)
 				}
 			}
-			status, tok := f.exchange(client, redirect, codeFor(resource), verifier, resource)
-			if status != http.StatusOK || tok["scope"] != tc.scope || tok["access_token"] == "" {
-				t.Fatalf("token: %d %v", status, tok)
-			}
-			token := tok["access_token"]
-			if text, isErr := callTool(t, f.connect(tc.path, token), "list_projects", nil); isErr || text != "[]" {
-				t.Fatalf("list_projects: %s", text)
+			for _, requested := range [][]string{{resource}, nil} {
+				status, tok := f.exchange(client, redirect, codeFor(resource), verifier, requested...)
+				if status != http.StatusOK || tok["scope"] != tc.scope || tok["access_token"] == "" {
+					t.Fatalf("token request resource %q: %d %v", requested, status, tok)
+				}
+				token := tok["access_token"]
+				if text, isErr := callTool(t, f.connect(tc.path, token), "list_projects", nil); isErr || text != "[]" {
+					t.Fatalf("list_projects: %s", text)
+				}
+				if tc.scope == auth.ScopeMCPRead {
+					checkReadOnlyToken(t, f, token)
+				}
 			}
 			status, out := f.api(http.MethodGet, "/api/tokens", f.full, "")
 			var tokens []auth.TokenSummary
-			if err := json.Unmarshal([]byte(out), &tokens); status != http.StatusOK || err != nil || len(tokens) != 2 ||
-				tokens[0].Scope != "" || tokens[0].ClientName != "" || tokens[1].Scope != tc.scope || tokens[1].ClientName != tc.display {
+			if err := json.Unmarshal([]byte(out), &tokens); status != http.StatusOK || err != nil || len(tokens) != 3 ||
+				tokens[0].Scope != "" || tokens[0].ClientName != "" {
 				t.Fatalf("token list: %d %s", status, out)
 			}
-			if tc.scope == auth.ScopeMCPRead {
-				checkReadOnlyToken(t, f, token)
+			for _, token := range tokens[1:] {
+				if token.Scope != tc.scope || token.ClientName != tc.display {
+					t.Errorf("OAuth token in list: %+v", token)
+				}
 			}
 		})
 	}

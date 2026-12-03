@@ -879,7 +879,7 @@ Mac 앱이 나오기 전에는 Safari의 "Dock에 추가"와 launchd로 띄운 `
   - `/.well-known/oauth-authorization-server` (RFC 8414)
   - `/oauth/register` 동적 클라이언트 등록(RFC 7591). 공개 클라이언트(`token_endpoint_auth_method: none`)만 받는다. 리다이렉트 주소는 https, 또는 루프백의 http만 된다.
   - `/oauth/authorize` 동의 화면. 읽기 전용 연결은 "이슈를 볼 수 있습니다. (읽기 전용)"으로 안내한다. 비밀번호를 넣고 "허용"을 누른다. 로그인 시도 제한은 웹 로그인과 같이 센다(§13).
-  - `/oauth/token` PKCE(S256) 필수. 사람 계정의 API 토큰을 돌려준다. `resource`(RFC 8707)가 `/mcp/readonly`의 전체 주소면 `scope = 'mcp:read'`, `/mcp`의 전체 주소거나 없으면 `scope = 'mcp'`다. 인가 요청과 토큰 요청의 `resource`는 같아야 한다(둘 다 생략 가능). 토큰은 만료되지 않고, 갱신 토큰은 없다. 설정에서 지우면 끊긴다.
+  - `/oauth/token` PKCE(S256) 필수. 사람 계정의 API 토큰을 돌려준다. `resource`(RFC 8707)가 `/mcp/readonly`의 전체 주소면 `scope = 'mcp:read'`, `/mcp`의 전체 주소거나 없으면 `scope = 'mcp'`다. 토큰 요청에서 `resource`를 생략하면 인가 코드에 저장한 값을 쓴다. 토큰 요청에 `resource`가 있으면 인가 요청과 같은 값 하나만 받는다. 빈 값이나 중복, 인가 요청에 없던 값은 거절한다. 토큰은 만료되지 않고, 갱신 토큰은 없다. 설정에서 지우면 끊긴다.
 - **MCP 토큰의 범위**: 두 범위 모두 MCP 툴이 프로세스 안에서 부르는 호출에서만 통한다. `/api`를 직접 부르면 401이다. `mcp:read`는 프로세스 안에서도 GET만 할 수 있다. 연결한 서비스가 툴 밖의 일(프로젝트의 테스트·배포 명령, 설정, 토큰, 러너)을 하지 못하게 하려는 것이다. 러너는 프로젝트의 명령을 셸로 돌리기 때문이다(§13).
 - 클라이언트는 저장하지 않는다. 클라이언트 ID에 리다이렉트 주소, 등록 이름과 MAC(`MT_SESSION_KEY`)이 들어 있어 등록이 DB를 늘리지 않는다. 이름은 제어 문자를 빼고 최대 60자로 적는다. 이름이 없으면 선택한 리다이렉트 주소의 호스트를 쓴다. 동의 화면에 이름과 호스트를 함께 보이고 토큰 목록에는 이름과 범위를 보인다. 기존 토큰은 이름 없이 쓰기 가능 범위를 유지한다. 인가 코드는 메모리에 1분 둔다.
 - 발급자와 리소스 주소는 요청의 Host와 `X-Forwarded-Proto`로 만든다. Tailscale Serve, Funnel, Caddy 뒤에서 그대로 맞다. 다르게 보일 때만 `MT_PUBLIC_URL`(예: `https://ticket.example.ts.net`)로 고정한다.
