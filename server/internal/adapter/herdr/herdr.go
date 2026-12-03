@@ -367,11 +367,13 @@ func (a *Adapter) own(ctx context.Context, args []string, all []terminalInfo) ([
 		}
 		var info terminalInfo
 		out, err := a.call(ctx, "get", "--json", "--", t.Address)
-		if gone(err) {
-			continue
-		}
 		if err != nil {
-			return nil, err
+			// Not known to be this runner's, so it stays; one unreachable
+			// machine must not hold up removing the rest.
+			if !gone(err) {
+				a.log().Warn("check terminal owner", "terminal", t.Address, "error", err)
+			}
+			continue
 		}
 		if json.Unmarshal(out, &info) == nil && info.Labels != nil && info.Labels["runner"] == "" {
 			mine = append(mine, t)

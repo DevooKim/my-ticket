@@ -96,6 +96,20 @@ func TestRemoveLeavesOtherRunnersTerminals(t *testing.T) {
 			t.Fatalf("calls %q", got)
 		}
 	})
+	t.Run("a terminal hc cannot answer for is left, the rest removed", func(t *testing.T) {
+		f, a := newFake(t)
+		a.Runner = "r1"
+		f.set("ls.1.out", issue)
+		f.set("ls.2.out", `{"terminals":[{"address":"t1","state":"finished"}]}`)
+		f.set("get.err", `{"error":{"kind":"unreachable","message":"machine myserver is not connected"}}`)
+		f.set("get.code", "1")
+		if err := a.Remove(context.Background(), "LIB-22", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.commands(); !slices.Equal(got, []string{"ls", "ls", "get", "get", "get", "rm"}) || f.calls()[5][3] != "t1" {
+			t.Fatalf("calls %q", f.calls())
+		}
+	})
 	t.Run("profile runner takes only its own", func(t *testing.T) {
 		f, a := newFake(t)
 		a.Runner, a.Profile = "r2", "work"
