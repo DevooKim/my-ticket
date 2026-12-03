@@ -90,13 +90,24 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
 // group names the heading a choice sits under; choices of one group come together.
 export type Choice = { id: string; label: string; content?: ReactNode; group?: string }
 
-export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange, extra, footer }: {
+// What a picker draws for a search: all matches, or the first limit of them
+// with `more` set. The search always runs over every choice.
+export function pickerResults(choices: readonly Choice[], query: string, limit?: number): { shown: Choice[]; more: boolean } {
+  const needle = query.trim().toLowerCase()
+  const found = choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle))
+  return limit === undefined || found.length <= limit ? { shown: found, more: false } : { shown: found.slice(0, limit), more: true }
+}
+
+export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange, extra, footer, limit }: {
   label: string; choices: readonly Choice[]; selected: string | readonly string[]; onSelect: (id: string) => void;
   trigger: ReactNode; className?: string; multiple?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void
   // A choice made from what was typed in the search box, for values the list does not have.
   extra?: (query: string) => Choice | undefined
   // Below the options: where the list came from.
   footer?: ReactNode
+  // Draw only this many matches, then say there are more to search for. For
+  // lists that can hold thousands of choices.
+  limit?: number
 }) {
   const phone = usePhone()
   const [inner, setOpen] = useState(false)
@@ -104,9 +115,9 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
   const [query, setQuery] = useState('')
   const id = useId()
   const search = useRef<HTMLInputElement>(null)
-  const needle = query.trim().toLowerCase()
   const typed = open && extra ? extra(query.trim()) : undefined
-  const results = open ? [...choices.filter(choice => !needle || choice.label.toLowerCase().includes(needle)), ...(typed ? [typed] : [])] : []
+  const { shown, more } = open ? pickerResults(choices, query, limit) : { shown: [], more: false }
+  const results = [...shown, ...(typed ? [typed] : [])]
   const setVisible = (visible: boolean) => {
     setOpen(visible)
     onOpenChange?.(visible)
@@ -132,6 +143,7 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
           if (!multiple) setVisible(false)
         }}>{choice.content ?? choice.label}<span className="picker-check">{isSelected(choice.id) && <Check />}</span></button>
       </Fragment>)}
+      {more && <p className="p-2 text-muted-foreground">검색해서 더 찾기</p>}
       {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
     </div>
     {footer}
