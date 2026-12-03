@@ -189,7 +189,7 @@ function RepoRow({ runner, repo, path, onChange }: { runner: Row; repo?: Row; pa
     </div>
     <div className="set-repo-path">
       <RepoPathField runner={runner} path={path} savedPath={String(repo?.path ?? '')} onChange={onChange} />
-      {repo && <RowMenu label={`${String(runner.name)} 저장소 메뉴`} items={[{ label: '경로 삭제', destructive: true, onSelect: () => setConfirm(true) }]} />}
+      {repo ? <RowMenu label={`${String(runner.name)} 저장소 메뉴`} items={[{ label: '경로 삭제', destructive: true, onSelect: () => setConfirm(true) }]} /> : <span className="set-menu-slot" />}
     </div>
     {repo && <Confirm title="저장소 경로를 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => { void store.request('project.repo.remove', { id: repo.id }) }}>
       <p className="font-mono text-[13px] text-muted-foreground break-all">{String(repo.path)}</p>

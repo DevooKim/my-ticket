@@ -167,7 +167,7 @@ export function Bots() {
           <p className="bot-hint">{ades.length ? ades.map(adeName).join(', ') : '설치된 ADE 없음'}{!on && !Number.isNaN(lastSeen) ? ` · 마지막 연결 ${formatDuration(now - lastSeen)} 전` : ''}</p>
         </article>
       })}
-      {!anyRunner && <p className="text-muted-foreground">러너 없음 <Link className="underline decoration-faint underline-offset-4" to="/settings" hash="runners">설정</Link></p>}
+      {!anyRunner && <p className="text-muted-foreground">러너 없음 <Link className="underline decoration-faint underline-offset-4" to="/settings/runners">러너 추가</Link></p>}
     </div>
   </div>
 }
