@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { micromark } from 'micromark'
 import { attachmentPath } from './attachments'
 import { Button } from './components/ui/button'
+import { ZoomImage } from './zoom-image'
 
 // micromark always writes images as `<img src alt [title] />` with every value attribute-escaped, and
 // escapes any literal `<img` in the source. That fixed shape lets us rewrite them without a DOM.
@@ -32,7 +33,7 @@ function ImageViewer({ image, onClose }: { image?: Viewed; onClose: () => void }
       <Dialog.Backdrop className="sheet-scrim" />
       <Dialog.Popup className="image-viewer" aria-label="이미지 크게 보기">
         <Dialog.Title className="sr-only">{image?.alt || '이미지'}</Dialog.Title>
-        {image && <img src={image.src} alt={image.alt} />}
+        {image && <ZoomImage key={image.src} src={image.src} alt={image.alt} />}
         <Dialog.Close render={<Button variant="ghost" size="icon" className="image-viewer-close mobile-control" aria-label="닫기"><X /></Button>} />
       </Dialog.Popup>
     </Dialog.Portal>
