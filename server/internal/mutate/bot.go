@@ -61,7 +61,7 @@ func (m *mutation) bot(action string, args object) error {
 		if err := requireFields(values, "ade", "role", "scope"); err != nil {
 			return err
 		}
-		if err := m.insert("actors", map[string]any{"id": id, "kind": "bot", "name": name}); err != nil {
+		if err := m.insert("actors", map[string]any{"id": id, "kind": "bot", "name": name, "owner_id": m.actor}); err != nil {
 			return err
 		}
 		values["actor_id"] = id
@@ -105,7 +105,7 @@ func (m *mutation) placeBot(action, id string, values map[string]any) error {
 	runnerValue, moving := values["runner_id"]
 	adeValue, changingADE := values["ade"]
 	if action == "create" && !moving {
-		first, err := m.ids(`SELECT id FROM runners WHERE deleted_at IS NULL ORDER BY id LIMIT 1`)
+		first, err := m.ids(`SELECT id FROM runners WHERE deleted_at IS NULL AND owner_id = ? ORDER BY id LIMIT 1`, m.actor)
 		if err != nil {
 			return err
 		}

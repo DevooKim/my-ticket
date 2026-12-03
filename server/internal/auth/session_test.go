@@ -34,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(conn, string(hash), strings.Repeat("k", 32))
+	a, err := New(t.Context(), conn, string(hash), strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func (f *fixture) expiry(t *testing.T) time.Time {
 func TestSessionOutlivesADayAndSlidesWithUse(t *testing.T) {
 	f := newFixture(t)
 	w := f.login(f.password)
-	if w.Code != 204 {
+	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	cookie := w.Result().Cookies()[0]
@@ -129,7 +129,7 @@ func TestIdleSessionExpiresAfterThirtyDays(t *testing.T) {
 func TestLoginLimitCountsOnlyFailures(t *testing.T) {
 	f := newFixture(t)
 	for i := range loginFailures * 3 {
-		if code := f.login(f.password).Code; code != 204 {
+		if code := f.login(f.password).Code; code != 200 {
 			t.Fatalf("correct login %d: %d", i, code)
 		}
 	}
@@ -146,7 +146,7 @@ func TestLoginLimitCountsOnlyFailures(t *testing.T) {
 		t.Fatalf("correct login over the limit: %d", code)
 	}
 	f.clock = f.clock.Add(loginWindow + time.Second)
-	if code := f.login(f.password).Code; code != 204 {
+	if code := f.login(f.password).Code; code != 200 {
 		t.Fatalf("login after the window: %d", code)
 	}
 }

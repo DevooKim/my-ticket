@@ -423,21 +423,22 @@ func (m *mutation) revokeRunTokens(run string) error {
 	return nil
 }
 
-// CreateRunner adds a runner that authenticates with the given token hash.
-func (s *Service) CreateRunner(ctx context.Context, id, name string, tokenHash []byte) error {
+// CreateRunner adds a runner of the owner's that authenticates with the given token hash.
+func (s *Service) CreateRunner(ctx context.Context, id, name, owner string, tokenHash []byte) error {
 	if !isID(id) || strings.TrimSpace(name) == "" {
 		return rejected("runner needs an ID and a name")
 	}
 	return s.runWrite(ctx, func(m *mutation) error {
-		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO runners (id, name, tool, ades, version, token_hash) VALUES (?, ?, '', '[]', '', ?)`,
-			id, strings.TrimSpace(name), tokenHash); err != nil {
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO runners (id, name, tool, ades, version, token_hash, owner_id) VALUES (?, ?, '', '[]', '', ?, ?)`,
+			id, strings.TrimSpace(name), tokenHash, owner); err != nil {
 			return fmt.Errorf("create runner: %w", err)
 		}
 		if err := m.record("runners", id, "put"); err != nil {
 			return err
 		}
-		// Bots made before any runner existed (the seed bots of a new install) run here.
-		bots, err := m.ids(`SELECT actor_id FROM bots WHERE runner_id IS NULL AND deleted_at IS NULL ORDER BY actor_id`)
+		// The owner's bots made before any runner existed (the seed bots of a new account) run here.
+		bots, err := m.ids(`SELECT b.actor_id FROM bots b JOIN actors a ON a.id = b.actor_id
+			WHERE b.runner_id IS NULL AND b.deleted_at IS NULL AND a.owner_id = ? ORDER BY b.actor_id`, owner)
 		if err != nil {
 			return err
 		}

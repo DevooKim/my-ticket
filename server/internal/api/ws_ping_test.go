@@ -34,7 +34,11 @@ func TestWebSocketPingsWhenIdleAndStillDeliversChanges(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/sync/ws?since=3", strings.TrimPrefix(srv.URL, "http")), nil)
+	var latest int64
+	if err := conn.QueryRowContext(ctx, `SELECT max(seq) FROM changes`).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/sync/ws?since=%d", strings.TrimPrefix(srv.URL, "http"), latest), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

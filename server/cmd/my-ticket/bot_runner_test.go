@@ -199,10 +199,10 @@ func TestFirstRunnerTakesTheBotsOfANewInstall(t *testing.T) {
 		t.Fatalf("a new install has %d bots without a runner, want the 2 seed bots", n)
 	}
 	first, second := newID(t), newID(t)
-	if err := service.CreateRunner(ctx, first, "mac", []byte("hash-1")); err != nil {
+	if err := service.CreateRunner(ctx, first, "mac", mutate.SeedActorID, []byte("hash-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.CreateRunner(ctx, second, "home", []byte("hash-2")); err != nil {
+	if err := service.CreateRunner(ctx, second, "home", mutate.SeedActorID, []byte("hash-2")); err != nil {
 		t.Fatal(err)
 	}
 	var onFirst, logged int

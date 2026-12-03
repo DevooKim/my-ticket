@@ -72,7 +72,7 @@ func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) 
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, hash, expires_at, deleted_at FROM sessions WHERE id = ?
+SELECT id, hash, expires_at, deleted_at, account_id FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
@@ -83,12 +83,13 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 		&i.Hash,
 		&i.ExpiresAt,
 		&i.DeletedAt,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const listPushSubscriptions = `-- name: ListPushSubscriptions :many
-SELECT id, hash, endpoint, p256dh, auth, created_at FROM push_subscriptions ORDER BY id
+SELECT id, hash, endpoint, p256dh, auth, created_at, account_id FROM push_subscriptions ORDER BY id
 `
 
 func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription, error) {
@@ -107,6 +108,7 @@ func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription
 			&i.P256dh,
 			&i.Auth,
 			&i.CreatedAt,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}

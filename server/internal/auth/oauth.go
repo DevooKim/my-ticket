@@ -22,11 +22,10 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // OAuth is the authorization server that lets MCP clients (SPEC §18) sign in
-// with the one password and receive an ordinary API token. It follows the MCP
+// with a login and password and receive an API token of that account. It follows the MCP
 // authorization spec: OAuth 2.1 with PKCE and dynamic client registration.
 //
 // Clients are not stored: the client ID carries its redirect URIs and a MAC,
@@ -43,8 +42,8 @@ type OAuth struct {
 }
 
 type oauthCode struct {
-	client, redirect, challenge, resource, name string
-	expires                                     time.Time
+	client, redirect, challenge, resource, name, account string
+	expires                                              time.Time
 }
 
 type oauthClient struct {
@@ -304,7 +303,7 @@ func redirectWith(w http.ResponseWriter, r *http.Request, target string, params 
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 
-// Authorize shows the consent page (GET) and checks the password on it (POST).
+// Authorize shows the consent page (GET) and checks the login and password on it (POST).
 func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
@@ -375,15 +374,20 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := o.now()
-	if !o.a.reserveAttempt(now) {
-		o.page(w, http.StatusTooManyRequests, o.consent(req, "시도가 너무 많습니다. 1분 뒤에 다시 시도하세요."))
+	// The same limit as the web login (SPEC §18.3); a disabled account is refused like a wrong password.
+	acc, status := o.a.signIn(r.Context(), values.Get("login"), values.Get("password"))
+	switch status {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		o.page(w, status, o.consent(req, "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요."))
+		return
+	case http.StatusUnauthorized:
+		o.page(w, status, o.consent(req, "로그인 실패"))
+		return
+	default:
+		http.Error(w, "internal error", status)
 		return
 	}
-	if bcrypt.CompareHashAndPassword(o.a.password, []byte(values.Get("password"))) != nil {
-		o.page(w, http.StatusUnauthorized, o.consent(req, "비밀번호가 맞지 않습니다."))
-		return
-	}
-	o.a.releaseAttempt(now)
 	code, err := secret()
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -397,14 +401,14 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	o.codes[code] = oauthCode{
 		client: req.ClientID, redirect: req.RedirectURI, challenge: req.Challenge,
-		resource: req.Resource, name: req.displayName(), expires: now.Add(codeLifetime),
+		resource: req.Resource, name: req.displayName(), account: acc.ID, expires: now.Add(codeLifetime),
 	}
 	o.mu.Unlock()
 	redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {o.BaseURL(r)}})
 }
 
 // Token exchanges an authorization code for an MCP-scoped API token of the
-// person. The token does not expire; it is removed like any other, in settings.
+// account that consented. The token does not expire; it is removed like any other, in settings.
 func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 	if publicCORS(w, r, "POST") {
 		return
@@ -446,7 +450,11 @@ func (o *OAuth) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := scopeForResource(grant.resource)
-	token, err := o.a.issuePersonToken(r.Context(), scope, grant.name)
+	token, err := o.a.issueAccountToken(r.Context(), grant.account, scope, grant.name)
+	if errors.Is(err, ErrNoAccount) {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "the account is disabled")
+		return
+	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "issue OAuth token", "error", err)
 		oauthError(w, http.StatusInternalServerError, "server_error", "could not issue a token")
@@ -480,8 +488,9 @@ func WithMCPCall(ctx context.Context) context.Context {
 
 func mcpCall(ctx context.Context) bool { ok, _ := ctx.Value(mcpCallKey{}).(bool); return ok }
 
-// issuePersonToken makes an MCP-scoped API token for the person, the one human actor.
-func (a *Auth) issuePersonToken(ctx context.Context, scope, name string) (string, error) {
+// issueAccountToken makes an MCP-scoped API token for the account that
+// consented; a disabled account gets none.
+func (a *Auth) issueAccountToken(ctx context.Context, account, scope, name string) (string, error) {
 	value, err := secret()
 	if err != nil {
 		return "", fmt.Errorf("generate MCP token: %w", err)
@@ -491,12 +500,13 @@ func (a *Auth) issuePersonToken(ctx context.Context, scope, name string) (string
 		return "", fmt.Errorf("generate MCP token ID: %w", err)
 	}
 	result, err := a.db.ExecContext(ctx, `INSERT INTO api_tokens(id, hash, actor_id, scope, client_name)
-		SELECT ?, ?, id, ?, ? FROM actors WHERE kind='human' AND deleted_at IS NULL ORDER BY id LIMIT 1`, id.String(), a.hash(value), scope, name)
+		SELECT ?, ?, a.id, ?, ? FROM actors a JOIN accounts acc ON acc.actor_id = a.id
+		WHERE a.id = ? AND a.deleted_at IS NULL AND acc.disabled_at IS NULL`, id.String(), a.hash(value), scope, name, account)
 	if err != nil {
 		return "", fmt.Errorf("insert MCP token: %w", err)
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
-		return "", errors.New("no human actor")
+		return "", ErrNoAccount
 	}
 	return value, nil
 }
@@ -505,7 +515,8 @@ func (a *Auth) issuePersonToken(ctx context.Context, scope, name string) (string
 // belong to one bot run and its worktree (SPEC §8.7), not to MCP clients.
 func (a *Auth) TokenActor(ctx context.Context, token string) (id, scope string, err error) {
 	var run, storedScope sql.NullString
-	err = a.db.QueryRowContext(ctx, scopedTokenQuery, a.hash(token)).Scan(&id, &run, &storedScope)
+	var account string
+	err = a.db.QueryRowContext(ctx, scopedTokenQuery, a.hash(token)).Scan(&id, &run, &storedScope, &account)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && run.Valid {
 		return "", "", ErrUnknownToken
 	}
@@ -567,7 +578,7 @@ h1{margin:0 0 8px;font-size:20px;line-height:28px;font-weight:500}
 p{margin:0 0 16px;color:oklch(0.72 0 0);overflow-wrap:anywhere}
 .host{font-family:ui-monospace,monospace;color:oklch(0.6 0 0)}
 .error{color:oklch(0.704 0.191 22.216)}
-input[type=password]{box-sizing:border-box;width:100%;height:36px;padding:0 12px;margin:0 0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font-size:16px}
+input[type=password],input[type=text]{box-sizing:border-box;width:100%;height:36px;padding:0 12px;margin:0 0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font-size:16px}
 /* Allow comes first in the DOM so Enter in the password field allows. */
 .row{display:flex;flex-direction:row-reverse;gap:8px}
 button{height:36px;padding:0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font:inherit}
@@ -579,7 +590,8 @@ button[value=allow]{background:oklch(0.94 0 0);color:oklch(0.18 0 0);border:0}
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <form method="post" action="/oauth/authorize">
 {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<input type="password" name="password" placeholder="비밀번호" autocomplete="current-password" autofocus>
+<input type="text" name="login" placeholder="아이디" aria-label="아이디" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+<input type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" autocomplete="current-password">
 <div class="row"><button type="submit" name="action" value="allow">허용</button><button type="submit" name="action" value="deny">취소</button></div>
 </form>
 {{else}}

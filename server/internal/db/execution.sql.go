@@ -223,7 +223,7 @@ func (q *Queries) GetRunEvent(ctx context.Context, id string) (RunEvent, error) 
 }
 
 const getRunner = `-- name: GetRunner :one
-SELECT id, name, tool, ades, version, last_seen_at, deleted_at, token_hash, models, models_at FROM runners WHERE id = ?
+SELECT id, name, tool, ades, version, last_seen_at, deleted_at, token_hash, models, models_at, owner_id FROM runners WHERE id = ?
 `
 
 func (q *Queries) GetRunner(ctx context.Context, id string) (Runner, error) {
@@ -240,6 +240,7 @@ func (q *Queries) GetRunner(ctx context.Context, id string) (Runner, error) {
 		&i.TokenHash,
 		&i.Models,
 		&i.ModelsAt,
+		&i.OwnerID,
 	)
 	return i, err
 }

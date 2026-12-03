@@ -36,7 +36,7 @@ func TestAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(conn, string(hash), key)
+	a, err := New(t.Context(), conn, string(hash), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestAuthentication(t *testing.T) {
 	}
 	payload, _ := json.Marshal(map[string]string{"password": password})
 	w := request("POST", "/api/login", string(payload), nil, "")
-	if w.Code != 204 {
+	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	cookie := w.Result().Cookies()[0]
@@ -143,12 +143,15 @@ func TestAuthentication(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("session stream did not connect")
 	}
-	for _, session := range []*http.Cookie{cookie, cookie, nil} {
+	for _, session := range []*http.Cookie{cookie, cookie} {
 		w = request("POST", "/api/logout", "", session, "")
 		cookies := w.Result().Cookies()
 		if w.Code != 204 || len(cookies) != 1 || cookies[0].Name != cookie.Name || cookies[0].Path != cookie.Path || cookies[0].MaxAge >= 0 {
 			t.Fatalf("logout did not clear the cookie: %d", w.Code)
 		}
+	}
+	if w = request("POST", "/api/logout", "", nil, ""); w.Code != 204 || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("logout without a session: %d", w.Code)
 	}
 	select {
 	case <-closed:

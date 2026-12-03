@@ -47,7 +47,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := auth.New(conn, string(hash), strings.Repeat("k", 32))
+	a, err := auth.New(t.Context(), conn, string(hash), strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}

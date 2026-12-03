@@ -59,7 +59,7 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 			}
 			var logged int
 			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM changes WHERE entity_id = '01938240-6c00-7000-8000-000000000003'
-				AND json_extract(row, '$.deleted_at') IS NULL`).Scan(&logged); err != nil || logged != 3 {
+				AND json_extract(row, '$.deleted_at') IS NULL`).Scan(&logged); err != nil || logged != 4 {
 				t.Fatalf("orchestrator changes = %d, %v", logged, err)
 			}
 
@@ -121,10 +121,19 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 	rewind := func(text string) {
 		for _, query := range []string{
 			`DELETE FROM goose_db_version WHERE version_id >= 15`,
-			`ALTER TABLE api_tokens DROP COLUMN scope`,       // 00016
-			`ALTER TABLE bots DROP COLUMN runner_id`,         // 00017
-			`ALTER TABLE api_tokens DROP COLUMN client_name`, // 00018
-			`DROP TABLE run_leftovers`,                       // 00019
+			`ALTER TABLE api_tokens DROP COLUMN scope`,              // 00016
+			`ALTER TABLE bots DROP COLUMN runner_id`,                // 00017
+			`ALTER TABLE api_tokens DROP COLUMN client_name`,        // 00018
+			`DROP TABLE run_leftovers`,                              // 00019
+			`ALTER TABLE push_subscriptions DROP COLUMN account_id`, // 00020
+			`ALTER TABLE runners DROP COLUMN owner_id`,
+			`ALTER TABLE sessions DROP COLUMN account_id`,
+			`DROP TABLE account_links`,
+			`DROP TABLE accounts`,
+			`DROP INDEX actors_login`,
+			`ALTER TABLE actors DROP COLUMN owner_id`,
+			`ALTER TABLE actors DROP COLUMN login`,
+			`DELETE FROM changes WHERE entity IN ('actors', 'runners') AND json_extract(row, '$.owner_id') IS NOT NULL`,
 			`DELETE FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `' AND seq > (SELECT min(seq) FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `')`,
 		} {
 			if _, err := conn.ExecContext(ctx, query); err != nil {

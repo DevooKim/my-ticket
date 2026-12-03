@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,6 +47,12 @@ func main() {
 		return
 	}
 
+	if flag.Arg(0) == "password" {
+		if err := runPassword(context.Background(), flag.Arg(1), os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if flag.Arg(0) == "backup" {
 		if err := runBackup(context.Background()); err != nil {
 			log.Fatal(err)
@@ -72,7 +81,7 @@ func run(ctx context.Context, openAPI bool) error {
 	}
 	defer conn.Close()
 
-	authenticator, err := auth.New(conn, os.Getenv("MT_PASSWORD_HASH"), os.Getenv("MT_SESSION_KEY"))
+	authenticator, err := auth.New(ctx, conn, os.Getenv("MT_PASSWORD_HASH"), os.Getenv("MT_SESSION_KEY"))
 	if err != nil {
 		return fmt.Errorf("initialize authentication: %w", err)
 	}
@@ -149,14 +158,52 @@ func runBackup(ctx context.Context) error {
 	return nil
 }
 
+// runPassword sets an account's password from the first line of stdin and
+// ends its sessions (SPEC §14). It is for an admin who forgot theirs; other
+// accounts get a reset link.
+func runPassword(ctx context.Context, login string, in io.Reader) error {
+	if login == "" {
+		return errors.New("usage: my-ticket password <login> < password")
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read password: %w", err)
+	}
+	conn, err := db.Open(ctx, filepath.Join(dataDir(), "my-ticket.db"))
+	if err != nil {
+		return fmt.Errorf("initialize database: %w", err)
+	}
+	defer conn.Close()
+	if err := auth.SetPassword(ctx, conn, login, strings.TrimRight(line, "\r\n")); err != nil {
+		if errors.Is(err, auth.ErrNoAccount) {
+			return fmt.Errorf("no enabled account with login %q", login)
+		}
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "changed the password of %s and ended its sessions\n", login)
+	return nil
+}
+
 func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, filesDir string, build version.Info) (*chi.Mux, huma.API, *hub.Hub) {
 	router := chi.NewRouter()
+	if store == nil {
+		store = mtsync.New(conn)
+	}
 	hash := func(string) []byte { return nil }
 	if authenticator != nil {
 		router.Use(authenticator.Middleware)
 		router.HandleFunc("/api/login", authenticator.Login)
 		router.HandleFunc("/api/logout", authenticator.Logout)
 		router.HandleFunc("/api/tokens", authenticator.Tokens)
+		accounts := authenticator.Accounts(store)
+		router.HandleFunc("/api/me", accounts.Me)
+		router.HandleFunc("/api/me/*", accounts.Me)
+		router.HandleFunc("/api/accounts", accounts.Admin)
+		router.HandleFunc("/api/accounts/*", accounts.Admin)
+		router.HandleFunc("/api/join", accounts.Join)
+		router.HandleFunc("/api/join/check", accounts.Join)
+		router.HandleFunc("/api/reset", accounts.Reset)
+		router.HandleFunc("/api/reset/check", accounts.Reset)
 		router.HandleFunc("/api/tokens/*", authenticator.Tokens)
 		hash = authenticator.Hash
 		oauth := authenticator.OAuth(os.Getenv("MT_PUBLIC_URL"))
@@ -170,9 +217,6 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, file
 		mcp := mcpserver.New(router, authenticator.TokenActor, oauth.ResourceMetadataURL, build.String())
 		router.Handle("/mcp", mcp.Full)
 		router.Handle("/mcp/readonly", mcp.ReadOnly)
-	}
-	if store == nil {
-		store = mtsync.New(conn)
 	}
 	schema := api.Register(router, build)
 	openAPI := schema.OpenAPI()

@@ -321,7 +321,7 @@ func (q *Queries) GetActivity(ctx context.Context, id string) (Activity, error) 
 }
 
 const getActor = `-- name: GetActor :one
-SELECT id, kind, name, deleted_at FROM actors WHERE id = ?
+SELECT id, kind, name, deleted_at, login, owner_id FROM actors WHERE id = ?
 `
 
 func (q *Queries) GetActor(ctx context.Context, id string) (Actor, error) {
@@ -332,6 +332,8 @@ func (q *Queries) GetActor(ctx context.Context, id string) (Actor, error) {
 		&i.Kind,
 		&i.Name,
 		&i.DeletedAt,
+		&i.Login,
+		&i.OwnerID,
 	)
 	return i, err
 }

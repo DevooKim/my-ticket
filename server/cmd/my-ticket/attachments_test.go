@@ -35,7 +35,7 @@ func TestAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := auth.New(conn, string(hash), rand.Text()+rand.Text())
+	a, err := auth.New(t.Context(), conn, string(hash), rand.Text()+rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}

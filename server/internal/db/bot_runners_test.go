@@ -92,7 +92,7 @@ func TestOldBotsMoveToTheFirstRunner(t *testing.T) {
 			}
 
 			// Devices that synced before hear of it; the row has every column, as sync writes it.
-			logged, err := conn.Query(`SELECT row FROM changes WHERE seq > ? ORDER BY seq`, before)
+			logged, err := conn.Query(`SELECT row FROM changes WHERE seq > ? AND entity = 'bots' ORDER BY seq`, before)
 			if err != nil {
 				t.Fatal(err)
 			}

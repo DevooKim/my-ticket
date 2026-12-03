@@ -69,7 +69,7 @@ func Register(router chi.Router, api huma.API, h *Hub) {
 		if name == "" {
 			return nil, huma.Error400BadRequest("name is required")
 		}
-		if err := h.service.CreateRunner(ctx, id.String(), name, h.hash(token)); err != nil {
+		if err := h.service.CreateRunner(ctx, id.String(), name, accountOrHuman(ctx), h.hash(token)); err != nil {
 			return nil, h.fault(ctx, err)
 		}
 		out := &createdRunner{Status: 201}
@@ -137,6 +137,14 @@ func (h *Hub) requireHuman(ctx context.Context) error {
 		return huma.Error403Forbidden("only the human can manage runners")
 	}
 	return nil
+}
+
+// accountOrHuman is the account that owns what the request makes.
+func accountOrHuman(ctx context.Context) string {
+	if id := auth.AccountID(ctx); id != "" {
+		return id
+	}
+	return mutate.SeedActorID
 }
 
 // actorOrHuman mirrors mutate's fallback for routers built without auth in tests.

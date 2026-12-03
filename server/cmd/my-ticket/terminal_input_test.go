@@ -23,7 +23,7 @@ func TestHumanTerminalInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	cookie := rand.Text()
-	if _, err := f.conn.ExecContext(t.Context(), `INSERT INTO sessions (id, hash, expires_at) VALUES (?, ?, '2999-01-01T00:00:00.000Z')`, newID(t), f.auth.Hash(cookie)); err != nil {
+	if _, err := f.conn.ExecContext(t.Context(), `INSERT INTO sessions (id, hash, expires_at, account_id) VALUES (?, ?, '2999-01-01T00:00:00.000Z', ?)`, newID(t), f.auth.Hash(cookie), mutate.SeedActorID); err != nil {
 		t.Fatal(err)
 	}
 	var dialog string

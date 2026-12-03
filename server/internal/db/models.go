@@ -8,6 +8,27 @@ import (
 	"database/sql"
 )
 
+type Account struct {
+	ActorID      string
+	PasswordHash sql.NullString
+	Admin        bool
+	DisabledAt   sql.NullString
+	ResyncSeq    int64
+	CreatedAt    string
+}
+
+type AccountLink struct {
+	ID        string
+	Kind      string
+	Hash      []byte
+	AccountID sql.NullString
+	CreatedBy string
+	CreatedAt string
+	ExpiresAt string
+	UsedAt    sql.NullString
+	DeletedAt sql.NullString
+}
+
 type Activity struct {
 	ID        string
 	IssueID   string
@@ -23,6 +44,8 @@ type Actor struct {
 	Kind      string
 	Name      string
 	DeletedAt sql.NullString
+	Login     sql.NullString
+	OwnerID   sql.NullString
 }
 
 type ApiToken struct {
@@ -168,6 +191,7 @@ type PushSubscription struct {
 	P256dh    string
 	Auth      string
 	CreatedAt string
+	AccountID sql.NullString
 }
 
 type Relation struct {
@@ -268,6 +292,7 @@ type Runner struct {
 	TokenHash  []byte
 	Models     string
 	ModelsAt   sql.NullString
+	OwnerID    sql.NullString
 }
 
 type Session struct {
@@ -275,6 +300,7 @@ type Session struct {
 	Hash      []byte
 	ExpiresAt string
 	DeletedAt sql.NullString
+	AccountID sql.NullString
 }
 
 type Setting struct {

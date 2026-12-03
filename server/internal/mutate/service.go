@@ -197,6 +197,10 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 		if action == "set" {
 			return m.setting(args)
 		}
+	case "account":
+		if action == "update" {
+			return m.account(args)
+		}
 	}
 	return rejected("unknown mutation name")
 }
