@@ -325,6 +325,9 @@ func (a *Auth) extendSession(ctx context.Context, hash []byte, expires string, n
 	}
 }
 
+// ownActors selects the person of an account and its bots; it takes the account twice.
+const ownActors = `SELECT id FROM actors WHERE id = ? OR owner_id = ?`
+
 type TokenSummary struct {
 	ID         string `json:"id"`
 	ActorID    string `json:"actor_id"`
@@ -332,7 +335,10 @@ type TokenSummary struct {
 	ClientName string `json:"client_name,omitempty"`
 }
 
+// Tokens lists, makes and deletes API tokens of the requesting account only:
+// its person and its bots (SPEC §13.2). Anything else is "not found".
 func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
+	account := AccountID(r.Context())
 	var kind string
 	if err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM actors WHERE id=? AND deleted_at IS NULL`, ActorID(r.Context())).Scan(&kind); err != nil || kind != "human" {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -340,7 +346,8 @@ func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id, coalesce(scope, ''), coalesce(client_name, '') FROM api_tokens WHERE deleted_at IS NULL AND actor_id IS NOT NULL AND run_id IS NULL ORDER BY id`)
+		rows, err := a.db.QueryContext(r.Context(), `SELECT id, actor_id, coalesce(scope, ''), coalesce(client_name, '') FROM api_tokens
+			WHERE deleted_at IS NULL AND run_id IS NULL AND actor_id IN (`+ownActors+`) ORDER BY id`, account, account)
 		if err != nil {
 			http.Error(w, "internal error", 500)
 			return
@@ -378,7 +385,7 @@ func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", 500)
 			return
 		}
-		result, err := a.db.ExecContext(r.Context(), `INSERT INTO api_tokens(id,hash,actor_id) SELECT ?,?,id FROM actors WHERE id=? AND deleted_at IS NULL`, id.String(), a.hash(value), body.ActorID)
+		result, err := a.db.ExecContext(r.Context(), `INSERT INTO api_tokens(id,hash,actor_id) SELECT ?,?,id FROM actors WHERE id=? AND deleted_at IS NULL AND id IN (`+ownActors+`)`, id.String(), a.hash(value), body.ActorID, account, account)
 		if err != nil {
 			http.Error(w, "internal error", 500)
 			return
@@ -395,7 +402,7 @@ func (a *Auth) Tokens(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", 400)
 			return
 		}
-		result, err := a.db.ExecContext(r.Context(), `UPDATE api_tokens SET deleted_at=? WHERE id=? AND deleted_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
+		result, err := a.db.ExecContext(r.Context(), `UPDATE api_tokens SET deleted_at=? WHERE id=? AND deleted_at IS NULL AND run_id IS NULL AND actor_id IN (`+ownActors+`)`, time.Now().UTC().Format(time.RFC3339Nano), id, account, account)
 		if err != nil {
 			http.Error(w, "internal error", 500)
 			return

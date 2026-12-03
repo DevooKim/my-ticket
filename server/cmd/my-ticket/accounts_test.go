@@ -840,3 +840,35 @@ func TestAccountUpdateRenamesThePerson(t *testing.T) {
 		t.Fatalf("bot rename: %+v", r)
 	}
 }
+
+// API tokens belong to one account: another account cannot make, see or
+// delete them, so it cannot borrow the admin's token for account management.
+func TestTokensStayWithTheirAccount(t *testing.T) {
+	f := newAccountsFixture(t, freshDatabase(t))
+	admin, _ := f.login("", adminPassword)
+	adminSession := creds{cookies: []*http.Cookie{admin}}
+	cookie, minji := f.join(admin, "minji", "password-2")
+	session := creds{cookies: []*http.Cookie{cookie}}
+	adminToken := f.token(adminSession, mutate.SeedActorID)
+	f.token(adminSession, claudeOpus)
+	for _, actor := range []string{mutate.SeedActorID, claudeOpus} {
+		f.expect(session, http.MethodPost, "/api/tokens", map[string]string{"actor_id": actor}, http.StatusNotFound)
+	}
+	mine := f.token(session, minji)
+	var listed []struct {
+		ID      string `json:"id"`
+		ActorID string `json:"actor_id"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(session, http.MethodGet, "/api/tokens", nil, http.StatusOK)), &listed); err != nil || len(listed) != 1 || listed[0].ActorID != minji {
+		t.Fatalf("minji's token list: %+v %v", listed, err)
+	}
+	var adminList []struct{ ID string }
+	if err := json.Unmarshal([]byte(f.expect(adminSession, http.MethodGet, "/api/tokens", nil, http.StatusOK)), &adminList); err != nil || len(adminList) != 2 {
+		t.Fatalf("admin's token list: %+v %v", adminList, err)
+	}
+	for _, token := range adminList {
+		f.expect(session, http.MethodDelete, "/api/tokens/"+token.ID, nil, http.StatusNotFound)
+	}
+	f.expect(creds{token: adminToken}, http.MethodGet, "/api/accounts", nil, http.StatusOK)
+	f.expect(creds{token: mine}, http.MethodGet, "/api/accounts", nil, http.StatusForbidden)
+}
