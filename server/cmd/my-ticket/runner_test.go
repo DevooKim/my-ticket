@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
@@ -100,6 +101,12 @@ func gitRepo(t *testing.T) string {
 
 func newRunnerFixture(t *testing.T, finish string) *runnerFixture {
 	t.Helper()
+	return newRunnerFixtureWith(t, finish, nil)
+}
+
+// newRunnerFixtureWith lets more routes join the API before it serves.
+func newRunnerFixtureWith(t *testing.T, finish string, more func(*sql.DB, huma.API)) *runnerFixture {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	conn, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
@@ -116,7 +123,10 @@ func newRunnerFixture(t *testing.T, finish string) *runnerFixture {
 		t.Fatal(err)
 	}
 	store := mtsync.New(conn)
-	router, _, h := newRouter(conn, store, a, t.TempDir(), testBuild)
+	router, schema, h := newRouter(conn, store, a, t.TempDir(), testBuild)
+	if more != nil {
+		more(conn, schema)
+	}
 	h.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	h.Timeout = 3 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())

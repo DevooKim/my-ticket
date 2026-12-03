@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/auth"
+	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/push"
 	"my-ticket/server/internal/push/pushtest"

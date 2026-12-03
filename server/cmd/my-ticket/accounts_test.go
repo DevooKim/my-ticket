@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"my-ticket/server/internal/auth"
@@ -382,6 +383,9 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 		{`INSERT INTO api_tokens (id, hash, actor_id) VALUES ('01a00000-0000-7000-8000-000000000011', ?, ?)`, []any{sessionHash(personToken), mutate.SeedActorID}},
 		{`INSERT INTO api_tokens (id, hash, actor_id) VALUES ('01a00000-0000-7000-8000-000000000012', ?, ?)`, []any{sessionHash(botToken), claudeOpus}},
 		{`INSERT INTO runners (id, name, tool, ades, version, token_hash) VALUES (?, 'mac', 'herdr', '["claude"]', '0.1.0', ?)`, []any{runner, sessionHash(runnerToken)}},
+		{`INSERT INTO labels (id, name, color) VALUES ('01a00000-0000-7000-8000-000000000020', '버그', 'red')`, nil},
+		{`INSERT INTO issue_labels (id, issue_id, label_id) VALUES ('01a00000-0000-7000-8000-000000000021', ?, '01a00000-0000-7000-8000-000000000020')`, []any{issue}},
+		{`INSERT INTO notices (id, type, issue_id, body, created_at) VALUES ('01a00000-0000-7000-8000-000000000022', 'review', ?, '확인', '2026-01-01T00:00:00.000Z')`, []any{issue}},
 	} {
 		if _, err := old.ExecContext(t.Context(), step.query, step.args...); err != nil {
 			t.Fatal(err)
@@ -411,6 +415,34 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 		f.expect(creds{token: runnerToken}, http.MethodGet, "/api/runner", nil, http.StatusOK)
 	}
 	stillWorks()
+
+	// The first account owns what there was and goes on using it (MY-83).
+	var label string
+	if err := conn.QueryRowContext(t.Context(), `SELECT l.id FROM issue_labels il JOIN labels l ON l.id = il.label_id
+		WHERE il.issue_id = ? AND il.deleted_at IS NULL AND l.deleted_at IS NULL AND l.project_id = ?`, issue, project).Scan(&label); err != nil {
+		t.Fatalf("the issue lost its label: %v", err)
+	}
+	var inbox meBody
+	if err := json.Unmarshal([]byte(f.expect(creds{token: personToken}, http.MethodGet, "/api/me", nil, http.StatusOK)), &inbox); err != nil || inbox.Inbox != 1 {
+		t.Fatalf("inbox after the upgrade: %+v %v", inbox, err)
+	}
+	for _, m := range []map[string]any{
+		{"name": "label.update", "args": map[string]any{"id": label, "patch": map[string]any{"color": "blue"}}},
+		{"name": "notice.read", "args": map[string]any{"id": "01a00000-0000-7000-8000-000000000022"}},
+		{"name": "setting.set", "args": map[string]any{"key": "max_running", "value": 3}},
+		{"name": "issue.update", "args": map[string]any{"id": issue, "patch": map[string]any{"assignee_id": claudeOpus}}},
+		{"name": "project.update", "args": map[string]any{"id": project, "patch": map[string]any{"name": "웹"}}},
+	} {
+		id, err := uuid.NewV7()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m["id"] = id.String()
+		out := f.expect(creds{token: personToken}, http.MethodPost, "/api/mutations", map[string]any{"mutations": []any{m}}, http.StatusOK)
+		if !strings.Contains(out, `"ok":true`) {
+			t.Fatalf("%s after the upgrade: %s", m["name"], out)
+		}
+	}
 
 	cookie, me := f.login("", adminPassword)
 	if me.ID != mutate.SeedActorID || me.Login != nil || !me.Admin || me.Name != "나" {
