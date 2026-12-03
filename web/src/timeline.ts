@@ -1,5 +1,6 @@
 import { priorities, statuses } from './issue-ui'
 import type { Comment, Row } from './store/model'
+import { uuid7Time } from './store/run-events'
 
 export type TimelineItem =
   | { kind: 'comment'; id: string; at: string; comment: Comment }
@@ -8,13 +9,20 @@ export type TimelineItem =
 
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
+// The server stamps a run with the start of the write that made it and an
+// activity with its insert, so one write can show them out of order. Both
+// get time-ordered IDs from the server, which keep the real order.
+const order = (item: TimelineItem) => item.kind === 'comment' ? item.at : uuid7Time(item.id) ?? item.at
+
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
 export function buildTimeline(comments: readonly Comment[], activities: readonly Row[], runs: readonly Row[] = []): TimelineItem[] {
   const items: TimelineItem[] = [
     ...comments.map((comment): TimelineItem => ({ kind: 'comment', id: comment.id, at: text(comment.created_at), comment })),
     ...activities.map((activity): TimelineItem => ({ kind: 'activity', id: text(activity.id), at: text(activity.created_at), activity })),
     ...runs.map((run): TimelineItem => ({ kind: 'run', id: text(run.id), at: text(run.created_at), run })),
   ]
-  return items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+  return items.sort((a, b) => compare(order(a), order(b)) || compare(a.id, b.id))
 }
 
 // 로/으로 follows the last syllable; non-Hangul endings (bot names) take 로.

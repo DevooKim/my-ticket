@@ -53,3 +53,20 @@ test('mixes runs into the timeline by creation time', () => {
   expect(buildTimeline([comment], [activity], [run]).map(item => item.kind)).toEqual(['activity', 'comment', 'run'])
   expect(buildTimeline([comment], [activity]).map(item => item.kind)).toEqual(['activity', 'comment'])
 })
+
+// A rework writes the status activity, then the next attempt, in one write:
+// the run's created_at is when the write began and the activity's is when it
+// was inserted. The time-ordered IDs say which came first.
+test('orders runs and activities of one write as they were made', () => {
+  const v7 = (ms: number, rest: string) => {
+    const hex = ms.toString(16).padStart(12, '0')
+    return `${hex.slice(0, 8)}-${hex.slice(8)}-7${rest}`
+  }
+  const t = Date.UTC(2026, 11, 3, 9, 0, 0)
+  const activity = { id: v7(t + 4, '000-8000-000000000001'), created_at: new Date(t + 6).toISOString() }
+  const run = { id: v7(t + 5, '000-8000-000000000002'), created_at: new Date(t).toISOString() }
+  const later = { id: v7(t + 5, '001-8000-000000000003'), created_at: new Date(t + 7).toISOString() }
+  expect(buildTimeline([], [later, activity], [run]).map(item => item.id)).toEqual([activity.id, run.id, later.id])
+  // The shown time stays the row's own.
+  expect(buildTimeline([], [activity], [run]).find(item => item.kind === 'run')?.at).toBe(run.created_at)
+})
