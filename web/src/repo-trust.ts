@@ -22,3 +22,16 @@ export function trustText({ ade, result, reason }: TrustResult): string {
   if (result === 'failed') return `${name} 실패${reason ? `: ${reason}` : ''}`
   return `${name} ${trustWords[result] ?? result}`
 }
+
+// One line for a repository row: the ADEs that trust the folder, then any that failed or cannot be registered.
+export function trustSummary(results: readonly TrustResult[]): { text: string; failed: boolean } {
+  const name = (ade: string) => adeNames[ade] ?? ade
+  const done = results.filter(item => item.result === 'registered' || item.result === 'trusted').map(item => name(item.ade))
+  const failed = results.filter(item => item.result === 'failed')
+  const parts = [
+    ...(done.length ? [`${done.join(', ')} 폴더 신뢰 등록됨`] : []),
+    ...failed.map(item => `${name(item.ade)} 폴더 신뢰 실패${item.reason ? `: ${item.reason}` : ''}`),
+    ...results.filter(item => item.result === 'unsupported').map(item => `${name(item.ade)} 지원 안 함`),
+  ]
+  return { text: parts.join(' · '), failed: failed.length > 0 }
+}

@@ -38,7 +38,7 @@ export function ActorName({ actor, badge = false }: { actor?: Row; badge?: boole
     : <>{bot ? <Bot /> : <User />}<span className={`truncate ${bot ? 'font-mono' : ''}`}>{String(actor.name)}</span></>
 }
 
-const phoneQuery = '(width < 768px)'
+export const phoneQuery = '(width < 768px)'
 function subscribePhone(change: () => void) {
   const media = matchMedia(phoneQuery)
   media.addEventListener('change', change)
@@ -49,7 +49,7 @@ const serverDesktop = () => false
 export const usePhone = () => useSyncExternalStore(subscribePhone, isPhone, serverDesktop)
 
 export function Sheet({ title, open, onOpenChange, trigger, children, panelClass = '', quiet = false }: {
-  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger: ReactElement; children: ReactNode; panelClass?: string; quiet?: boolean
+  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; trigger?: ReactElement; children: ReactNode; panelClass?: string; quiet?: boolean
 }) {
   const [own, setOwn] = useState(false)
   const visible = open ?? own
@@ -59,7 +59,7 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
   }
   useSheetHistory(visible, () => change(false))
   return <Drawer.Root open={visible} onOpenChange={change} swipeDirection="down">
-    <Drawer.Trigger render={trigger} />
+    {trigger && <Drawer.Trigger render={trigger} />}
     <Drawer.VirtualKeyboardProvider>
     <Drawer.Portal>
       <Drawer.Backdrop className="sheet-scrim" />

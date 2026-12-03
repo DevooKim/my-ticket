@@ -28,6 +28,14 @@ export function runnerConnected(runner: Row, now: number): boolean {
   return !Number.isNaN(seen) && now - seen <= runnerQuietMs
 }
 
+// A runner that never reported is waiting to be connected; only one that went quiet is disconnected (SPEC §10.6).
+export type RunnerState = 'connected' | 'waiting' | 'disconnected'
+export const runnerStateText: Readonly<Record<RunnerState, string>> = { connected: '연결됨', waiting: '연결 대기', disconnected: '연결 끊김' }
+export function runnerState(runner: Row, now: number): RunnerState {
+  if (runnerConnected(runner, now)) return 'connected'
+  return typeof runner.last_seen_at === 'string' && runner.last_seen_at ? 'disconnected' : 'waiting'
+}
+
 // `ades` is a JSON array stored as text; a runner that never connected has an empty string.
 export function runnerADEs(runner: Row): string[] {
   try {

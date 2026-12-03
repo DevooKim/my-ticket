@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { FailGlyph } from './glyphs'
 import { RunDots, RunStateIcon, useNow } from './run-block'
-import { eventLabel, isWorkingRun, runnerConnected, runStateLabel, runSummary } from './runs'
+import { eventLabel, isWorkingRun, runnerState, runnerStateText, runStateLabel, runSummary } from './runs'
 import { useRows, useRunLog } from './store/hooks'
 import type { Row } from './store/model'
 
@@ -65,11 +65,11 @@ export function RunnerStatus() {
   const now = useNow()
   const runner = runners[0]
   if (!runner) return null
-  const connected = runnerConnected(runner, now)
+  const state = runnerState(runner, now)
   return <p role="status" className="runner-status">
-    <span className="led" data-on={connected || undefined} aria-hidden="true" />
+    <span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />
     <span className="truncate">{String(runner.name)}{runner.tool ? ` · ${toolName(runner.tool)}` : ''}</span>
-    <span className="ml-auto text-faint">{connected ? '연결됨' : '러너 연결 끊김'}</span>
+    <span className="ml-auto text-faint">{runnerStateText[state]}</span>
   </p>
 }
 

@@ -5,7 +5,7 @@ import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { BotSwitch, NewBotButton, botRoleName } from './settings-bots'
 import { RunStateIcon, useNow } from './run-block'
 import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
-import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected } from './runs'
+import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
 import { useBlockers, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
 
@@ -161,7 +161,7 @@ export function Bots() {
         return <article key={String(runner.id)} className="glass-panel bot-card" data-connected={on || undefined}>
           <div className="bot-card-line">
             <span className="led" data-on={on || undefined} aria-hidden="true" /><span className="font-medium">{String(runner.name)}</span>
-            <span className="ml-auto text-faint">{on ? '연결됨' : '러너 연결 끊김'}</span>
+            <span className="ml-auto text-faint">{runnerStateText[runnerState(runner, now)]}</span>
           </div>
           <p className="bot-hint">{[runner.tool ? toolName(runner.tool) : '', `동시 실행 ${limit}`].filter(Boolean).join(' · ')}</p>
           <p className="bot-hint">{ades.length ? ades.map(adeName).join(', ') : '설치된 ADE 없음'}{!on && !Number.isNaN(lastSeen) ? ` · 마지막 연결 ${formatDuration(now - lastSeen)} 전` : ''}</p>
