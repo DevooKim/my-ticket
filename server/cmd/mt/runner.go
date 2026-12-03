@@ -72,8 +72,8 @@ type runnerPaths struct {
 func (c *cli) runnerPaths(profile string) runnerPaths {
 	p := runnerPaths{profile: profile, config: c.runnerPath, state: c.stateDir}
 	if profile != "" {
-		p.config = filepath.Join(filepath.Dir(c.runnerPath), "runner."+profile+".toml")
-		p.state = filepath.Join(c.stateDir, "profiles", profile)
+		p.config = filepath.Join(filepath.Dir(c.runnerPath), "runners", profile+".toml")
+		p.state = filepath.Join(c.stateDir, "runners", profile)
 	}
 	p.label, p.unit = runner.ServiceNames(profile)
 	return p
@@ -94,9 +94,9 @@ func (c *cli) runnerProfiles() []string {
 	if _, err := os.Stat(c.runnerPath); err == nil {
 		names = append(names, "")
 	}
-	files, _ := filepath.Glob(filepath.Join(filepath.Dir(c.runnerPath), "runner.*.toml"))
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(c.runnerPath), "runners", "*.toml"))
 	for _, file := range files {
-		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "runner."), ".toml")
+		name := strings.TrimSuffix(filepath.Base(file), ".toml")
 		if validProfileName(name) && name != "default" {
 			names = append(names, name)
 		}
@@ -275,7 +275,7 @@ func (c *cli) runnerStart(ctx context.Context, paths runnerPaths) error {
 	defer stop()
 	r := &runner.Runner{
 		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Version: version.Current().String(), Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
-		Env: cfg.Env, State: runner.State{Dir: paths.state}, Adapter: tool, Log: log, Trust: files,
+		Profile: paths.profile, Env: cfg.Env, State: runner.State{Dir: paths.state}, Adapter: tool, Log: log, Trust: files,
 	}
 	// Only the [env] names: the values stay out of the log.
 	r.Log.Info("runner starting", "profile", profileName(paths.profile), "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "env", strings.Join(cfg.Env.Keys(), ","), "state", paths.state)

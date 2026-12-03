@@ -125,7 +125,7 @@ func (c *cli) findRun() (runner.RunFile, error) {
 		return runner.RunFile{}, fmt.Errorf("현재 폴더를 알 수 없음: %w", err)
 	}
 	dirs := []string{c.stateDir}
-	if profiles, err := filepath.Glob(filepath.Join(c.stateDir, "profiles", "*")); err == nil {
+	if profiles, err := filepath.Glob(filepath.Join(c.stateDir, "runners", "*")); err == nil {
 		dirs = append(dirs, profiles...)
 	}
 	if dir, ok := runState(cwd); ok {

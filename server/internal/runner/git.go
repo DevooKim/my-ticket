@@ -100,8 +100,9 @@ func checkRepo(ctx context.Context, path, worktree string) string {
 }
 
 // prepareWorktree makes or reuses the run worktree on its branch and returns a
-// failure reason, or "" when it is ready.
-func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) string {
+// failure reason, or "" when it is ready. legacy is set for the default
+// runner, which owns the branches made before owners were recorded.
+func prepareWorktree(ctx context.Context, repo, worktree, branch, base string, legacy bool) string {
 	if branch == "" || base == "" {
 		return "브랜치 정보 없음"
 	}
@@ -128,7 +129,7 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 			return "기준 브랜치 없음: " + base
 		}
 		args = []string{"worktree", "add", "-b", branch, worktree, base}
-	} else if reason := otherOwner(ctx, repo, worktree, branch); reason != "" {
+	} else if reason := otherOwner(ctx, repo, worktree, branch, legacy); reason != "" {
 		return reason
 	}
 	if _, err := git(ctx, repo, args...); err != nil {
@@ -147,10 +148,12 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string) s
 // from different servers, and so the same branch name in a shared repository.
 func ownerKey(branch string) string { return "branch." + branch + ".my-ticket-worktree" }
 
-// otherOwner returns a failure reason when an existing branch belongs to
-// another run worktree: one checked out elsewhere, or made for another
-// runner's worktree. A branch with no record predates it and is reused.
-func otherOwner(ctx context.Context, repo, worktree, branch string) string {
+// otherOwner returns a failure reason when an existing branch is not this
+// runner's: checked out in another worktree, or made for another one. A
+// branch with no record was made before runner profiles, so by the default
+// runner.
+func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool) string {
+	refused := "브랜치가 이미 있음: " + branch
 	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "워크트리 목록 실패: " + err.Error()
@@ -160,12 +163,15 @@ func otherOwner(ctx context.Context, repo, worktree, branch string) string {
 		if value, ok := strings.CutPrefix(line, "worktree "); ok {
 			path = value
 		} else if line == "branch refs/heads/"+branch && resolved(path) != resolved(worktree) {
-			return "브랜치 " + branch + "를 다른 워크트리가 씀: " + path
+			return refused + " (다른 워크트리: " + path + ")"
 		}
 	}
 	owner, err := git(ctx, repo, "config", "--get", ownerKey(branch))
-	if err == nil && owner != "" && resolved(owner) != resolved(worktree) {
-		return "브랜치 " + branch + "는 다른 러너의 것: " + owner
+	switch {
+	case err == nil && owner != "" && resolved(owner) != resolved(worktree):
+		return refused + " (다른 러너의 워크트리: " + owner + ")"
+	case (err != nil || owner == "") && !legacy:
+		return refused + " (다른 러너가 만든 브랜치일 수 있음)"
 	}
 	return ""
 }

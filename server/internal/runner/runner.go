@@ -27,6 +27,9 @@ type Runner struct {
 	Name  string
 	Tool  string
 	ADEs  []string
+	// Profile is the runner profile, "" for the default runner, which owns
+	// the branches made before branch owners were recorded.
+	Profile string
 	// Env is runner.toml's [env] with ~ expanded. The agents, model
 	// detection, trust registration, git, gh and the project commands of this
 	// runner see it; it never reaches the server or the log.
@@ -380,7 +383,7 @@ func (s *session) start(job Job, token string) {
 		fail(reason)
 		return
 	}
-	if reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch); reason != "" {
+	if reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch, r.Profile == ""); reason != "" {
 		fail(reason)
 		return
 	}
@@ -877,7 +880,7 @@ func (s *session) approve(job Job) {
 		}
 		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
 	}
-	if reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch); reason != "" {
+	if reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch, r.Profile == ""); reason != "" {
 		fail(reason)
 		return
 	}

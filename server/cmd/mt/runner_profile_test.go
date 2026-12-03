@@ -72,13 +72,13 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 	if err != nil || def.Token != "runner-personal-token" || def.ID != "r1" {
 		t.Fatalf("default runner: %+v %v", def, err)
 	}
-	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runner.work.toml")
+	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runners", "work.toml")
 	work, err := runner.LoadConfig(workPath)
 	if err != nil || work.Token != "runner-work-token" || work.ID != "r2" {
 		t.Fatalf("work runner: %+v %v", work, err)
 	}
 	if info, err := os.Stat(workPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("runner.work.toml mode: %v %v", info, err)
+		t.Fatalf("runners/work.toml mode: %v %v", info, err)
 	}
 	if err := c.run(ctx, []string{"runner", "register", "--profile", "nope"}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("unknown login profile: %v", err)
@@ -103,7 +103,7 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 	}
 
 	// Status shows both runners and only the names of [env].
-	if err := (runner.State{Dir: filepath.Join(c.stateDir, "profiles", "work")}).Save(runner.RunFile{Run: "01938240-6c00-7000-8000-0000000000aa", Issue: "WORK-1", Worktree: "/fake/wt"}); err != nil {
+	if err := (runner.State{Dir: filepath.Join(c.stateDir, "runners", "work")}).Save(runner.RunFile{Run: "01938240-6c00-7000-8000-0000000000aa", Issue: "WORK-1", Worktree: "/fake/wt"}); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -112,7 +112,7 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{"Profile: default\nRunner: mac\n", "State: " + c.stateDir + "\n", "Profile: work\nRunner: mac-work\n",
-		"State: " + filepath.Join(c.stateDir, "profiles", "work") + "\n", "Env: CLAUDE_CONFIG_DIR, GH_CONFIG_DIR\n", "WORK-1"} {
+		"State: " + filepath.Join(c.stateDir, "runners", "work") + "\n", "Env: CLAUDE_CONFIG_DIR, GH_CONFIG_DIR\n", "WORK-1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status lacks %q:\n%s", want, text)
 		}
@@ -161,7 +161,7 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	c.launchctl = func(_ context.Context, args ...string) error { calls = append(calls, args); return nil }
 	var units [][]string
 	c.systemctl = func(_ context.Context, args ...string) error { units = append(units, args); return nil }
-	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runner.work.toml")
+	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runners", "work.toml")
 	for _, path := range []string{c.runnerPath, workPath} {
 		if err := runner.SaveConfig(path, runner.Config{URL: server.URL, Token: "t", Tool: "fake", ADEs: []string{}}); err != nil {
 			t.Fatal(err)
@@ -176,7 +176,7 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	if err := c.run(ctx, []string{"runner", "install", "--profile", "default"}); err != nil {
 		t.Fatal(err)
 	}
-	workState := filepath.Join(c.stateDir, "profiles", "work")
+	workState := filepath.Join(c.stateDir, "runners", "work")
 	plist := filepath.Join(c.agentsDir, "my-ticket.runner.work.plist")
 	data, err := os.ReadFile(plist)
 	if err != nil {
@@ -248,7 +248,7 @@ func TestRunnerEnvPointsTrustAtTheProfileFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runner.work.toml")
+	workPath := filepath.Join(filepath.Dir(c.runnerPath), "runners", "work.toml")
 	if err := runner.SaveConfig(workPath, runner.Config{URL: server.URL, Token: "t", Tool: "fake", ADEs: []string{"claude"},
 		Env: ade.Env{"CLAUDE_CONFIG_DIR": "~/.claude-work", "CODEX_HOME": ""}}); err != nil {
 		t.Fatal(err)
@@ -293,7 +293,7 @@ func TestRunFoundInEveryProfileState(t *testing.T) {
 	defer server.Close()
 	c, out := runnerCLI(t, server)
 	run := "0193a000-0000-7000-8000-000000000001"
-	work := runner.State{Dir: filepath.Join(c.stateDir, "profiles", "work")}
+	work := runner.State{Dir: filepath.Join(c.stateDir, "runners", "work")}
 	// One worktree where a runner puts it, one an older runner left elsewhere:
 	// only the profile's state folder knows that one.
 	for _, worktree := range []string{work.Worktree("WORK-1"), filepath.Join(t.TempDir(), "elsewhere")} {

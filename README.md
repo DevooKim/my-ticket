@@ -52,8 +52,8 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 | | 프로필 없음 | `--profile work` |
 |---|---|---|
-| 설정 | `~/.config/my-ticket/runner.toml` | `~/.config/my-ticket/runner.work.toml` |
-| 상태 폴더(워크트리, 실행 파일, 로그) | `~/.local/state/my-ticket/` | `~/.local/state/my-ticket/profiles/work/` |
+| 설정 | `~/.config/my-ticket/runner.toml` | `~/.config/my-ticket/runners/work.toml` |
+| 상태 폴더(워크트리, 실행 파일, 로그) | `~/.local/state/my-ticket/` | `~/.local/state/my-ticket/runners/work/` |
 | launchd | `my-ticket.runner` | `my-ticket.runner.work` |
 | systemd | `my-ticket-runner.service` | `my-ticket-runner-work.service` |
 

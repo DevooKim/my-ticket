@@ -110,24 +110,24 @@ func TestBranchOfAnotherRunnerIsRefused(t *testing.T) {
 	repo := gitRepo(t)
 	mine, theirs := State{Dir: t.TempDir()}, State{Dir: t.TempDir()}
 	// Two runners whose servers both have issue LIB-1 share the repository.
-	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main"); reason != "" {
+	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
 		t.Fatal(reason)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main"); !strings.Contains(reason, "다른 워크트리가 씀") {
+	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); !strings.HasPrefix(reason, "브랜치가 이미 있음: mt/lib-1 (다른 워크트리") {
 		t.Fatalf("checked-out branch: %q", reason)
 	}
 	// With its worktree gone the branch is still theirs.
 	if _, err := git(ctx, repo, "worktree", "remove", "--force", theirs.Worktree("LIB-1")); err != nil {
 		t.Fatal(err)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main"); !strings.Contains(reason, "다른 러너의 것") {
+	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); !strings.HasPrefix(reason, "브랜치가 이미 있음: mt/lib-1 (다른 러너의 워크트리") {
 		t.Fatalf("branch without worktree: %q", reason)
 	}
 	if _, err := os.Stat(mine.Worktree("LIB-1")); err == nil {
 		t.Fatal("made a worktree on another runner's branch")
 	}
 	// Its owner takes it up again, and the cleanup forgets the owner with the branch.
-	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main"); reason != "" {
+	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
 		t.Fatal(reason)
 	}
 	if err := cleanup(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1"); err != nil {
@@ -136,14 +136,18 @@ func TestBranchOfAnotherRunnerIsRefused(t *testing.T) {
 	if owner, err := git(ctx, repo, "config", "--get", ownerKey("mt/lib-1")); err == nil {
 		t.Fatalf("owner left after cleanup: %q", owner)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main"); reason != "" {
+	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
 		t.Fatal(reason)
 	}
-	// A branch from before owners were recorded is reused as before.
+	// A branch from before owners were recorded is the default runner's: a
+	// profile runner leaves it alone, the default one reuses it as before.
 	if _, err := git(ctx, repo, "branch", "mt/lib-2", "main"); err != nil {
 		t.Fatal(err)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-2"), "mt/lib-2", "main"); reason != "" {
+	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-2"), "mt/lib-2", "main", false); reason != "브랜치가 이미 있음: mt/lib-2 (다른 러너가 만든 브랜치일 수 있음)" {
+		t.Fatalf("unrecorded branch on a profile runner: %q", reason)
+	}
+	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-2"), "mt/lib-2", "main", true); reason != "" {
 		t.Fatal(reason)
 	}
 }
