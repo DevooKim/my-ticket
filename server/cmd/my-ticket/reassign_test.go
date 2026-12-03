@@ -200,13 +200,15 @@ func TestParentBotSwapKeepsSubIssuesAndHandsOverReviewer(t *testing.T) {
 		}
 	}
 
+	// Two updates can land in the same millisecond, so news order needs the
+	// time-ordered ID as a tie-break, as PendingNews uses.
 	// Verify sub-issue reassignNews only says "새 실행이 시작되고" when a run actually starts.
 	f.mutate("issue.update", map[string]any{"id": parent, "patch": map[string]any{"status": "todo"}})
 	parentRun2 := f.waitState(parent, "running")
 	// Reassign child1 to person (no new run started) -> news must NOT claim a new run started.
 	f.mutate("issue.update", map[string]any{"id": c1.ID, "patch": map[string]any{"assignee_id": nil}})
 	var newsBody string
-	if err := f.conn.QueryRow(`SELECT body FROM run_news WHERE run_id = ? ORDER BY created_at DESC LIMIT 1`, parentRun2.ID).Scan(&newsBody); err != nil {
+	if err := f.conn.QueryRow(`SELECT body FROM run_news WHERE run_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, parentRun2.ID).Scan(&newsBody); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(newsBody, "새 실행이 시작되고") {
@@ -214,7 +216,7 @@ func TestParentBotSwapKeepsSubIssuesAndHandsOverReviewer(t *testing.T) {
 	}
 	// Reassign child1 to worker WITH status=todo (new run starts) -> news DOES claim new run started.
 	f.mutate("issue.update", map[string]any{"id": c1.ID, "patch": map[string]any{"assignee_id": worker, "status": "todo"}})
-	if err := f.conn.QueryRow(`SELECT body FROM run_news WHERE run_id = ? ORDER BY created_at DESC LIMIT 1`, parentRun2.ID).Scan(&newsBody); err != nil {
+	if err := f.conn.QueryRow(`SELECT body FROM run_news WHERE run_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, parentRun2.ID).Scan(&newsBody); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(newsBody, "새 실행이 시작되고") {

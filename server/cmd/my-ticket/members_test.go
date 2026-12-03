@@ -957,7 +957,7 @@ func TestFirstMessageNamesWhoWroteWhat(t *testing.T) {
 		t.Fatalf("bot comment: %d %+v", status, r)
 	}
 	if got := f.column(`SELECT group_concat(actor_id || ' ' || COALESCE(from_value, '-') || ' ' || COALESCE(to_value, '-'), ', ')
-		FROM (SELECT actor_id, from_value, to_value FROM activities WHERE issue_id = ? AND type = 'description' ORDER BY created_at)`, issue); got != b.id+" - -, "+c.id+" - -" {
+		FROM (SELECT actor_id, from_value, to_value FROM activities WHERE issue_id = ? AND type = 'description' ORDER BY created_at, id)`, issue); got != b.id+" - -, "+c.id+" - -" {
 		t.Fatalf("description activities: %s", got)
 	}
 	f.must(a, "issue.update", map[string]any{"id": issue, "patch": map[string]any{"assignee_id": a.bot, "status": "todo"}})
