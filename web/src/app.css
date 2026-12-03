@@ -93,6 +93,9 @@
 select.field { appearance: none; padding-right: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a3a3a3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
 select.field option { background: var(--background); }
 .create-title:focus-visible { outline: none; }
+.create-description { display: block; width: 100%; min-height: 3em; max-height: min(40dvh, 320px); padding: 0; resize: none; overflow-y: auto; overscroll-behavior: contain; border: 0; background: transparent; line-height: 1.5; color: var(--foreground); }
+.create-description::placeholder { color: var(--faint); }
+.create-description:focus-visible { outline: none; }
 .create-title { background: transparent; border-color: transparent; box-shadow: none; padding-inline: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .login-layout { display: grid; place-items: center; padding: 16px; }
 .login-panel { display: grid; gap: 16px; width: min(100%, 356px); padding: 20px; border-radius: var(--radius); }
@@ -334,7 +337,7 @@ select.field option { background: var(--background); }
 
 /* Keyboard: selected row, key caps, palette and shortcut list */
 .kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 5px; font: 400 13px/1 var(--font-mono); color: var(--muted-foreground); background: var(--muted); box-shadow: 0 0 0 1px var(--hair); }
-.quick-trigger .kbd { margin-left: 4px; color: inherit; background: oklch(0 0 0 / 14%); box-shadow: none; }
+.quick-trigger .kbd, .create-submit .kbd { margin-left: 4px; color: inherit; background: oklch(0 0 0 / 14%); box-shadow: none; }
 .issue-row { scroll-margin-block: 72px 24px; }
 .issue-row[data-selected] { background: var(--glass-state); }
 .shortcut-list { display: grid; gap: 2px; }
@@ -354,7 +357,7 @@ select.field option { background: var(--background); }
 .palette-popup [cmdk-item] svg.lucide { width: 16px; height: 16px; flex: none; stroke-width: 1.5; }
 .palette-popup [cmdk-empty] { padding: 16px 12px; color: var(--muted-foreground); }
 @media (width < 768px) { .palette-viewport { padding: 12px; padding-top: 8vh; } }
-@media (width < 768px) { .quick-trigger .kbd { display: none; } }
+@media (width < 768px) { .quick-trigger .kbd, .create-submit .kbd { display: none; } }
 
 /* Phone gestures: row swipe, sheet drag, keyboard, view transitions */
 .swipe-surface { transform: translateX(var(--swipe-x, 0px)); transition: transform 150ms var(--ease-ui); will-change: auto; }

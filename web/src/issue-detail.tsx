@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
 import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
 import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
 import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
+import { AutoTextarea, submitKey } from './auto-textarea'
 import { AttachButton, useImageField } from './image-field'
 import { Markdown } from './markdown'
 import { BlockedNotice, Relations } from './relations'
@@ -22,23 +23,6 @@ import { insertAt } from './attachments'
 import { clearIfSent, useSaving } from './draft'
 import { buildTimeline, describeActivity, stamp } from './timeline'
 import { markAppBack, nameTitleRow } from './transitions'
-
-function AutoTextarea({ value, ref, ...props }: ComponentProps<'textarea'> & { value: string }) {
-  const area = useRef<HTMLTextAreaElement | null>(null)
-  useLayoutEffect(() => {
-    const element = area.current
-    if (!element) return
-    element.style.height = 'auto'
-    element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
-  }, [value])
-  return <textarea ref={node => {
-    area.current = node
-    if (typeof ref === 'function') ref(node)
-    else if (ref) ref.current = node
-  }} value={value} {...props} />
-}
-
-const submitKey = (event: KeyboardEvent) => event.key === 'Enter' && (event.metaKey || event.ctrlKey)
 
 function Title({ issue }: { issue: Issue }) {
   const [draft, setDraft] = useState<string>()

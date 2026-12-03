@@ -1,14 +1,35 @@
-import { useState, type FormEvent, type ReactElement } from 'react'
+import { useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { User } from 'lucide-react'
 import { AssignFields } from './assign-fields'
+import { insertAt, uploadErrors, uploadWhenOnServer, withoutImages } from './attachments'
+import { AutoTextarea, submitKey } from './auto-textarea'
 import { Button } from './components/ui/button'
+import { AttachButton, useHeldImages } from './image-field'
 import { actorChoices, projectChoices, statusChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
 import { select } from './selection'
 import { useAfterSheets } from './sheet-history'
 import { store, useRows } from './store/hooks'
 import { uuid7, type Status } from './store/model'
+
+const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+
+// The issue reaches the server after the form has closed. Images that fail to upload come out of the description.
+async function sendImages(issue: string, description: string, images: readonly (readonly [string, File])[]) {
+  const failed: string[] = []
+  let reason: string | undefined
+  for (const [id, file] of images) {
+    const result = await uploadWhenOnServer(issue, file, id)
+    if ('error' in result) {
+      failed.push(id)
+      reason ??= result.error
+    }
+  }
+  if (!failed.length) return
+  store.notify(reason ?? uploadErrors.failed)
+  await store.request('issue.update', { id: issue, patch: { description: withoutImages(description, failed) } })
+}
 
 export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; preferredProject?: string; trigger: ReactElement; onCreated: () => void }) {
   const navigate = useNavigate()
@@ -18,6 +39,9 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   const actors = useRows('actors')
   const bots = useRows('bots')
   const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const area = useRef<HTMLTextAreaElement>(null)
+  const images = useHeldImages(area, (markdown, caret) => setDescription(current => insertAt(current, caret, markdown).value))
   const [projectId, setProjectId] = useState('')
   const [assignee, setAssignee] = useState('')
   const [status, setStatus] = useState<Status>('backlog')
@@ -31,16 +55,25 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!project || !title.trim() || busy) return
+    const text = description.trim()
+    const quoted = images.quoted(text)
+    if (quoted.length && !navigator.onLine) {
+      store.notify(uploadErrors.offline)
+      return
+    }
     setBusy(true)
     const id = uuid7()
     const ok = await store.request('issue.create', {
       id, title: title.trim(), project_id: project.id, status, assignee_id: actor?.id ?? null,
+      ...(text ? { description: text } : {}),
       ...(bot && !bot.model && model.trim() ? { assign_model: model.trim() } : {}),
       ...(bot && !bot.effort && effort.trim() ? { assign_effort: effort.trim() } : {}),
     })
     setBusy(false)
     if (!ok) return
     setTitle('')
+    setDescription('')
+    images.clear()
     setProjectId('')
     setAssignee('')
     setStatus('backlog')
@@ -50,6 +83,7 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
     // The new issue is the one the next keystroke should act on (assign, move).
     select(id)
     onCreated()
+    if (quoted.length) void sendImages(id, text, quoted)
     if (pathname !== `/projects/${project.id}` && pathname !== '/issues') {
       await afterSheets()
       void navigate({ to: '/issues' })
@@ -59,6 +93,11 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   return <Sheet title="새 이슈" open={open} onOpenChange={onOpenChange} trigger={trigger} panelClass="create-sheet" quiet>
     {project ? <form onSubmit={submit} className="grid gap-4">
       <input className="field create-title" name="title" aria-label="제목" placeholder="제목" autoComplete="off" autoFocus required value={title} onChange={event => setTitle(event.target.value)} />
+      <AutoTextarea ref={area} className="create-description" name="description" aria-label="설명" placeholder="설명 추가" rows={2} value={description}
+        onChange={event => setDescription(event.target.value)} {...images.bind}
+        onKeyDown={event => {
+          if (submitKey(event)) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
+        }} />
       <div className="flex flex-wrap items-center gap-2">
         <Picker label="상태" choices={statusChoices} selected={status} trigger={<><StatusIcon status={status} />{statuses[status]}</>} onSelect={id => setStatus(id as Status)} />
         <Picker label="담당자" choices={actorChoices(actors)} selected={assignee} trigger={actor ? <ActorName actor={actor} /> : <><User />담당자 없음</>} onSelect={id => { setAssignee(id); setModel(''); setEffort('') }} />
@@ -67,7 +106,10 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
       {bot && (!bot.model || !bot.effort) && <div className="flex flex-wrap gap-2">
         <AssignFields bot={bot} model={model} effort={effort} onModel={setModel} onEffort={setEffort} />
       </div>}
-      <Button type="submit" size="lg" className="justify-self-end" disabled={busy || !title.trim()}>등록</Button>
+      <div className="flex items-center gap-2">
+        <AttachButton busy={false} onFiles={images.add} />
+        <Button type="submit" size="lg" className="create-submit ml-auto" disabled={busy || !title.trim()}>등록<kbd className="kbd">{modifier}↵</kbd></Button>
+      </div>
     </form> : <p className="text-muted-foreground">프로젝트 없음</p>}
   </Sheet>
 }

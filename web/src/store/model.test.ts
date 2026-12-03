@@ -36,6 +36,14 @@ test('replay offline create and edits in order, then preserve the assigned serve
   expect(canonical.issues.get(issue.id)?.status).toBe('backlog')
 })
 
+test('an issue created offline with a description shows it right away and keeps it when the server row arrives', () => {
+  const description = '재현 순서\n1. 로그인\n2. 비밀번호 틀림'
+  const outbox = [pending('create', 'issue.create', { id: issue.id, title: issue.title, project_id: issue.project_id, description })]
+  expect(replay(makeRows(), outbox).issues.get(issue.id)).toMatchObject({ description, status: 'backlog', number: null })
+  const canonical = applyChanges(makeRows(), [{ seq: 2, entity: 'issues', id: issue.id, op: 'put', row: { ...issue, description } }])
+  expect(replay(canonical, outbox).issues.get(issue.id)).toMatchObject({ description, number: 10 })
+})
+
 test('rejection strips just its patch, and a successful edit remains until the canonical stream catches up', () => {
   const base = makeRows({ issues: [issue] })
   const title = pending('title', 'issue.update', { id: issue.id, patch: { title: '거절될 제목' } })

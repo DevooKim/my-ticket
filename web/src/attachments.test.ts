@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { attachmentPath, imageMarkdown, insertAt, precheck, uploadErrors, uploadImage } from './attachments'
+import { attachmentPath, attachmentUrl, imageMarkdown, insertAt, precheck, uploadErrors, uploadImage, uploadWhenOnServer, withoutImages } from './attachments'
 
 const png = (size = 10, type = 'image/png') => new File([new Uint8Array(size)], 'shot.png', { type })
 
@@ -49,4 +49,40 @@ test('inserts an image on its own line', () => {
   expect(insertAt('hello world', 5, md).value).toBe(`hello\n${md}\n world`)
   expect(insertAt('a\n', 2, md).value).toBe(`a\n${md}`)
   expect(insertAt('abc', 99, md).value).toBe(`abc\n${md}`)
+})
+
+const named = '01938240-6c00-7000-8000-00000000000a'
+
+test('an upload can name its file, and a retry that finds the file already stored counts as done', async () => {
+  const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ url: attachmentUrl(named), filename: 'shot.png' }, { status: 201 }))
+  expect(await uploadImage('issue', png(), true, named)).toEqual({ markdown: `![shot.png](${attachmentUrl(named)})` })
+  const sent = spy.mock.calls[0]?.[1]?.body
+  expect(sent instanceof FormData && sent.get('id')).toBe(named)
+  spy.mockResolvedValueOnce(Response.json({}, { status: 409 }))
+  expect(await uploadImage('issue', png(), true, named)).toEqual({ markdown: `![shot.png](${attachmentUrl(named)})` })
+  spy.mockResolvedValueOnce(Response.json({}, { status: 409 }))
+  expect(await uploadImage('issue', png(), true)).toEqual({ error: uploadErrors.failed })
+  vi.restoreAllMocks()
+})
+
+test('waits for a new issue to reach the server before giving up', async () => {
+  vi.stubGlobal('navigator', { onLine: true })
+  const spy = vi.spyOn(globalThis, 'fetch')
+  spy.mockResolvedValueOnce(Response.json({}, { status: 404 })).mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ url: attachmentUrl(named), filename: 'shot.png' }, { status: 201 }))
+  expect(await uploadWhenOnServer('issue', png(), named, 0)).toEqual({ markdown: `![shot.png](${attachmentUrl(named)})` })
+  expect(spy).toHaveBeenCalledTimes(3)
+  spy.mockReset().mockImplementation(() => Promise.resolve(Response.json({}, { status: 404 })))
+  expect(await uploadWhenOnServer('issue', png(), named, 0, 3)).toEqual({ error: uploadErrors.missing })
+  expect(spy).toHaveBeenCalledTimes(3)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+test('a failed image comes out of the description and the rest stays', () => {
+  const other = '01938240-6c00-7000-8000-00000000000b'
+  const text = `먼저 보세요\n![a.png](${attachmentUrl(named)})\n\n![b.png](${attachmentUrl(other)})\n끝`
+  expect(withoutImages(text, [named])).toBe(`먼저 보세요\n\n![b.png](${attachmentUrl(other)})\n끝`)
+  expect(withoutImages(text, [named, other])).toBe('먼저 보세요\n\n끝')
+  expect(withoutImages('설명', [named])).toBe('설명')
 })

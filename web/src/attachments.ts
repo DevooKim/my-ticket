@@ -26,13 +26,17 @@ export function precheck(file: Pick<File, 'type' | 'size'>): string | undefined 
   return undefined
 }
 
-export async function uploadImage(issueId: string, file: File, online = navigator.onLine): Promise<UploadResult> {
+export const attachmentUrl = (id: string) => `/api/attachments/${id}/file`
+
+// `id` names the file ahead of time, for a description that quotes it before the issue exists.
+export async function uploadImage(issueId: string, file: File, online = navigator.onLine, id?: string): Promise<UploadResult> {
   if (!online) return { error: uploadErrors.offline }
   const invalid = precheck(file)
   if (invalid) return { error: invalid }
   const body = new FormData()
   body.set('issue_id', issueId)
   body.set('file', file, file.name)
+  if (id) body.set('id', id)
   let response: Response
   try {
     response = await fetch('/api/attachments', { method: 'POST', body })
@@ -42,6 +46,8 @@ export async function uploadImage(issueId: string, file: File, online = navigato
   if (response.status === 413) return { error: uploadErrors.size }
   if (response.status === 415) return { error: uploadErrors.type }
   if (response.status === 404) return { error: uploadErrors.missing }
+  // A retry after a lost answer finds its own file already stored.
+  if (response.status === 409 && id) return { markdown: imageMarkdown(file.name, attachmentUrl(id)) }
   if (!response.ok) return { error: uploadErrors.failed }
   const made: unknown = await response.json()
   if (typeof made !== 'object' || made === null || !('url' in made) || typeof made.url !== 'string' || !attachmentPath.test(made.url)) {
@@ -60,4 +66,20 @@ export function insertAt(value: string, index: number, markdown: string): { valu
   const tail = after && !after.startsWith('\n') ? '\n' : ''
   const inserted = lead + markdown + tail
   return { value: before + inserted + after, caret: before.length + lead.length + markdown.length + tail.length }
+}
+
+// A new issue reaches the server a moment after the form closes, and the upload needs it there.
+export async function uploadWhenOnServer(issueId: string, file: File, id: string, wait = 500, tries = 20): Promise<UploadResult> {
+  for (let attempt = 1; ; attempt++) {
+    const result = await uploadImage(issueId, file, navigator.onLine, id)
+    if (!('error' in result) || result.error !== uploadErrors.missing || attempt >= tries) return result
+    await new Promise(resolve => setTimeout(resolve, wait))
+  }
+}
+
+// Drops the images that never uploaded, so the description does not keep links that lead nowhere.
+export function withoutImages(description: string, ids: readonly string[]): string {
+  let text = description
+  for (const id of ids) text = text.replace(new RegExp(`!\\[[^\\]]*\\]\\(${attachmentUrl(id)}\\)`, 'g'), '')
+  return text.replace(/\n{3,}/g, '\n\n').trim()
 }
