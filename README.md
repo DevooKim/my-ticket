@@ -147,8 +147,6 @@ systemctl --user start my-ticket
 
 서버를 가진 사람은 DB 파일(`data/app/my-ticket.db`)과 백업으로 모든 계정의 이슈, 댓글, 실행 기록, 확인함, 봇의 지시문을 볼 수 있다. 비밀번호와 토큰은 해시만 있다. 회사 일을 남의 서버에 두어도 되는지는 그 회사의 규정을 따른다.
 
-0.2.0의 첫 단계(MY-82)에서는 계정마다 데이터를 나누지 않았다. 두 번째 계정이 로그인하면 첫 계정의 데이터가 보이므로, 계정별 소유와 동기화(MY-83, MY-84)가 들어가기 전에는 다른 사람을 초대하지 않는다.
-
 서버는 하루에 한 번 `VACUUM INTO`로 `data/app/backups/my-ticket-<UTC 시각>.db`를 만들고 최근 7개만 남긴다. 시작할 때 가장 최근 백업이 하루보다 오래됐으면 바로 하나 만든다. 백업 파일은 그대로 SQLite DB라서 새 데이터 폴더에 `my-ticket.db`라는 이름으로 두고 띄우면 그 시점의 데이터로 시작한다.
 
 Solid Glass는 [DeepLethe의 MIT 테마](web/public/licenses/solid-glass.txt)다.
