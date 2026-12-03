@@ -38,7 +38,8 @@ services:
     # Rootless podman maps container root to the host user, so root can write the bind mount without extra privileges.
     user: "0:0"
     environment:
-      MT_PASSWORD_HASH: ${MT_PASSWORD_HASH:?set MT_PASSWORD_HASH}
+      # Read only until the first account has a password in the database (SPEC §14).
+      MT_PASSWORD_HASH: ${MT_PASSWORD_HASH:-}
       MT_SESSION_KEY: ${MT_SESSION_KEY:?set MT_SESSION_KEY}
       MT_VAPID_PUBLIC: ${MT_VAPID_PUBLIC:-}
       MT_VAPID_PRIVATE: ${MT_VAPID_PRIVATE:-}

@@ -9,10 +9,12 @@
 - **mt 프로필**: `mt login --profile work`처럼 서버와 계정을 이름으로 저장하고, 명령마다 `--profile`(또는 `MT_PROFILE`)로 고릅니다. `mt profile dir ~/Dev/work work`로 폴더마다 쓸 프로필을 정할 수도 있습니다. `mt profile list|use|dir|remove`로 관리합니다. 지금 설정 파일은 그대로 `default` 프로필로 읽습니다.
 - **프로필별 러너**: `mt runner register|start|status|install --profile work`로 한 기기에 프로필마다 러너를 따로 둡니다. 러너 설정의 `[env]`로 봇이 쓰는 Claude, Codex, GitHub 계정 폴더를 러너마다 정합니다. 프로필 없이 쓰던 러너는 그대로 뜹니다.
 - **에이전트 스킬**: `mt skill install`로 Claude Code 같은 에이전트에 `mt` 스킬을 깔면, 다른 저장소에서 일하던 에이전트가 티켓을 올리고 보고 봇에게 맡길 수 있습니다. `mt project list`와 `mt inbox`가 새로 생겼습니다. `mt issue update`로 설명(`--desc`, `-`는 표준 입력)을 고치고 `--assign ""`로 담당자를 비울 수 있습니다.
+- **계정**: 한 서버에 계정을 여럿 둡니다. 아이디와 비밀번호로 로그인하고, 관리자가 설정 > 계정 관리에서 초대 링크와 비밀번호 재설정 링크를 만들고 계정을 사용 중지합니다. 설정 > 계정에서 이름과 비밀번호를 바꿉니다. 지금 쓰던 사람은 첫 계정(관리자)이 되어 처음 한 번 아이디를 정하고, 로그인과 토큰, 러너는 그대로 동작합니다. MCP 연결의 동의 화면도 아이디와 비밀번호를 받습니다.
 - **Mac 앱 단축키**: Mac 앱 창에서도 웹처럼 C(새 이슈), J/K(위아래), S(상태), A(담당), Esc(닫기)를 씁니다.
 
 ### 변경
 
+- 비밀번호는 서버 DB에 둡니다. `MT_PASSWORD_HASH`는 처음 띄울 때 한 번만 읽고, 잊은 관리자 비밀번호는 `scripts/manage.sh password <아이디>`로 바꿉니다.
 - API 토큰 목록에서 MCP 연결 이름과 읽기 전용 여부를 볼 수 있습니다. 읽기 전용 주소로 로그인해 받은 토큰으로는 이슈를 바꿀 수 없습니다.
 
 ### 수정

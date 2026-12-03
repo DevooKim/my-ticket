@@ -1049,11 +1049,11 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | 계정 만들기 (0.2.0) | 제목 "계정 만들기", "<이름> 님이 초대했습니다.", 칸 "아이디 · 영문 소문자, 숫자, -", "이름", "비밀번호 · 8자 이상", 단추 "계정 만들기". 쓴 링크, 만료된 링크, 취소한 링크는 모두 "링크가 만료되었거나 이미 사용되었습니다." |
 | 비밀번호 (0.2.0) | 재설정 화면 제목 "비밀번호 재설정", 칸 "새 비밀번호 · 8자 이상", 단추 "비밀번호 변경", 바꾼 뒤 토스트 "비밀번호를 변경했습니다." 설정 > 계정의 줄 "비밀번호 변경"과 창의 칸 "지금 비밀번호", "새 비밀번호 · 8자 이상", 단추 "변경". 지금 비밀번호가 틀리면 "비밀번호가 맞지 않습니다" |
 | 프로필 (0.2.0) | 전환 목록: 프로필 이름과 아래 아이디, 다른 프로필의 숫자, "프로필 추가", "로그아웃". 설정 > 계정의 묶음 "프로필 · 이 기기"(칸 "프로필 이름", "색"), 묶음 "계정"(줄 "아이디", "이름", "비밀번호 변경"). 로그아웃 확인의 풀이는 "이 프로필의 알림 구독, 받아 둔 데이터, 최근 연 이슈 목록을 지웁니다." 푸시로 연 탭의 프로필에 로그인해 있지 않으면 로그인 화면 위에 "<아이디>로 로그인하세요" |
-| 계정 관리 (0.2.0, 관리자) | 영역 묶음 "관리", 영역 "계정 관리". 단추 "초대 링크 만들기". 줄 "관리자", "사용 중지됨", "(나)". 초대 줄 "초대 대기", "6일 뒤 만료 · 한 번만 쓸 수 있습니다"(하루 안이면 "오늘 만료"), ⋯ 의 "초대 취소". 계정 줄 ⋯ 의 "비밀번호 재설정 링크", "사용 중지", "사용 재개". 링크 창 제목 "초대 링크" / "<아이디> 비밀번호 재설정 링크", 풀이 "7일 동안 한 번만 쓸 수 있습니다. 지금만 볼 수 있습니다. 복사해 두세요." / "1일 동안 한 번만 쓸 수 있습니다. 지금만 볼 수 있습니다. 복사해 두세요.", 단추 "링크 복사"(누르면 "복사됨"), "완료". 사용 중지 확인 "계정을 사용 중지할까요?"와 "<이름> · 로그인, API 토큰, 러너가 모두 막힙니다. 데이터는 남습니다.", 단추 "사용 중지" |
+| 계정 관리 (0.2.0, 관리자) | 영역 묶음 "관리", 영역 "계정 관리". 단추 "초대 링크 만들기". 줄 "관리자", "사용 중지됨", "(나)". 초대 줄 "초대 대기", "6일 뒤 만료 · 한 번만 쓸 수 있습니다"(하루 안이면 "오늘 만료"), ⋯ 의 "초대 취소". 계정 줄 ⋯ 의 "비밀번호 재설정 링크", "사용 중지", "사용 재개". 링크 창 제목 "초대 링크" / "<아이디> 비밀번호 재설정 링크", 풀이 "7일 동안 한 번만 쓸 수 있습니다. 지금만 볼 수 있습니다. 복사해 두세요." / "1일 동안 한 번만 쓸 수 있습니다. 지금만 볼 수 있습니다. 복사해 두세요.", 단추 "링크 복사"(누르면 "복사됨"), "완료". 사용 중지 확인 "계정을 사용 중지할까요?"와 "<이름> · 로그인, API 토큰, 러너가 모두 막힙니다. 데이터는 남습니다.", 단추 "사용 중지". 목록을 읽지 못하면 "계정을 불러오지 못했습니다"(API 토큰의 "토큰을 불러오지 못했습니다"와 같은 꼴) |
 | 프로젝트 멤버 (0.3.0) | 묶음 "멤버", "내 실행 설정"과 옆의 "내 러너에만 적용됩니다", "공통"과 옆의 "소유자만 바꿀 수 있습니다". 역할 "소유자", "멤버". 단추 "멤버 추가", 칸 "아이디", 단추 "추가". 멤버 줄 ⋯ 의 "소유자 넘기기", "내보내기". 멤버의 "프로젝트 나가기". 확인 창: "<이름> 님을 내보낼까요?"와 "이 사람의 봇이 하던 실행은 취소되고, 이 사람과 그 봇이 담당인 이슈는 담당자 없음이 됩니다. 쓴 이슈와 댓글은 남습니다.", 단추 "내보내기" / "프로젝트에서 나갈까요?"와 "내 봇의 실행은 취소되고, 나와 내 봇이 담당인 이슈는 담당자 없음이 됩니다.", 단추 "나가기" / "<이름> 님에게 소유자를 넘길까요?"와 "공통 설정과 멤버 관리는 새 소유자만 할 수 있습니다.", 단추 "넘기기" |
 | 담당자 목록과 다른 멤버의 봇 (0.3.0) | 담당자 검색 목록의 묶음 "멤버", "내 봇". 나는 "(나)". 다른 멤버의 봇은 "sonnet · 민지". 시작이 허락되지 않은 봇 이슈는 "봇 주인이 시작해야 함", 봇 주인의 단추 "실행" |
 | 확인함의 사람 알림 (0.3.0) | 종류 이름 할당됨, 멘션, 프로젝트에 추가됨. 줄의 둘째 줄: "민지 님이 나에게 할당", "준호: <댓글 한 줄>", "민지 님이 프로젝트에 추가". 설정 > 알림의 "받을 알림" 묶음에 리뷰 요청, 질문, 실패, 할당됨, 멘션, 프로젝트에 추가됨 |
-| 거절 사유 (0.2.0, 0.3.0) | `login is already in use` → 이미 있는 아이디, `invalid login` → 아이디는 영문 소문자, 숫자, - 2~31자입니다, `password too short` → 비밀번호는 8자 이상입니다, `account not found` → 계정을 찾을 수 없습니다, `only the project owner can …` → 소유자만 할 수 있습니다, `only the bot's owner can …` → 봇 주인만 할 수 있습니다, `assignee must be a member or your bot` → 멤버나 내 봇에게만 할당할 수 있습니다, `already a member` → 이미 멤버입니다, `the owner cannot leave` → 소유자는 나갈 수 없습니다. 먼저 소유자를 넘기세요, `projects with members merge through GitHub` → 멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요, `label belongs to another project` → 다른 프로젝트의 라벨입니다. 프로젝트 키는 지금처럼 "이미 있는 키" |
+| 거절 사유 (0.2.0, 0.3.0) | `login is already in use` → 이미 있는 아이디, `invalid login` → 아이디는 영문 소문자, 숫자, - 2~31자입니다, `password too short` → 비밀번호는 8자 이상입니다, `account not found` → 계정을 찾을 수 없습니다, `only the project owner can …` → 소유자만 할 수 있습니다, `only the bot's owner can …` → 봇 주인만 할 수 있습니다, `assignee must be a member or your bot` → 멤버나 내 봇에게만 할당할 수 있습니다, `already a member` → 이미 멤버입니다, `the owner cannot leave` → 소유자는 나갈 수 없습니다. 먼저 소유자를 넘기세요, `projects with members merge through GitHub` → 멤버가 있는 프로젝트는 GitHub PR로만 머지합니다. 먼저 GitHub 저장소를 연결하세요, `label belongs to another project` → 다른 프로젝트의 라벨입니다, `wrong password` → 비밀번호가 맞지 않습니다, `link is invalid or expired` → 링크가 만료되었거나 이미 사용되었습니다., `too many attempts` → 로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요., `password too long`(72바이트 초과)과 `invalid name` → 값이 올바르지 않습니다. 프로젝트 키는 지금처럼 "이미 있는 키" |
 
 ## 11. 알림
 
@@ -1125,15 +1125,16 @@ Mac 앱이 나오기 전에는 Safari의 "Dock에 추가"와 launchd로 띄운 `
 - **옛 쿠키**: 0.1.0의 `mt_session`은 그 세션 행의 계정(첫 계정)의 쿠키로 받는다. 만료되거나 로그아웃하면 사라진다. 새로 내주는 쿠키는 늘 `mt_session_<id>`다.
 - **세션**: `sessions.account_id`로 계정을 찾는다(지금처럼 "사람 아무나"를 고르지 않는다). 사용 중지한 계정의 세션은 막는다.
 - **로그아웃**: `POST /api/logout`(밝힌 계정 하나). 그 계정의 세션과 쿠키만 끝낸다.
-- **내 정보**: `GET /api/me` → `{id, login, name, admin, inbox}`(`inbox`는 열린 확인함 항목 수). 다른 프로필의 숫자(§7.4)와 `mt profile list`의 아이디에 쓴다.
-- **아이디 정하기**: `POST /api/me/login {login, name}`. 아이디가 없는 계정만, 한 번만 된다. `actors` 행이 바뀌므로 변경 기록에 적는다.
+- **내 정보**: `GET /api/me` → `{id, login, name, admin, inbox}`(`inbox`는 열린 확인함 항목 수, 아이디를 정하지 않았으면 `login`은 `null`). 세션과 API 토큰 모두 받는다(봇과 실행 토큰이면 봇 주인의 계정). 다른 프로필의 숫자(§7.4)와 `mt profile list`의 아이디에 쓴다.
+- **아이디 정하기**: `POST /api/me/login {login, name}` → 200 내 정보. 아이디가 없는 계정만, 한 번만 된다(이미 정했으면 409). `actors` 행이 바뀌므로 변경 기록에 적는다.
 - **이름 바꾸기**: 요청 `account.update`(§7.3).
-- **비밀번호 바꾸기**: `POST /api/me/password {current, password}`. 바꾸면 그 계정의 다른 세션은 모두 끝난다(지금 세션은 남는다).
-- **초대**(관리자): `POST /api/accounts/invites` → `{id, url, expires_at}`(`url`은 `/join#<비밀값>`, 한 번만 응답에 있다). `DELETE /api/accounts/invites/{id}`로 취소한다. 받은 사람은 `POST /api/join/check {token}` → `{inviter}`(초대한 관리자의 표시 이름)를 보고 `POST /api/join {token, login, name, password}`로 계정을 만든다. 만들면 바로 그 계정의 세션 쿠키를 내준다. 계정, 두 봇, 설정, 링크의 `used_at`을 한 트랜잭션에서 쓴다(§6.3).
-- **비밀번호 재설정**(관리자): `POST /api/accounts/{id}/reset-link` → `{url, expires_at}`(`/reset#<비밀값>`). 같은 계정의 쓰지 않은 재설정 링크는 새로 만들면 취소된다. 받은 사람은 `POST /api/reset/check {token}` → `{login}`, `POST /api/reset {token, password}`. 바꾸면 그 계정의 모든 세션이 끝난다. 관리자 자신의 비밀번호를 잊으면 서버에서 `scripts/manage.sh password <아이디>`(§14).
-- **계정 목록**(관리자): `GET /api/accounts` → 계정마다 `{id, login, name, admin, disabled, created_at}`와 쓰지 않은 초대 `{id, created_at, expires_at}`. 다른 정보는 없다.
-- **사용 중지**(관리자): `POST /api/accounts/{id}/disable`, `POST /api/accounts/{id}/enable`. 사용 중지하면 로그인, 세션, API 토큰(MCP 포함), 러너 토큰, 그 계정의 봇의 실행 토큰이 모두 막히고 열려 있던 연결은 10초 안에 끊긴다. 데이터와 멤버 줄은 남는다. 러너가 끊기므로 그 봇의 실행은 대기 중에 머문다. 관리자는 자기를 사용 중지할 수 없다. 계정 삭제는 없다(§16).
+- **비밀번호 바꾸기**: `POST /api/me/password {current, password}` → 204. 지금 비밀번호가 틀리면 403 `wrong password`(시도 제한에 센다). 바꾸면 그 계정의 다른 세션은 모두 끝난다(지금 세션은 남는다).
+- **초대**(관리자): `POST /api/accounts/invites` → `{id, url, expires_at}`(`url`은 `/join#<비밀값>`, 한 번만 응답에 있다). `DELETE /api/accounts/invites/{id}`로 취소한다. 받은 사람은 `POST /api/join/check {token}` → `{inviter}`(초대한 관리자의 표시 이름)를 보고 `POST /api/join {token, login, name, password}`로 계정을 만든다. 만들면 201 내 정보와 그 계정의 세션 쿠키를 내준다. 쓸 수 없는 링크(쓴 것, 만료된 것, 취소한 것, 없는 것, 다른 종류의 링크)는 `/api/join*`, `/api/reset*` 모두 같은 404 `link is invalid or expired`다. 계정, 두 봇, 설정, 링크의 `used_at`을 한 트랜잭션에서 쓴다(§6.3).
+- **비밀번호 재설정**(관리자): `POST /api/accounts/{id}/reset-link` → `{url, expires_at}`(`/reset#<비밀값>`). 같은 계정의 쓰지 않은 재설정 링크는 새로 만들면 취소된다. 받은 사람은 `POST /api/reset/check {token}` → `{login}`, `POST /api/reset {token, password}` → 204. 사용 중지한 계정의 재설정 링크는 쓸 수 없는 링크와 같다. 바꾸면 그 계정의 모든 세션이 끝난다. 관리자 자신의 비밀번호를 잊으면 서버에서 `scripts/manage.sh password <아이디>`(§14).
+- **계정 목록**(관리자): `GET /api/accounts` → `{accounts, invites}`. 계정마다 `{id, login, name, admin, disabled, created_at}`, 쓰지 않았고 만료되지 않은 초대마다 `{id, created_at, expires_at}`. 다른 정보는 없다. 관리자의 요청은 관리자의 세션이나 관리자 자신의 API 토큰이어야 한다(봇·실행 토큰은 403).
+- **사용 중지**(관리자): `POST /api/accounts/{id}/disable`, `POST /api/accounts/{id}/enable`. 사용 중지하면 로그인, 세션, API 토큰(MCP 포함), 러너 토큰, 그 계정의 봇의 실행 토큰이 모두 막히고 열려 있던 연결은 10초 안에 끊긴다. 데이터와 멤버 줄은 남는다. 러너가 끊기므로 그 봇의 실행은 대기 중에 머문다. 관리자는 자기를 사용 중지할 수 없다(400). 계정 삭제는 없다(§16).
 - **링크의 비밀값**: 32바이트 난수, 서버에는 `MT_SESSION_KEY`로 만든 해시만 둔다(세션, 토큰과 같은 방식). 주소의 `#` 뒤에 두어 서버 로그와 Referer에 남지 않게 한다.
+- **봇과 러너의 주인**: 사용 중지와 "새 러너는 주인의 봇만 데려간다"를 위해 `actors.owner_id`, `runners.owner_id`는 MY-82(0.2.0)에서 먼저 생겼다(§6.4 2, 4단계의 칸과 채우기). 권한 검사는 MY-83이다.
 - **시도 제한**: 비밀번호를 확인하는 곳(로그인, OAuth 동의, 비밀번호 바꾸기)과 링크를 확인하는 곳(`/api/join*`, `/api/reset*`)이 같은 제한을 쓴다. 실패만 센다. 아이디마다 1분에 5회, 서버 전체에서 1분에 20회. 링크는 아이디가 없으므로 서버 전체만 센다. 프록시 뒤라 주소별로는 세지 않는다(지금과 같은 이유). 넘으면 429.
 - 웹 화면이 아닌 이 요청들(로그인, 로그아웃, `me`, 초대, 재설정, 계정 관리)은 지금의 `/api/login`처럼 `internal/auth`의 HTTP 핸들러이고, 쓰는 요청은 같은 출처만 받는다.
 
@@ -1217,7 +1218,7 @@ Mac 앱이 나오기 전에는 Safari의 "Dock에 추가"와 launchd로 띄운 `
 - 홈 서버에서 rootless podman과 systemd 사용자 유닛으로 돌린다. Tailscale HTTPS로 연다(PWA와 웹 푸시에 HTTPS가 필요하다).
 - 매일 한 번 `VACUUM INTO`로 `/data/backups`에 백업하고 7개를 남긴다.
 - 이미지는 `VERSION` 빌드 인자(`scripts/version.sh`의 값)를 받아 서버와 `mt`에 넣고 `org.opencontainers.image.version` 라벨을 단다. `make docker`와 `scripts/manage.sh build`가 넘기고, 인자 없이 빌드하면 `VERSION` 파일의 번호만 들어간다(라벨은 비어 있다).
-- 환경 변수: `MT_SESSION_KEY`, `MT_VAPID_PUBLIC`, `MT_VAPID_PRIVATE`, `MT_DATA_DIR`, `MT_ADDR`, `MT_PUBLIC_URL`(선택, §18.3), `MT_PASSWORD_HASH`(0.2.0부터는 첫 계정의 비밀번호가 DB에 없을 때만 읽는다).
+- 환경 변수: `MT_SESSION_KEY`, `MT_VAPID_PUBLIC`, `MT_VAPID_PRIVATE`, `MT_DATA_DIR`, `MT_ADDR`, `MT_PUBLIC_URL`(선택, §18.3), `MT_PASSWORD_HASH`(0.2.0부터는 첫 계정의 비밀번호가 DB에 없을 때만 읽는다. `compose.yaml`에서도 선택 값이다).
 
 **비밀번호** (0.2.0)
 

@@ -11,7 +11,7 @@ Go 1.26, Node 24, pnpm이 필요하다. Docker는 이미지 빌드에만 필요�
 make dev
 ```
 
-비밀번호 해시는 `stty -echo; ./bin/mt password-hash; stty echo`로 만들고 `MT_PASSWORD_HASH`에 설정한다. `MT_SESSION_KEY`에는 별도로 생성한 32바이트 이상의 비밀값을 설정한다.
+첫 계정의 비밀번호 해시는 `stty -echo; ./bin/mt password-hash; stty echo`로 만들고 `MT_PASSWORD_HASH`에 설정한다. 서버는 처음 뜰 때 이 해시를 DB로 옮기고 그 뒤로는 읽지 않는다(남아 있으면 경고만 한다). 비밀번호를 가진 계정이 없고 이 값도 없으면 서버는 시작하지 않는다. 첫 로그인은 아이디 칸을 비우고 비밀번호만 넣으며, 그다음 "아이디 정하기"가 뜬다. `MT_SESSION_KEY`에는 별도로 생성한 32바이트 이상의 비밀값을 설정한다.
 
 웹 푸시 키는 `./bin/mt vapid-keys`로 만들어 나온 두 줄(`MT_VAPID_PUBLIC`, `MT_VAPID_PRIVATE`)을 `.env`에 넣는다. 두 값이 없으면 푸시만 꺼지고 서버는 그대로 동작한다. 푸시 서비스에 알리는 연락처는 `MT_VAPID_SUBJECT`(`mailto:` 주소 또는 https 주소)로 바꿀 수 있다.
 
@@ -117,7 +117,7 @@ rootless podman과 `podman compose`, systemd 사용자 유닛으로 돌린다. �
 ```sh
 git clone <저장소> && cd my-ticket
 scripts/manage.sh build      # 서버에서 이미지를 빌드한다 (localhost/my-ticket:latest)
-scripts/manage.sh password   # 비밀번호를 표준 입력으로 받아 해시만 .env(0600)에 쓴다. 처음이면 MT_SESSION_KEY도 만든다
+scripts/manage.sh password   # 첫 계정의 비밀번호를 표준 입력으로 받아 해시만 .env(0600)에 쓴다. 처음이면 MT_SESSION_KEY도 만든다
 scripts/manage.sh install    # systemd 사용자 유닛 my-ticket.service를 만들고 켠다
 systemctl --user start my-ticket
 ```
@@ -126,11 +126,28 @@ systemctl --user start my-ticket
 
 | 명령 | 하는 일 |
 |---|---|
+| `scripts/manage.sh password <아이디>` | 돌고 있는 서버의 DB에서 그 계정의 비밀번호를 바꾸고 세션을 모두 끝낸다. 관리자가 자기 비밀번호를 잊었을 때 쓴다. 다른 계정은 설정 > 계정 관리의 비밀번호 재설정 링크로 한다 |
 | `scripts/manage.sh up` / `down` | 올리기, 내리기 (유닛이 부팅 때 `up`을 부른다) |
 | `scripts/manage.sh deploy` | `git pull --ff-only`, 이미지 빌드, 다시 띄우기 |
 | `scripts/manage.sh ps` / `logs [서비스]` | 상태와 로그 |
 | `scripts/manage.sh backup` | 지금 백업을 하나 만든다 |
 | `scripts/manage.sh restore <파일>` | app을 멈추고 백업 파일로 DB를 바꾼 뒤 다시 띄운다. 이전 DB는 `data/app/before-restore-<시각>/`에 남는다 |
+
+### 계정
+
+첫 계정이 관리자다. 서버가 처음 뜰 때 `.env`의 `MT_PASSWORD_HASH`가 첫 계정의 비밀번호가 되고, 그 뒤로는 DB에 있다. 첫 로그인은 아이디 칸을 비우고 비밀번호만 넣는다. 그다음 "아이디 정하기"에서 아이디(영문 소문자, 숫자, `-`로 2~31자)와 이름을 정하고, 그 뒤로는 아이디와 비밀번호로 로그인한다. `MT_PASSWORD_HASH`는 그 뒤 `.env`에서 지워도 된다.
+
+다른 계정은 관리자가 설정 > 계정 관리의 "초대 링크 만들기"로 만든 링크(7일, 한 번만)로 만든다. 링크는 만들 때 한 번만 보인다. 비밀번호를 잊은 계정에는 같은 화면에서 비밀번호 재설정 링크(1일, 한 번만)를 만들어 보낸다. 사용 중지한 계정은 로그인, API 토큰, 러너가 모두 막히고 데이터는 남는다.
+
+0.1.0에서 올릴 때는 지금처럼 `scripts/manage.sh deploy`만 하면 된다. 새 버전이 처음 뜰 때 마이그레이션이 지금의 사람을 첫 계정(관리자)으로 만들고, `MT_PASSWORD_HASH`를 그 비밀번호로 옮긴다. 브라우저의 로그인, API 토큰(MCP 포함), 러너 토큰은 그대로 동작한다. 되돌려야 하면 올리기 전에 `scripts/manage.sh backup`으로 백업을 하나 만들어 두고, 옛 이미지로 바꾼 뒤 `scripts/manage.sh restore <파일>`로 그 백업을 되살린다(새 버전의 DB를 옛 서버가 읽게 마이그레이션을 거꾸로 돌리지 않는다).
+
+### 다른 사람의 접속
+
+서버는 인터넷에 열지 않는다. 다른 사람(팀원, 또는 다른 Tailscale 계정을 쓰는 나)에게는 Tailscale의 기기 공유로 이 서버 기기 하나만 준다. Tailscale 관리 콘솔의 Machines에서 서버 기기의 Share로 공유 링크를 만들어 보낸다. 받은 사람은 이 기기의 HTTPS 주소로 my-ticket을 열고, 관리자가 따로 보낸 my-ticket 초대 링크로 계정을 만든다. 두 링크는 따로다.
+
+서버를 가진 사람은 DB 파일(`data/app/my-ticket.db`)과 백업으로 모든 계정의 이슈, 댓글, 실행 기록, 확인함, 봇의 지시문을 볼 수 있다. 비밀번호와 토큰은 해시만 있다. 회사 일을 남의 서버에 두어도 되는지는 그 회사의 규정을 따른다.
+
+0.2.0의 첫 단계(MY-82)에서는 계정마다 데이터를 나누지 않았다. 두 번째 계정이 로그인하면 첫 계정의 데이터가 보이므로, 계정별 소유와 동기화(MY-83, MY-84)가 들어가기 전에는 다른 사람을 초대하지 않는다.
 
 서버는 하루에 한 번 `VACUUM INTO`로 `data/app/backups/my-ticket-<UTC 시각>.db`를 만들고 최근 7개만 남긴다. 시작할 때 가장 최근 백업이 하루보다 오래됐으면 바로 하나 만든다. 백업 파일은 그대로 SQLite DB라서 새 데이터 폴더에 `my-ticket.db`라는 이름으로 두고 띄우면 그 시점의 데이터로 시작한다.
 

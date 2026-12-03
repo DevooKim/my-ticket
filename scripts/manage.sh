@@ -34,11 +34,9 @@ up() {
   compose up -d $(services)
 }
 
-# password reads the web password from stdin, stores only its bcrypt hash in .env,
-# and creates .env with a random session key on first use.
-password() {
-  podman image exists "${IMAGE}" || build
-  local secret hash
+# read_secret reads one line from stdin without echoing it on a terminal.
+read_secret() {
+  local secret
   if [[ -t 0 ]]; then
     printf 'Password: ' >&2
     stty -echo
@@ -51,6 +49,24 @@ password() {
     echo >&2
   fi
   [[ ${#secret} -ge 8 ]] || die "password must have at least 8 characters"
+  printf '%s' "${secret}"
+}
+
+# password without a login reads the first account's password for a new install, stores only
+# its bcrypt hash in .env and creates .env with a random session key on first use. The server
+# moves the hash into its database on the first start. With a login it changes that account's
+# password in the running server's database and ends its sessions (an admin who forgot theirs).
+password() {
+  local login="${1:-}" secret hash
+  if [[ -n "${login}" ]]; then
+    need_env
+    secret="$(read_secret)"
+    printf '%s\n' "${secret}" | compose exec -T app /usr/local/bin/my-ticket password "${login}"
+    unset secret
+    return
+  fi
+  podman image exists "${IMAGE}" || build
+  secret="$(read_secret)"
   hash="$(printf '%s\n' "${secret}" | podman run --rm -i --network none --entrypoint /usr/local/bin/mt "${IMAGE}" password-hash)"
   unset secret
   [[ "${hash}" == \$2* ]] || die "could not hash the password"
@@ -120,7 +136,7 @@ EOF
 
 case "${1:-}" in
   build) build ;;
-  password) password ;;
+  password) shift; password "${1:-}" ;;
   install) install_unit ;;
   up) up ;;
   down) need_env; compose down ;;
@@ -136,5 +152,5 @@ case "${1:-}" in
   logs) need_env; shift; compose logs -f --tail 200 "$@" ;;
   backup) backup ;;
   restore) shift; restore "${1:-}" ;;
-  *) die "usage: $0 {build|password|install|up|down|deploy|ps|logs [service...]|backup|restore <file>}" ;;
+  *) die "usage: $0 {build|password [login]|install|up|down|deploy|ps|logs [service...]|backup|restore <file>}" ;;
 esac
