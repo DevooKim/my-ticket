@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Settings } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { ActorName, Dot, StatusIcon } from './issue-ui'
+import { BotSwitch, NewBotButton, botRoleName } from './settings-bots'
 import { RunStateIcon, useNow } from './run-block'
 import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
 import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected } from './runs'
@@ -131,20 +132,23 @@ export function Bots() {
       {!queued.length && !blocked.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}
     </div>
     <div className="bots-col">
-      <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><Link to="/settings" hash="bots"><Settings /><span className="sr-only">봇 설정</span></Link></h2>
+      <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><NewBotButton variant="outline" /></h2>
       <div className="glass-panel bots-list">
-        {bots.length > 0 && <div className="bots-row bots-head" aria-hidden="true"><span /><span>봇</span><span>역할</span></div>}
+        {bots.length > 0 && <div className="bots-row bots-head" aria-hidden="true"><span /><div className="bots-link"><span>봇</span><span>역할</span><span /></div></div>}
         {sorted.map(bot => {
           const actor = actorMap.get(String(bot.actor_id))
           const run = running.find(item => item.bot_id === bot.actor_id)
           return <div key={String(bot.actor_id)} className="bots-row">
-            <span className="led" data-on={bot.enabled !== false || undefined} role="img" aria-label={bot.enabled === false ? '꺼짐' : '켜짐'} />
-            <div className="bots-id">
-              {actor && <ActorName actor={actor} badge />}
-              <span className="bots-spec truncate">{botSpec(bot)}</span>
-              {run && <RunMark run={run} issueStatus="in_progress" />}
-            </div>
-            <span className="text-muted-foreground">{bot.role === 'orchestrator' ? '오케스트레이터' : '워커'}</span>
+            <BotSwitch bot={bot} actor={actor} />
+            <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bots-link">
+              <div className="bots-id">
+                {actor && <ActorName actor={actor} badge />}
+                <span className="bots-spec">{botSpec(bot)}</span>
+                {run && <RunMark run={run} issueStatus="in_progress" />}
+              </div>
+              <span className="text-muted-foreground">{botRoleName(bot)}</span>
+              <ChevronRight className="text-faint" aria-hidden="true" />
+            </Link>
           </div>
         })}
         {!bots.length && <p className="p-4 text-muted-foreground">봇 없음</p>}

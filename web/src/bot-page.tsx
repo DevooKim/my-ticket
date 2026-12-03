@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
+import { Menu } from '@base-ui/react/menu'
+import { ChevronLeft, Copy, Ellipsis } from 'lucide-react'
+import { botCopy, botCreate, botPatch, botValues, trimmed, type BotValues } from './bot-values'
+import { Button } from './components/ui/button'
+import { Confirm } from './confirm'
+import { ChoiceField, showsEffort, useADEChoices } from './model-fields'
+import { adeName, adeNames, leftToAssigner, runnerADEs } from './runs'
+import { useAfterSheets } from './sheet-history'
+import { store, useRows } from './store/hooks'
+import { uuid7, type Row } from './store/model'
+import { markAppBack } from './transitions'
+
+// Where the list of bots is. Settings keep it under this hash until the settings areas get their own addresses.
+const list = { to: '/settings', hash: 'bots' } as const
+
+// The ADEs a runner reported; before any runner has connected the known names stand in so a bot can be prepared.
+function adeOptions(runners: readonly Row[], current: string | undefined): string[] {
+  const reported = new Set(runners.flatMap(runnerADEs))
+  const names = reported.size ? [...reported] : Object.keys(adeNames)
+  if (current && !names.includes(current)) names.push(current)
+  return names
+}
+
+const roles = [
+  ['worker', '워커', '맡은 이슈를 직접 작업합니다.'],
+  ['orchestrator', '오케스트레이터', '이슈를 하위 이슈로 나눠 다른 봇에 맡깁니다.'],
+] as const
+const scopes = [
+  ['commit', '커밋까지', '구현과 커밋까지 합니다. 나머지는 러너가 합니다.'],
+  ['deploy', '배포까지', '머지와 배포를 봇이 직접 합니다.'],
+] as const
+
+function Choose({ label, options, value, onChange }: {
+  label: string; options: readonly (readonly [string, string, string])[]; value: string; onChange: (value: string) => void
+}) {
+  return <div className="bot-choice">
+    <span>{label}</span>
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map(([id, text]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>{text}</button>)}
+    </div>
+    <p className="bot-hint">{options.find(([id]) => id === value)?.[2]}</p>
+  </div>
+}
+
+// What the person typed over the saved values. Fields left alone keep following the row, so a change made on another device shows up.
+function useDraft(saved: BotValues, onEdit?: () => void) {
+  const [draft, setDraft] = useState<Partial<BotValues>>({})
+  const merged = { ...saved, ...draft }
+  const choices = useADEChoices(merged.ade)
+  const values: BotValues = { ...merged, effort: showsEffort(choices, merged.model) ? merged.effort : '' }
+  return {
+    values,
+    set: (change: Partial<BotValues>) => { setDraft(previous => ({ ...previous, ...change })); onEdit?.() },
+    reset: () => setDraft({}),
+  }
+}
+
+function BotFields({ values, ades, set, nameRef, focus }: {
+  values: BotValues; ades: readonly string[]; set: (change: Partial<BotValues>) => void; nameRef?: React.Ref<HTMLInputElement>; focus?: boolean
+}) {
+  const choices = useADEChoices(values.ade)
+  return <>
+    <label>이름<input ref={nameRef} className="field font-mono" name="name" value={values.name} onChange={event => set({ name: event.target.value })} autoComplete="off" autoFocus={focus} required /></label>
+    <label>ADE<select className="field" name="ade" value={values.ade} onChange={event => set({ ade: event.target.value, model: '', effort: '' })}>
+      {ades.map(name => <option key={name} value={name}>{adeName(name)}</option>)}
+    </select></label>
+    <label>모델<ChoiceField kind="model" ade={values.ade} value={values.model} boxed empty={leftToAssigner} onChange={model => set({ model })} /></label>
+    {showsEffort(choices, values.model) && <label>Effort<ChoiceField kind="effort" ade={values.ade} model={values.model} value={values.effort} boxed empty={leftToAssigner} onChange={effort => set({ effort })} /></label>}
+    <Choose label="역할" options={roles} value={values.role} onChange={role => set({ role })} />
+    <Choose label="범위" options={scopes} value={values.scope} onChange={scope => set({ scope })} />
+    <label className="bot-form-wide">지시문<textarea className="field detail-text" name="instructions" rows={4} value={values.instructions} onChange={event => set({ instructions: event.target.value })} /></label>
+  </>
+}
+
+// Back to where the person came from (the bots tab or settings); a page opened by address goes to the list.
+function useBack() {
+  const router = useRouter()
+  const navigate = useNavigate()
+  return () => {
+    markAppBack()
+    if (router.history.canGoBack()) router.history.back()
+    else void navigate(list)
+  }
+}
+
+function Nav({ children }: { children?: React.ReactNode }) {
+  const back = useBack()
+  return <nav className="detail-nav">
+    <Link {...list} className="detail-back" onClick={event => { event.preventDefault(); back() }}><ChevronLeft />봇</Link>
+    {children}
+  </nav>
+}
+
+function MoreMenu({ botId }: { botId: string }) {
+  const navigate = useNavigate()
+  return <Menu.Root>
+    <Menu.Trigger render={<Button variant="ghost" size="icon" className="bot-more mobile-control" aria-label="더 보기" />}><Ellipsis /></Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Positioner align="end" sideOffset={8} collisionPadding={12} className="z-50">
+        <Menu.Popup className="solid-popup bg-popover menu-popup">
+          <Menu.Item className="menu-item" onClick={() => { void navigate({ to: '/settings/bots/new', search: { from: botId } }) }}><Copy />복제</Menu.Item>
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>
+}
+
+function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonly Row[] }) {
+  const botId = String(bot.actor_id)
+  const runners = useRows('runners')
+  const back = useBack()
+  const afterSheets = useAfterSheets()
+  const [error, setError] = useState<string>()
+  const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const stored = botValues(bot, String(actor.name))
+  const { values, set, reset } = useDraft(stored, () => { setSaved(false); setError(undefined) })
+  const patch = botPatch(stored, trimmed(values))
+  const dirty = Object.keys(patch).length > 0
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!dirty || busy) return
+    const name = values.name.trim()
+    if (actors.some(item => item.id !== botId && String(item.name).toLowerCase() === name.toLowerCase())) {
+      setError('이미 있는 이름')
+      return
+    }
+    setBusy(true)
+    const ok = await store.request('bot.update', { id: botId, patch })
+    setBusy(false)
+    if (ok) { reset(); setSaved(true) }
+  }
+  return <div className="settings-stack">
+    <Nav><MoreMenu botId={botId} /></Nav>
+    <form onSubmit={submit} className="glass-panel settings-section bot-form">
+      <div className="bot-form-wide bot-head">
+        <h2 className="font-mono">{String(actor.name)}</h2>
+        <p className="bot-hint">켜고 끄기는 봇 목록의 스위치로 합니다.</p>
+      </div>
+      <BotFields values={values} ades={adeOptions(runners, String(bot.ade))} set={set} />
+      {error && <p role="alert" className="bot-form-wide text-destructive">{error}</p>}
+      <div className="bot-form-wide bot-actions">
+        <Button type="submit" size="lg" className="mobile-control" disabled={!dirty || busy}>저장</Button>
+        {saved && !dirty && <span role="status" className="text-faint">저장됨</span>}
+      </div>
+    </form>
+    <section className="glass-panel settings-section">
+      <Confirm title="봇을 삭제할까요?" confirmLabel="삭제"
+        onConfirm={async () => {
+          // Leave before deleting, as the issue page does, so the removed bot never shows as missing.
+          await afterSheets()
+          back()
+          void store.request('bot.delete', { id: botId })
+        }}
+        trigger={<Button type="button" variant="destructive" size="lg" className="mobile-control justify-self-start">봇 삭제</Button>}>
+        <p className="text-muted-foreground"><span className="font-mono">{String(actor.name)}</span> · 이 봇의 실행은 취소됩니다</p>
+      </Confirm>
+    </section>
+  </div>
+}
+
+// The screen at /settings/bots/<id>.
+export function BotPage({ botId }: { botId: string }) {
+  const bots = useRows('bots')
+  const actors = useRows('actors')
+  const bot = bots.find(item => item.actor_id === botId)
+  const actor = actors.find(item => item.id === botId)
+  if (!bot || !actor) return <div className="settings-stack"><Nav /><p className="text-muted-foreground">대상을 찾을 수 없습니다</p></div>
+  return <EditBot key={botId} bot={bot} actor={actor} actors={actors} />
+}
+
+// The screen at /settings/bots/new, empty or filled from the bot named by `from`.
+export function NewBotPage({ from }: { from?: string }) {
+  const bots = useRows('bots')
+  const actors = useRows('actors')
+  const runners = useRows('runners')
+  const navigate = useNavigate()
+  const nameRef = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const source = bots.find(item => item.actor_id === from)
+  const sourceName = String(actors.find(item => item.id === from)?.name ?? '')
+  const ades = adeOptions(runners, source ? String(source.ade) : undefined)
+  const initial: BotValues = source ? botCopy(source, sourceName, actors.map(item => String(item.name)))
+    : { name: '', ade: ades[0] ?? '', model: '', effort: '', role: 'worker', scope: 'commit', instructions: '' }
+  const { values, set } = useDraft(initial, () => setError(undefined))
+  // The copy's name is a guess, so it starts selected and typing replaces it.
+  useEffect(() => { if (from) nameRef.current?.select() }, [from])
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = values.name.trim()
+    if (!name || busy) return
+    if (actors.some(item => String(item.name).toLowerCase() === name.toLowerCase())) {
+      setError('이미 있는 이름')
+      return
+    }
+    setBusy(true)
+    const id = uuid7()
+    const ok = await store.request('bot.create', botCreate(id, values))
+    setBusy(false)
+    if (ok) void navigate({ to: '/settings/bots/$botId', params: { botId: id }, replace: true })
+  }
+  return <div className="settings-stack">
+    <Nav />
+    <form onSubmit={submit} className="glass-panel settings-section bot-form">
+      <h2 className="bot-form-wide">새 봇</h2>
+      <BotFields values={values} ades={ades} set={set} nameRef={nameRef} focus />
+      {error && <p role="alert" className="bot-form-wide text-destructive">{error}</p>}
+      <div className="bot-form-wide bot-actions">
+        <Button type="submit" size="lg" className="mobile-control" disabled={busy}>봇 만들기</Button>
+      </div>
+    </form>
+  </div>
+}

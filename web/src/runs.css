@@ -51,7 +51,7 @@
 .bots-col { display: grid; align-content: start; gap: 12px; min-width: 0; }
 .bots-label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; line-height: 16px; font-weight: 400; color: var(--faint); }
 .bots-label:not(:first-child) { margin-top: 8px; }
-.bots-label a { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--muted-foreground); }
+.bots-label [data-slot="button"] { margin-left: auto; color: var(--foreground); }
 .bots-away { grid-column: 1 / -1; padding: 8px 12px; border-radius: 10px; color: var(--status-ask); background: var(--muted); }
 .bot-card { display: grid; gap: 8px; padding: 16px; border-radius: var(--radius); min-width: 0; }
 .bot-card-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -61,11 +61,12 @@
 .bot-kids { display: grid; margin: 4px 0 0 7px; padding-left: 16px; border-left: 1px solid var(--hair); }
 .bot-kids a { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 13px; line-height: 16px; }
 .bots-list { overflow: clip; border-radius: var(--radius); }
-.bots-row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; }
+.bots-row { min-height: 52px; padding: 8px 16px; }
 .bots-row + .bots-row { border-top: 1px solid var(--hair); }
-.bots-spec { color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
+.bots-link { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: 12px; min-width: 0; min-height: 36px; }
+.bots-spec { color: var(--muted-foreground); font-size: 13px; line-height: 16px; overflow-wrap: anywhere; }
 .bots-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
-.bots-id .actor-tag { flex: none; }
+.bots-id .actor-tag { flex: none; white-space: normal; overflow-wrap: anywhere; }
 .bots-row .run-mark { margin: 0 0 0 auto; font-size: 13px; }
 
 @media (width < 1024px) {
@@ -81,18 +82,33 @@
 
 /* Settings: bots, runners, tokens */
 .settings-section h3 { font-size: 14px; line-height: 20px; font-weight: 500; }
-.bot-item + .bot-item { border-top: 1px solid var(--hair); }
-.bot-item-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 0; text-align: left; }
-.bot-item-head[aria-expanded="true"] .run-chevron { transform: rotate(90deg); }
-.bot-item-head > * { flex: none; }
-.bot-item-head > .bots-spec { flex: 1 1 0; min-width: 0; }
-.bot-item-head > :last-child { white-space: nowrap; }
-.bot-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0 16px; }
-.bot-form label:has(.field) { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted-foreground); }
+.bot-title { display: flex; align-items: center; gap: 12px; }
+.bot-title h2 { flex: 1; }
+.bot-list { display: grid; }
+.bot-line, .bots-row { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.bot-line + .bot-line { border-top: 1px solid var(--hair); }
+/* The switch cell is as high as the row's one-line height; the touch area grows past it without moving anything. */
+.bot-toggle { position: relative; display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; }
+@media (pointer: coarse) { .bot-toggle::after { content: ""; position: absolute; inset: -4px; } }
+.bot-link { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; grid-template-areas: "name role go" "spec spec go"; align-items: center; gap: 2px 12px; min-height: 52px; padding: 8px 0; min-width: 0; }
+.bot-link .actor-tag { grid-area: name; white-space: normal; overflow-wrap: anywhere; }
+.bot-role { grid-area: role; text-align: right; }
+.bot-link .bots-spec { grid-area: spec; overflow-wrap: anywhere; }
+.bot-go { grid-area: go; color: var(--faint); }
+.bot-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.bot-form label:has(.field), .bot-choice { display: grid; gap: 4px; min-width: 0; align-content: start; font-size: 13px; color: var(--muted-foreground); }
 .bot-form .field { color: var(--foreground); font-size: 14px; width: 100%; }
 .bot-form textarea.field { height: auto; padding: 8px 12px; line-height: 20px; resize: vertical; }
 .bot-form-wide { grid-column: 1 / -1; }
-.bot-form-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.bot-head { display: grid; gap: 2px; }
+.bot-choice .segmented { justify-self: start; }
+.bot-choice .bot-hint { min-height: 16px; }
+.bot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.bot-more { margin-left: auto; }
+.menu-popup { min-width: 160px; padding: 4px; border-radius: var(--radius-control); }
+.menu-item { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-radius: 8px; cursor: pointer; }
+.menu-item svg { width: 16px; height: 16px; flex: none; stroke-width: 1.5; }
+.menu-item[data-highlighted] { background: var(--glass-state); }
 .check-label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
 .check-label input { width: 16px; height: 16px; accent-color: var(--primary); }
 .settings-row { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 4px 0; }
@@ -122,7 +138,8 @@
 .timeline > li { min-width: 0; }
 .detail-main { grid-template-columns: minmax(0, 1fr); }
 
-.bots-head { min-height: 32px; color: var(--faint); font-size: 13px; line-height: 16px; }
+.bots-head { min-height: 32px; padding-block: 4px; color: var(--faint); font-size: 13px; line-height: 16px; }
+.bots-head .bots-link { min-height: 16px; }
 .run-notice { padding: 12px 16px; border-top: 1px solid var(--hair); }
 .run-feedback { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; padding: 8px 16px 12px 44px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-feedback > span { color: var(--muted-foreground); }

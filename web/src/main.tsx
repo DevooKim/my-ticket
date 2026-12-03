@@ -6,6 +6,7 @@ import './runs.css'
 import { store, useRows } from './store/hooks'
 import { App } from './app'
 import { Bots } from './bots'
+import { BotPage, NewBotPage } from './bot-page'
 import { Inbox, NoticeList } from './inbox'
 import { IssuesLayout } from './issues-layout'
 import { Projects, ProjectView } from './projects'
@@ -32,7 +33,12 @@ const botsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/bots', 
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings })
 const projectSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$projectId', component: () => <Settings projectId={projectSettingsRoute.useParams().projectId} /> })
-const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
+const newBotRoute = createRoute({
+  getParentRoute: () => rootRoute, path: '/settings/bots/new', component: () => <NewBotPage from={newBotRoute.useSearch().from} />,
+  validateSearch: (search: Record<string, unknown>): { from?: string } => typeof search.from === 'string' ? { from: search.from } : {},
+})
+const botSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/bots/$botId', component: () => <BotPage botId={botSettingsRoute.useParams().botId} /> })
+const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsRoute, projectSettingsRoute, newBotRoute, botSettingsRoute]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {
