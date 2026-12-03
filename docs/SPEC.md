@@ -4,21 +4,22 @@
 
 - 출발점: Linear MY-21 "티켓 관리 서비스 개발"
 - 컨셉 검토 1차와 봇 2차 확인: 2026-12-02 확정 (§2)
-- 상태: 기획과 화면 목업 완료, 구현 전
+- 확장 기획(계정, 프로필, 프로젝트 멤버): 2026-12-03 확정 (§2.6). 0.2.0과 0.3.0에 나눠 넣는다(§19.4)
+- 상태: 0.1.0 출시. 확장 기획 구현 전
 
 ## 1. 제품
 
-**던지면 봇이 하고, 나는 확인만 하는 개인용 티켓 보드.**
+**던지면 봇이 하고, 나는 확인만 하는 티켓 보드. 혼자 쓰거나 몇 명이 같이 쓴다.**
 
-Jira, Linear, Plane 같은 티켓 관리를 혼자 쓰는 용도로 만든다. 다른 트래커와 다른 점은 봇이 담당자라는 것이다. 이슈에 봇을 할당하면 내 Mac의 실행 도구에서 에이전트가 구현하고, 나는 결과를 확인함에서 승인한다.
+Jira, Linear, Plane 같은 티켓 관리를 혼자 쓰거나 몇 명이 같이 쓰는 용도로 만든다. 다른 트래커와 다른 점은 봇이 담당자라는 것이다. 이슈에 봇을 할당하면 봇 주인의 Mac에서 실행 도구가 에이전트를 띄워 구현하고, 봇 주인이 결과를 확인함에서 승인한다.
 
 세 기둥:
 
 1. **손에 붙는 트래커.** 데이터를 기기에 두고 읽어서 화면이 바로 뜬다. 폰에서도 앱처럼 조작한다.
-2. **봇이 담당자.** 봇은 ADE(에이전트 도구)와 모델, 역할을 묶어 이름 붙인 틀이다. 맡길 때마다 이 틀로 에이전트를 띄운다. 오케스트레이터 봇은 일을 하위 이슈로 나눠 다른 봇에 맡긴다.
-3. **내 서버.** 홈 서버에서 컨테이너 하나로 돌린다. 데이터는 `/data` 한곳에 있다.
+2. **봇이 담당자.** 봇은 ADE(에이전트 도구)와 모델, 역할을 묶어 이름 붙인 틀이다. 맡길 때마다 이 틀로 에이전트를 띄운다. 오케스트레이터 봇은 일을 하위 이슈로 나눠 다른 봇에 맡긴다. 봇은 계정마다 따로이고 주인만 쓴다.
+3. **내 서버.** 홈 서버에서 컨테이너 하나로 돌린다. 데이터는 `/data` 한곳에 있다. 같이 쓰는 사람은 이 서버에 계정을 받는다. 업무용과 개인용처럼 계정을 여럿 두고 프로필로 바꿔 가며 쓴다.
 
-하지 않는 것: 여러 사용자, 팀, 권한, 외부 공개, 과금.
+하지 않는 것: 공개 가입, SSO, 이메일 발송, 조직이나 팀 단위의 권한, 외부 공개, 과금. 같이 쓰는 단위는 프로젝트 멤버 하나뿐이다(§2.6).
 
 ## 2. 확정 결정
 
@@ -100,6 +101,36 @@ Jira, Linear, Plane 같은 티켓 관리를 혼자 쓰는 용도로 만든다. �
 | 프로젝트 | 프로젝트가 눈에 잘 들어와야 한다. 프로젝트 단위로 보는 화면을 둔다 (§10.2) |
 | GitHub | GitHub와 연동한다 (§8.8, 마일스톤 M2b) |
 
+### 2.6 확장 기획 (사용자 답, 2026-12-03)
+
+사용자의 요청(MY-79, MY-80):
+
+> 1. 멀티 프로필? 개념 추가. 업무용 개인용 처럼 구분할 수 있는 구조. 서로 다른 계정을 사용함
+> 2. 팀 기능 추가. 특정 프로젝트에 여러명이 참여할 수 있는 구조. 봇은 각자 개인의 봇만 사용할 수 있음
+
+| 항목 | 결정 | 절 |
+|---|---|---|
+| "서로 다른 계정" | my-ticket 로그인 계정도, 봇이 쓰는 Claude·Codex·GitHub 계정도 프로필마다 다르다 | §3, §8.4 |
+| 프로필을 나누는 방식 | **프로필마다 계정을 따로 둔다.** 워크스페이스는 두지 않는다 | §3, §6.1 |
+| 서버 | 프로필은 "서버 주소 + 계정"이다. 서버가 달라도 된다(`mt`, Mac 앱). 웹은 서버마다 주소가 다르므로 같은 서버의 계정끼리 전환한다 | §3, §7.4, §8.7 |
+| 웹 전환 | 탭마다 따로. 새 탭은 마지막에 쓴 프로필 | §7.4, §10.4 |
+| 확인함과 알림 | 프로필마다 따로. 다른 프로필은 숫자만. 푸시는 프로필 이름을 붙여 모두 온다 | §10.2, §11 |
+| 러너와 ADE 계정 | 프로필마다 러너를 따로 띄우고, 러너마다 ADE 계정 환경을 정한다 | §8.4 |
+| 로그인 | 아이디와 비밀번호. 메일을 쓰지 않는다 | §6.2, §13.1 |
+| 팀원 접속 | Tailscale 기기 공유. 인터넷에 열지 않는다(문서로 안내) | §14 |
+| 프로젝트 역할 | 소유자와 멤버 | §6.2, §13.3 |
+| 팀이라는 묶음 | 두지 않는다. 프로젝트마다 멤버를 추가한다 | §16 |
+| 라벨 | 프로젝트마다 따로. 지금의 라벨은 쓰고 있는 프로젝트로 복사 | §6.1, §6.4 |
+| 다른 멤버가 내 봇이 담당인 이슈를 '할 일'로 옮기면 | 실행하지 않는다. 봇 주인이 옮기거나 재실행해야 시작한다 | §8.2 |
+| 다른 멤버의 봇 실행에서 보이는 것 | 상태, 요약, PR 링크. 실행 기록과 터미널은 봇 주인만 | §7.6 |
+| 멤버가 둘 이상인 프로젝트의 머지 | GitHub PR로만 | §8.8 |
+| 사람에게 가는 알림 | 할당됨, 멘션, 프로젝트에 추가됨 | §11 |
+| 순서 | 계정과 프로필(0.2.0) 먼저, 그다음 팀(0.3.0) | §15, §19.4 |
+| Mac 앱 | 뒤로. 그동안 프로필 하나로 동작한다 | §12 |
+| 사용자 메모 | "데스크톱에서 왼쪽 아래에 프로필 전환 UI 추가": 데스크톱의 프로필 전환은 **사이드바 왼쪽 아래**에 둔다(시안은 맨 위였다). 폰은 머리줄 | §10.3, §10.4 |
+
+화면 시안은 예시다. 시안과 이 문서가 다르면 이 문서를 따른다.
+
 ## 3. 용어
 
 | 말 | 뜻 |
@@ -107,14 +138,21 @@ Jira, Linear, Plane 같은 티켓 관리를 혼자 쓰는 용도로 만든다. �
 | 이슈 | 일 하나. 번호는 `LIB-22`처럼 프로젝트 키와 숫자 |
 | 프로젝트 | 이슈를 묶는 단위. 저장소 하나에 연결한다 |
 | ADE | 에이전트 도구. Claude Code(`claude`), pi(`pi`), Antigravity(`agy`), Codex(`codex`) |
-| 봇 | 러너, ADE, 모델, effort, 역할, 범위, 지시문을 묶어 이름 붙인 틀. 사람과 똑같이 이슈에 할당한다. 맡길 때마다 이 틀로 에이전트 하나를 띄운다. 봇은 러너 하나에 속하고 그 러너에서만 실행된다. 봇을 고르는 것이 곧 기기를 고르는 것이다. 이름은 전체에서 하나뿐이라 같은 ADE의 봇을 러너마다 두려면 이름을 다르게 짓는다(`claude-opus`, `server-opus`) |
+| 봇 | 러너, ADE, 모델, effort, 역할, 범위, 지시문을 묶어 이름 붙인 틀. 사람과 똑같이 이슈에 할당한다. 맡길 때마다 이 틀로 에이전트 하나를 띄운다. 봇은 계정의 것이다(봇 주인). 봇은 주인의 러너 하나에 속하고 그 러너에서만 실행된다. 봇을 고르는 것이 곧 기기를 고르는 것이다. 이름은 주인 안에서 하나뿐이라 같은 ADE의 봇을 러너마다 두려면 이름을 다르게 짓는다(`claude-opus`, `server-opus`). 다른 계정은 같은 이름의 봇을 가질 수 있다 |
 | 실행 도구 | 에이전트의 터미널을 띄우고 살려 두는 도구. Herdr부터 시작한다 |
 | 실행 | 봇이 이슈 하나를 맡아 일한 한 번의 시도. 이슈 하나에 여러 번 있을 수 있다 |
 | 실행 기록 | 실행 중에 남는 줄. 종류는 생각, 실행, 질문, 답, 결과, 오류 |
-| 러너 | 봇이 일하는 기기에서 도는 작은 프로그램. 서버에서 일을 받아 실행 도구를 부른다. 기기마다 하나이고 여럿 둘 수 있다 |
+| 러너 | 봇이 일하는 기기에서 도는 작은 프로그램. 서버에서 일을 받아 실행 도구를 부른다. 러너도 계정의 것이다(주인). 계정은 기기마다 러너를 하나씩 두고, 한 기기에서 프로필마다 러너를 따로 띄울 수 있다(§8.4) |
 | 어댑터 | 러너가 실행 도구를 부르는 부분. 실행 도구마다 하나씩 둔다 |
-| 확인함 | 내가 봐야 할 것만 모이는 화면. 리뷰 요청, 질문, 실패 |
-| 완료 단계 | 봇이 끝냈다고 한 뒤 어디까지 자동으로 갈지. 프로젝트 설정 |
+| 확인함 | 내가 봐야 할 것만 모이는 화면. 계정마다 있다. 내 봇의 리뷰 요청, 질문, 실패와 사람에게 가는 알림(할당됨, 멘션, 프로젝트에 추가됨, 0.3.0) |
+| 완료 단계 | 봇이 끝냈다고 한 뒤 어디까지 자동으로 갈지. 0.2.0은 프로젝트 설정, 0.3.0부터 멤버마다의 실행 설정(§8.6) |
+| 계정 | 아이디와 비밀번호로 로그인하는 사람 하나. `actors`의 `human` 행과 `accounts` 행이다. 프로젝트, 봇, 러너, 확인함, 설정, 토큰을 가진다 |
+| 관리자 | 서버의 계정을 관리하는 계정. 첫 계정이 관리자이고 하나뿐이다. 관리자도 다른 계정의 데이터는 볼 수 없다 |
+| 프로필 | 기기에 저장한 "서버 주소 + 계정". 기기에서 이름(업무용, 개인용)과 색을 붙인다. 서버는 프로필을 모른다 |
+| 소유자 | 프로젝트를 만든 계정. 넘길 수 있다(0.3.0) |
+| 멤버 | 프로젝트에 참여하는 계정. 소유자도 멤버 표에 있다 |
+| 봇 주인 | 봇을 가진 계정. 그 봇의 러너도 같은 계정의 것이다 |
+| 실행 설정 | 멤버마다 프로젝트에 정하는 값: 완료 시, 테스트 명령, 배포 명령, 머지 후 push(0.3.0). 저장소 경로는 러너마다 이미 따로다 |
 
 ## 4. 기술 스택
 
@@ -181,42 +219,89 @@ my-ticket/
 
 ### 6.1 표
 
+칸 뒤의 (0.2.0), (0.3.0)은 그 버전에 생기는 칸이다. "누구에게"는 동기화로 그 행을 받는 계정이다(§7.6).
+
 | 표 | 주요 칸 | 동기화 |
 |---|---|---|
-| `actors` | id, kind(`human`\|`bot`), name | 예 |
-| `bots` | actor_id, runner_id(봇이 도는 러너, §8.4), ade, model, effort, role(`worker`\|`orchestrator`), scope(`commit`\|`deploy`), instructions, enabled | 예 |
-| `projects` | id, name, key, color, default_branch, finish(`review`\|`merge`\|`deploy`), test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`), next_number, archived_at | 예 |
-| `project_repos` | project_id, runner_id, path, trust_request(답을 기다리는 신뢰 등록 요청), trust(러너가 알려 준 ADE별 결과 JSON), trust_at | 예 |
-| `issues` | id, project_id, number, title, description, status, priority, assignee_id, assign_model, assign_effort, reviewer_id, parent_id, created_by, completed_at | 예 |
-| `labels`, `issue_labels` | name, color / issue_id, label_id | 예 |
+| `actors` | id, kind(`human`\|`bot`), name(표시 이름), login(사람의 아이디. 봇은 비어 있다, 0.2.0), owner_id(봇의 주인 계정. 사람은 비어 있다, 0.2.0) | 예 |
+| `accounts` (0.2.0) | actor_id(사람), password_hash(bcrypt), admin, disabled_at(사용 중지), resync_seq(이 계정이 다시 받아야 하는 순번, §7.7), created_at | 아니오. 비밀번호 해시가 있어 변경 기록에 남기지 않는다 |
+| `account_links` (0.2.0) | id, kind(`invite`\|`reset`), hash(링크 비밀값의 해시), account_id(재설정할 계정. 초대는 쓰인 뒤 만든 계정), created_by(관리자), created_at, expires_at, used_at, deleted_at(취소) | 아니오 |
+| `bots` | actor_id, runner_id(봇이 도는 러너, §8.4. 주인의 러너), ade, model, effort, role(`worker`\|`orchestrator`), scope(`commit`\|`deploy`), instructions, enabled | 예 (주인만) |
+| `projects` | id, name, key, color, default_branch, finish(`review`\|`merge`\|`deploy`), test_cmd, deploy_cmd, push_after_merge, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`), next_number, archived_at, owner_id(소유자, 0.2.0). finish, test_cmd, deploy_cmd, push_after_merge는 0.3.0에서 `run_settings`로 옮기고 이 표에서 지운다 | 예 |
+| `project_members` (0.2.0) | id, project_id, actor_id(계정), role(`owner`\|`member`), created_at, deleted_at. (project_id, actor_id)는 하나뿐이다. 내보냈다가 다시 넣으면 같은 행을 살린다 | 예 |
+| `run_settings` (0.3.0) | id, project_id, account_id, finish, test_cmd, deploy_cmd, push_after_merge. (project_id, account_id)는 하나뿐이다. 행이 없으면 기본값(`review`, 명령 없음, push 안 함) | 예 (그 계정만) |
+| `project_repos` | project_id, runner_id, path, trust_request(답을 기다리는 신뢰 등록 요청), trust(러너가 알려 준 ADE별 결과 JSON), trust_at | 예 (러너 주인만) |
+| `issues` | id, project_id, number, title, description, status, priority, assignee_id, assign_model, assign_effort, reviewer_id, parent_id, created_by, completed_at, run_by(실행을 허락한 계정, §8.2, 0.3.0) | 예 |
+| `labels`, `issue_labels` | project_id(0.2.0), name, color / issue_id, label_id | 예 |
 | `relations` | id, issue_id, other_id, type(`blocks`\|`related`) | 예 |
 | `comments` | id, issue_id, author_id, body, edited_at | 예 |
 | `attachments` | id, issue_id, comment_id, filename, mime, size, width, height | 예 (파일은 따로 받는다) |
 | `activities` | id, issue_id, actor_id, type, from_value, to_value | 예 |
-| `runs` | id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, feedback(이 시도를 만든 수정 요청 의견), started_at, ended_at | 예 |
-| `run_events` | id, run_id, n, type, body | 아니오 (실행을 열 때 받는다) |
-| `notices` | id, type(`review`\|`question`\|`failed`), issue_id, run_id, body(요약, 질문, 실패 이유), in_terminal(터미널 창의 질문이라 터미널에서만 답할 수 있음), created_at, read_at, resolved_at | 예 |
-| `runners` | id, name, tool, ades, models(ADE별로 쓸 수 있는 모델과 effort, JSON), models_at(감지한 시각), version, last_seen_at | 예 (토큰 제외) |
-| `settings` | key, value | 예 |
-| `api_tokens`, `sessions` | 해시만 저장 | 아니오 |
-| `push_subscriptions` | id, hash(endpoint의 SHA-256), endpoint, p256dh, auth, created_at. 푸시를 보내려면 endpoint와 키가 있어야 하므로 그대로 저장한다. 동기화하지 않고 API 응답에도 싣지 않는다. 만료되면 지운다 | 아니오 |
-| `changes`, `mutations` | §7 | 아니오 |
+| `runs` | id, issue_id, bot_id, runner_id, attempt, state, tool, ade, model, effort, branch, base_branch, terminal, pr_number, pr_url, pr_state, checks, summary, error, feedback(이 시도를 만든 수정 요청 의견), started_at, ended_at | 예 (봇 주인이 아니면 칸을 줄여서, §7.6) |
+| `run_events` | id, run_id, n, type, body | 아니오 (실행을 열 때 받는다. 봇 주인만) |
+| `notices` | id, type(`review`\|`question`\|`failed`, 0.3.0부터 `assigned`\|`mention`\|`added`), issue_id, run_id, body(요약, 질문, 실패 이유, 멘션한 댓글), in_terminal(터미널 창의 질문이라 터미널에서만 답할 수 있음), created_at, read_at, resolved_at, account_id(받는 계정, 0.2.0), actor_id(알림을 만든 사람, 0.3.0), project_id(0.3.0. `added`는 이슈가 없어 issue_id가 비고 이 칸만 있다) | 예 (받는 계정만) |
+| `runners` | id, name, tool, ades, models(ADE별로 쓸 수 있는 모델과 effort, JSON), models_at(감지한 시각), version, last_seen_at, owner_id(주인 계정, 0.2.0) | 예 (토큰 제외, 주인만) |
+| `settings` | id(0.2.0), account_id(0.2.0), key, value. (account_id, key)는 하나뿐이다 | 예 (그 계정만) |
+| `api_tokens`, `sessions` | 해시만 저장. `api_tokens.actor_id`는 그 토큰으로 행동하는 사람이나 봇이다(봇이면 그 주인의 계정 범위). `sessions.account_id`(0.2.0) | 아니오 |
+| `push_subscriptions` | id, hash(endpoint의 SHA-256), endpoint, p256dh, auth, created_at, account_id(0.2.0). 푸시를 보내려면 endpoint와 키가 있어야 하므로 그대로 저장한다. 동기화하지 않고 API 응답에도 싣지 않는다. 만료되면 지운다. 브라우저 하나는 구독(endpoint)이 하나뿐이라 그 브라우저에 로그인한 계정마다 같은 endpoint로 한 줄씩 둔다. 0.2.0부터 (account_id, hash)가 하나뿐이다 | 아니오 |
+| `changes`, `mutations` | §7. `changes`에 범위 칸 project_id, account_id(0.2.0) | 아니오 |
+
+동기화하는 표의 행은 `id` 하나로 찾는다. 변경 기록(§7.1)이 표와 `id`로 행을 다시 읽기 때문이다. 그래서 `settings`는 0.2.0에서 `id`를 받는다(웹도 `key` 대신 `id`로 행을 둔다). `bots`는 지금처럼 `actor_id`로 찾는다.
+
+비밀번호 해시와 링크의 해시는 동기화하는 표에 두지 않는다. 변경 기록은 행 전체를 담고 지우지 않기 때문이다(§7.1).
 
 ### 6.2 고정 값
 
 - **상태** (바꿀 수 없다): `backlog` 백로그, `todo` 할 일, `in_progress` 진행 중, `in_review` 확인 필요, `done` 완료, `canceled` 취소.
 - **우선순위**: 0 없음, 1 긴급, 2 높음, 3 보통, 4 낮음.
 - **이슈 번호**: 서버가 프로젝트의 `next_number`로 매긴다. 오프라인에서 만든 이슈는 서버에 닿을 때까지 번호가 없고 화면에는 `LIB-…`로 보인다.
-- **프로젝트 키**: 영문 대문자 2~5자, 겹치면 안 된다.
+- **프로젝트 키**: 영문 대문자 2~5자. 서버 전체에서 하나뿐이다(계정이 달라도 겹치면 안 된다). 다른 계정이 쓰는 키도 "이미 있는 키"로 거절한다. 키가 있는지는 드러나지만 어느 계정의 것인지는 드러나지 않는다(§13.4).
 - **봇의 모델과 effort**: 값이 있으면 고정이고, 비어 있으면 자율이다. 자율인 봇은 할당할 때 `assign_model`, `assign_effort`로 고른다. 고정인 봇에는 이 값을 줄 수 없다.
 - **봇의 범위**: `commit`은 구현과 커밋까지, `deploy`는 테스트, 합치기, 배포까지 봇이 직접 한다(§8.6).
-- **담당자와 확인자**: 둘 다 `actors`를 가리킨다. 확인자의 기본값은 나다. 봇이 만든 하위 이슈의 확인자는 그 봇이다.
+- **담당자와 확인자**: 둘 다 `actors`를 가리킨다. 확인자의 기본값은 이슈를 만든 계정이다(봇이 만든 최상위 이슈는 그 봇의 주인). 봇이 만든 하위 이슈의 확인자는 그 봇이다. 0.3.0부터 담당자가 봇이면 서버가 확인자를 그 봇의 주인으로 정하고, 담당이 봇인 동안에는 확인자를 바꿀 수 없다(확인자가 봇인 하위 이슈는 그대로 그 봇). 확인자는 프로젝트 멤버이거나 멤버의 봇이어야 한다.
+- **아이디**(`actors.login`): 영문 소문자, 숫자, `-`로 2~31자(`^[a-z0-9-]{2,31}$`). 서버 전체에서 하나뿐이다(사용 중지한 계정의 아이디도 다시 쓸 수 없다). 정한 뒤 바꾸지 않는다. 멘션(`@아이디`), 멤버 추가, `mt`와 MCP의 담당자 지정에 쓴다.
+- **표시 이름**(`actors.name`): 사람은 1~40자이고 언제든 바꾼다. 봇은 지금처럼 봇 이름이다.
+- **비밀번호**: 8자 이상, 72바이트 이하(bcrypt의 한계). 서버는 bcrypt 해시만 둔다.
+- **관리자**: 첫 계정 하나(`accounts.admin`). 넘기지 않는다. 관리자는 자기를 사용 중지할 수 없다.
+- **프로젝트 역할**: `owner` 소유자, `member` 멤버. 프로젝트마다 소유자는 하나이고 `projects.owner_id`와 멤버 표의 `owner` 줄은 늘 같은 계정이다. 0.2.0에서는 멤버가 소유자 한 줄뿐이다.
+- **봇 이름**: 주인 안에서 하나뿐이다. `mt`와 MCP에서 봇을 이름으로 가리키면 요청한 계정의 봇 가운데서 찾는다.
+- **링크의 수명**: 초대 링크는 7일, 비밀번호 재설정 링크는 1일. 둘 다 한 번만 쓸 수 있다.
 
 ### 6.3 처음 넣어 두는 값
 
-`actors`에 나, 봇 `claude-opus`(ADE `claude`, 모델 `opus`, effort 자율, worker, 범위 `commit`), 봇 `orchestrator`(`claude-opus`와 같고 역할 orchestrator, 지시문은 §9의 절차). 설정 `max_running = 2`. 프로젝트는 없다. 이미 동기화한 기기도 받도록 마이그레이션이 넣은 봇은 변경 기록에도 적는다.
+`actors`에 첫 계정(이름 "나", 아이디 없음, 관리자), 봇 `claude-opus`(ADE `claude`, 모델 `opus`, effort 자율, worker, 범위 `commit`), 봇 `orchestrator`(`claude-opus`와 같고 역할 orchestrator, 지시문은 §9의 절차). 두 봇의 주인은 첫 계정이다. 첫 계정의 설정 `max_running = 2`. 프로젝트는 없다. 이미 동기화한 기기도 받도록 마이그레이션이 넣은 봇은 변경 기록에도 적는다.
 
-처음 넣는 두 봇은 러너가 없는 채로 있다가 첫 러너가 등록될 때(설정의 "러너 만들기") 그 러너에 붙는다. 봇에 러너가 생기기 전의 DB를 올리면 지금 있는 봇은 가장 먼저 등록한 러너(지워지지 않은 것)로 옮긴다(마이그레이션 `00017`, 변경 기록에도 적는다). 다른 러너에는 봇이 없는 상태로 시작한다.
+처음 넣는 두 봇은 러너가 없는 채로 있다가 그 주인의 첫 러너가 등록될 때(설정의 "러너 만들기") 그 러너에 붙는다. 봇에 러너가 생기기 전의 DB를 올리면 지금 있는 봇은 가장 먼저 등록한 러너(지워지지 않은 것)로 옮긴다(마이그레이션 `00017`, 변경 기록에도 적는다). 다른 러너에는 봇이 없는 상태로 시작한다.
+
+새 서버에서 첫 계정의 비밀번호는 `MT_PASSWORD_HASH`에서 한 번 가져온다(§6.4, §14). 아이디는 첫 로그인 때 정한다(§13.1).
+
+**초대로 만든 계정** (0.2.0): 첫 계정과 같은 두 봇(`claude-opus`, `orchestrator`, 주인은 새 계정, 러너 없음)과 설정 `max_running = 2`를 같은 트랜잭션에서 만든다. 두 봇은 그 계정의 첫 러너에 붙는다. 프로젝트와 라벨은 없다.
+
+### 6.4 기존 DB 올리기
+
+0.1.0의 DB에는 사람이 하나("나")뿐이다. 그 사람이 첫 계정이 되고 지금의 데이터는 모두 첫 계정의 것이 된다. 마이그레이션은 버전마다 여러 파일로 나뉘어도 되지만 차례는 아래와 같다. 행을 바꾸는 단계는 지금까지처럼 변경 기록에도 적는다(이미 동기화한 기기가 받도록).
+
+**0.2.0 (서버를 새 버전으로 처음 띄울 때)**
+
+1. 첫 계정: `mutate.SeedActorID`인 사람 행에 `accounts` 행을 만든다(관리자, 비밀번호 없음, 아이디 없음). 이름은 "나" 그대로다.
+2. 봇: `actors.owner_id`를 첫 계정으로 채운다.
+3. 프로젝트: `projects.owner_id`를 첫 계정으로 채우고, 프로젝트마다(보관한 것과 지운 것 포함) `project_members`에 첫 계정의 `owner` 줄을 만든다.
+4. 러너: `runners.owner_id`를 첫 계정으로 채운다. 러너 토큰은 그대로 동작한다.
+5. 확인함: `notices.account_id`를 첫 계정으로 채운다.
+6. 설정: `settings`를 `id`, `account_id`를 가진 표로 다시 만들고 지금의 값(`max_running`, `push_*`)을 첫 계정의 것으로 옮긴다. 각 행에 새 UUIDv7을 준다.
+7. 세션과 푸시: `sessions.account_id`, `push_subscriptions.account_id`를 첫 계정으로 채운다. 그래서 올린 뒤에도 브라우저의 로그인과 알림 구독이 그대로다.
+8. API 토큰: 바꾸지 않는다. `actor_id`가 첫 계정이거나 첫 계정의 봇이므로 그 범위로 동작한다(MCP 토큰 포함).
+9. 라벨: 라벨마다 그것을 붙인 이슈가 있는 프로젝트를 모두 찾아, 프로젝트마다 같은 이름과 색의 라벨을 새로 만들고(`project_id`) 그 프로젝트 이슈의 `issue_labels`를 새 라벨로 옮긴다. 어디에도 붙지 않은 라벨은 첫 계정의 모든 프로젝트(보관한 것 포함, 지운 것 제외)에 복사한다. 프로젝트가 하나도 없으면 라벨을 지운다(`deleted_at`). 옛 라벨 행은 지운다(`deleted_at`).
+10. 변경 기록: 지금까지의 `changes` 행은 모두 `account_id`를 첫 계정으로 적는다(§7.1). 그래서 옛 변경은 첫 계정에게만 간다. 다른 계정은 처음 받기로 시작하므로 옛 변경이 필요 없다.
+11. 비밀번호: 서버가 시작할 때 첫 계정에 비밀번호가 없고 `MT_PASSWORD_HASH`가 있으면 그 해시를 `accounts.password_hash`로 옮기고 로그에 한 줄 남긴다. 그 뒤로는 환경 변수를 읽지 않는다(남아 있으면 "MT_PASSWORD_HASH is no longer read; remove it" 경고). 비밀번호를 가진 계정이 하나도 없고 환경 변수도 없으면 서버는 시작하지 않는다("set MT_PASSWORD_HASH or run scripts/manage.sh password").
+12. 첫 로그인: 아이디가 없는 첫 계정은 아이디 칸을 비우고 비밀번호만으로 로그인한다. 웹은 다른 화면보다 먼저 "아이디 정하기"(아이디, 이름)를 보인다(§13.1). 그 뒤로는 아이디와 비밀번호로 로그인한다. 아이디를 정하기 전에도 API 토큰과 러너 토큰은 동작한다.
+13. 기기: 웹은 계정마다 IndexedDB를 따로 두므로 한 번 처음 받기를 한다. 옛 데이터베이스의 보낼 요청은 첫 계정으로 옮긴다(§7.4). `mt`의 지금 설정은 프로필 `default`로 읽힌다(§8.7). Mac 앱은 지금처럼 변경을 이어 받는다.
+
+**0.3.0**
+
+1. 실행 설정: 프로젝트마다 `projects`의 finish, test_cmd, deploy_cmd, push_after_merge를 소유자의 `run_settings` 행으로 옮기고 `projects`에서 그 칸을 지운다.
+2. 확인함: `notices`를 다시 만든다(`issue_id`가 비어도 되고 종류가 늘어난다). `actor_id`, `project_id` 칸을 더한다. 있던 행은 그대로 옮긴다.
+3. 이슈: `issues.run_by`를 더한다. 담당자가 봇이고 상태가 `todo`인 이슈는 그 봇의 주인으로 채운다(올리기 전에 이미 시작 조건을 만족하던 이슈가 그대로 시작하도록). 나머지는 비운다.
 
 ## 7. 동기화
 
