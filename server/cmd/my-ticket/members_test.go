@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"my-ticket/server/internal/mutate"
 )
 
@@ -59,6 +61,17 @@ func (f *ownershipFixture) machineToken(p *party, run string) string {
 		f.t.Fatal(err)
 	}
 	return file.Token
+}
+
+func (f *ownershipFixture) mcpSession(p *party) *mcp.ClientSession {
+	f.t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(f.t.Context(), &mcp.StreamableClientTransport{Endpoint: f.server.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: bearer{p.mcpToken}}}, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return session
 }
 
 // try sends one request with the person's token and answers "" when it was
@@ -598,5 +611,46 @@ func TestOtherMembersDoNotRunOnMyMachine(t *testing.T) {
 		if brief.Finish != c.finish || brief.TestCmd != c.test || brief.Push != c.push || (c.test == "" && brief.DeployCmd != "") {
 			t.Errorf("brief of run %s: finish %s, test %q, deploy %q, push %v", c.run, brief.Finish, brief.TestCmd, brief.DeployCmd, brief.Push)
 		}
+	}
+}
+
+// REST, mt and MCP name people by login and bots by name: a bot name means
+// the asker's own bot, and a login outside the project reads like a login
+// that does not exist (SPEC §8.7, §13.4). Lists of bots are the asker's own.
+func TestMembersByNameOverREST(t *testing.T) {
+	f, a, b := newOwnershipFixture(t)
+	s := f.share(a, b)
+	c := f.invited("C", "CCC")
+	create := func(p *party, assignee string) (int, string) {
+		return f.send(p, viaPerson, http.MethodPost, "/api/v1/issues", map[string]any{"project_id": s.key, "title": "이름으로", "assignee_id": assignee})
+	}
+	for _, x := range []struct {
+		p              *party
+		assignee, want string
+	}{{b, "claude-opus", b.bot}, {a, "claude-opus", a.bot}, {a, b.login, b.id}} {
+		status, out := create(x.p, x.assignee)
+		var issue map[string]any
+		if status != http.StatusOK || json.Unmarshal([]byte(out), &issue) != nil || issue["assignee_id"] != x.want {
+			t.Errorf("%s assigning %s: %d %s", x.p.name, x.assignee, status, out)
+		}
+	}
+	// C's login is not in the project: the same answer as nobody's.
+	status, out := create(a, c.login)
+	ghostStatus, ghostOut := create(a, "nobody-here")
+	if status != http.StatusBadRequest || status != ghostStatus || out != ghostOut {
+		t.Errorf("assigning an outsider: %d %s; nobody: %d %s", status, out, ghostStatus, ghostOut)
+	}
+	// B lists the shared project's issues by key and by A's bot.
+	if status, out := f.send(b, viaPerson, http.MethodGet, "/api/v1/issues?project=SHR", nil); status != http.StatusOK || !strings.Contains(out, s.issueA) {
+		t.Errorf("B's list of SHR: %d %s", status, out)
+	}
+	session := f.mcpSession(b)
+	defer session.Close()
+	var bots []map[string]any
+	if out, _ := callTool(t, session, "list_bots", map[string]any{}); json.Unmarshal([]byte(out), &bots) != nil || len(bots) != 2 || strings.Contains(out, a.bot) {
+		t.Errorf("MCP list_bots for B: %s", out)
+	}
+	if out, isErr := callTool(t, session, "list_projects", map[string]any{}); isErr || !strings.Contains(out, s.key) || strings.Contains(out, a.key) {
+		t.Errorf("MCP list_projects for B: %s", out)
 	}
 }
