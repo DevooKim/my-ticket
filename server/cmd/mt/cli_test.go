@@ -141,35 +141,44 @@ func TestCommands(t *testing.T) {
 	}
 }
 func TestPasswordLogin(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/login":
-			http.SetCookie(w, &http.Cookie{Name: "mt_session", Value: "session", Secure: true})
-			w.WriteHeader(204)
-		case "/api/sync/bootstrap":
-			if _, err := r.Cookie("mt_session"); err != nil {
-				t.Error(err)
+	// A 0.1.0 server answers mt_session; since 0.2.0 the cookie names the account.
+	for _, tc := range []struct{ cookie, actor string }{{"mt_session", "human"}, {"mt_session_account-1", "account-1"}} {
+		var asked string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/login":
+				http.SetCookie(w, &http.Cookie{Name: tc.cookie, Value: "session", Secure: true})
+				w.WriteHeader(200)
+			case "/api/sync/bootstrap":
+				if _, err := r.Cookie(tc.cookie); err != nil {
+					t.Error(err)
+				}
+				fmt.Fprint(w, `{"rows":{"actors":[{"id":"human","kind":"human","deleted_at":null}]}}`)
+			case "/api/tokens":
+				var body struct {
+					ActorID string `json:"actor_id"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				asked = body.ActorID
+				fmt.Fprint(w, `{"token":"issued-token"}`)
+			default:
+				http.NotFound(w, r)
 			}
-			fmt.Fprint(w, `{"rows":{"actors":[{"id":"human","kind":"human","deleted_at":null}]}}`)
-		case "/api/tokens":
-			fmt.Fprint(w, `{"token":"issued-token"}`)
-		default:
-			http.NotFound(w, r)
+		}))
+		var out bytes.Buffer
+		path := filepath.Join(t.TempDir(), "config.toml")
+		c := &cli{in: strings.NewReader(server.URL + "\npassword\n"), out: &out, errout: &out, client: server.Client(), configPath: path}
+		if err := c.run(context.Background(), []string{"login"}); err != nil {
+			t.Fatal(err)
 		}
-	}))
-	defer server.Close()
-	var out bytes.Buffer
-	path := filepath.Join(t.TempDir(), "config.toml")
-	c := &cli{in: strings.NewReader(server.URL + "\npassword\n"), out: &out, errout: &out, client: server.Client(), configPath: path}
-	if err := c.run(context.Background(), []string{"login"}); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "password") || !strings.Contains(string(b), "issued-token") {
-		t.Fatal("password stored or token missing")
+		server.Close()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "password") || !strings.Contains(string(b), "issued-token") || asked != tc.actor {
+			t.Fatalf("%s: password stored, token missing or token for %q", tc.cookie, asked)
+		}
 	}
 }
 

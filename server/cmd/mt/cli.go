@@ -202,8 +202,12 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 			return e
 		}
 		var cookie *http.Cookie
+		var actor string
 		for _, v := range resp.Cookies() {
-			if v.Name == "mt_session" {
+			// Since 0.2.0 the cookie is per account and its name carries the account (SPEC §13.1).
+			if id, ok := strings.CutPrefix(v.Name, "mt_session_"); ok {
+				cookie, actor = v, id
+			} else if v.Name == "mt_session" && cookie == nil {
 				cookie = v
 			}
 		}
@@ -225,9 +229,8 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 		if e = json.Unmarshal(b, &snap); e != nil {
 			return fmt.Errorf("read actors: %w", e)
 		}
-		var actor string
 		for _, a := range snap.Rows.Actors {
-			if a.Kind == "human" && a.DeletedAt == nil {
+			if actor == "" && a.Kind == "human" && a.DeletedAt == nil {
 				actor = a.ID
 				break
 			}
