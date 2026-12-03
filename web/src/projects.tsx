@@ -6,7 +6,7 @@ import { IssueList } from './issue-list'
 import { NewProject } from './project-settings'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { useInbox } from './inbox'
-import { ActorName, ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
+import { ActorName, ProjectName, actorLabel, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
 import { ciLabel, pullRequest } from './notices'
 import { PullLink, RunDots, RunStateIcon } from './run-block'
 import { runStateLabel } from './runs'
@@ -68,7 +68,11 @@ function ProjectNow({ project, runs }: { project: Project; runs: readonly Row[] 
   const items = useInbox().filter(item => item.project?.id === project.id)
   const actors = useRows('actors')
   const names = [...new Set(runs.filter(run => String(run.state) === 'running' || String(run.state) === 'starting' || String(run.state) === 'finishing')
-    .map(run => String(actors.find(actor => actor.id === run.bot_id)?.name ?? '')).filter(Boolean))]
+    .map(run => {
+      // Another member's bot goes by "봇 · 주인" here too (SPEC §10.2).
+      const bot = actors.find(actor => actor.id === run.bot_id)
+      return bot ? actorLabel(bot, actors.find(actor => actor.id === bot.owner_id), currentAccount() ?? '') : ''
+    }).filter(Boolean))]
   const asks = items.filter(item => item.notice.type === 'question').length
   const failed = items.filter(item => item.notice.type === 'failed').length
   if (!names.length && !asks && !failed) return null

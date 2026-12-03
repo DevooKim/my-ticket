@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
+import { Play } from 'lucide-react'
+import { Button } from './components/ui/button'
 import { runnerLines } from './bot-runners'
 import { FailGlyph } from './glyphs'
 import { RunDots, RunStateIcon, useNow } from './run-block'
 import { eventLabel, isWorkingRun, runStateLabel, runSummary } from './runs'
-import { useRows, useRunLog } from './store/hooks'
+import { store, useRows, useRunLog } from './store/hooks'
 import type { Row } from './store/model'
 
 // The newest run of each issue by attempt, so a retried issue shows its current state, not an old failure.
@@ -49,9 +51,11 @@ export function RunMark({ run, issueStatus, plain = false }: { run?: Row; issueS
 export function RunLine({ run }: { run: Row }) {
   const state = String(run.state)
   const working = state === 'starting' || state === 'running'
-  const log = useRunLog(String(run.id), working || state === 'waiting', working)
+  // Another member's bot's log is its owner's (SPEC §7.6): its summary is all there is.
+  const mine = useRows('bots').some(bot => bot.actor_id === run.bot_id)
+  const log = useRunLog(String(run.id), mine && (working || state === 'waiting'), working)
   let text = runSummary(run)
-  if (working || state === 'waiting') {
+  if (mine && (working || state === 'waiting')) {
     const last = state === 'waiting' ? [...log.events].reverse().find(event => event.type === 'question') : log.events.at(-1)
     text = last ? `${eventLabel(last.type)}: ${last.body.split('\n').find(line => line.trim()) ?? ''}` : ''
     // A fresh attempt with no log yet still shows what it was asked to fix.
@@ -76,3 +80,11 @@ export function RunnerStatus() {
 }
 
 export const toolName = (tool: unknown) => String(tool) === 'herdr' ? 'Herdr' : String(tool ?? '')
+
+// The bot owner's "실행": todo again, which allows the start (SPEC §8.2).
+export function StartRunButton({ issueId, label }: { issueId: string; label?: string }) {
+  return <Button type="button" variant="outline" size="sm" className="mobile-control" aria-label={label ? `${label} 실행` : undefined}
+    onClick={event => { event.stopPropagation(); void store.request('issue.update', { id: issueId, patch: { status: 'todo' } }) }}>
+    <Play />실행
+  </Button>
+}

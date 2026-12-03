@@ -9,7 +9,8 @@ import { Button } from './components/ui/button'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statusKeys, statuses, type Choice } from './issue-ui'
 import { useIsSelected, select } from './selection'
 import { AskGlyph, FailGlyph } from './glyphs'
-import { RunMark, runMarkKind, useLatestRuns } from './run-marks'
+import { RunMark, StartRunButton, runMarkKind, useLatestRuns } from './run-marks'
+import { ownerMustStart, ownerMustStartText } from './runs'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
 import { blockedText, issueNumber, issueRef, relativeTime, uuid7, type Issue, type Project, type Row } from './store/model'
 
@@ -74,19 +75,29 @@ const noLabels: Choice[] = []
 type Filters = { project: string; actor: string; label: string; priority: string }
 const noFilters: Filters = { project: '*', actor: '*', label: '*', priority: '*' }
 
-// "내 이슈" shows issues assigned to me or my own bots (SPEC §10.2).
-export function isMyIssue(issue: Issue, actors: ReadonlyMap<unknown, Row>, me: string): boolean {
+// A person's issues are those assigned to them or to one of their bots (SPEC §10.2).
+export function assignedTo(issue: Issue, person: string, actors: ReadonlyMap<unknown, Row>): boolean {
   const id = issue.assignee_id
   if (typeof id !== 'string' || !id) return false
-  if (id === me) return true
+  if (id === person) return true
   const actor = actors.get(id)
-  return actor?.kind === 'bot' && actor.owner_id === me
+  return actor?.kind === 'bot' && actor.owner_id === person
+}
+
+// "내 이슈" shows issues assigned to me or my own bots (SPEC §10.2).
+export const isMyIssue = (issue: Issue, actors: ReadonlyMap<unknown, Row>, me: string) => assignedTo(issue, me, actors)
+
+// Picking a member in the assignee filter also finds their bots' issues; picking a bot finds only its own (SPEC §10.2).
+function matchesActor(issue: Issue, actor: string, actors?: ReadonlyMap<unknown, Row>): boolean {
+  if (actor === '*') return true
+  if (actor === '' || actors?.get(actor)?.kind !== 'human') return String(issue.assignee_id ?? '') === actor
+  return assignedTo(issue, actor, actors)
 }
 
 // labels are the issue's label links by label id; names gives each label's name.
-export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined, names: ReadonlyMap<string, string>) {
+export function matchesFilters(issue: Issue, filters: Filters, labels: ReadonlyMap<string, Row> | undefined, names: ReadonlyMap<string, string>, actors?: ReadonlyMap<unknown, Row>) {
   return (filters.project === '*' || issue.project_id === filters.project)
-    && (filters.actor === '*' || String(issue.assignee_id ?? '') === filters.actor)
+    && matchesActor(issue, filters.actor, actors)
     && (filters.priority === '*' || String(issue.priority ?? 0) === filters.priority)
     && (filters.label === '*' || (filters.label === '' ? !labels?.size : [...(labels?.keys() ?? [])].some(id => names.get(id) === filters.label)))
 }
@@ -119,6 +130,7 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
   const focused = useIsSelected(issue.id)
   const [choosing, setChoosing] = useState(false)
   const mark = runMarkKind(run, issue.status)
+  const waits = ownerMustStart(issue, actor, run)
   const working = mark === 'working'
   // Right finishes the issue (or reopens a closed one); left opens the status list. Same rule for every row.
   const closed = issue.status === 'done' || issue.status === 'canceled'
@@ -138,8 +150,9 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
     <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="issue-line" title={issue.title} onClick={() => nameTitleRow(issue.id)}>
       <span className="issue-id">{project && <Dot color={project.color} />}<span className="issue-key">{issueNumber(issue, project)}</span></span>
       <span className="issue-title">{issue.title}</span>
-      {(subIssues || blocked || (run && !(blocked && run.state === 'queued'))) && <span className="issue-note">
+      {(subIssues || blocked || waits || (run && !(blocked && run.state === 'queued'))) && <span className="issue-note">
         <RunMark plain run={blocked && run?.state === 'queued' ? undefined : run} issueStatus={issue.status} />
+        {waits && <span>{ownerMustStartText}</span>}
         {subIssues && <span>하위 이슈 {subIssues.done}/{subIssues.total}</span>}
         {blocked && <span>{blocked}</span>}
       </span>}
@@ -152,6 +165,7 @@ function IssueRow({ issue, project, actor, labels, actors, labelOptions, subIssu
         else void store.request('label.attach', { id: uuid7(), label_id: id, issue_id: issue.id })
       }} />
       <Picker label={`${issue.title} 담당자`} choices={actors} selected={assigned} className="row-control actor-control" trigger={<><CircleUserRound className="actor-icon" /><span className="row-value"><ActorName actor={actor} badge /></span></>} onSelect={id => { if (id !== assigned) updateIssue(issue, { assignee_id: id || null }) }} />
+      {waits && actor?.owner_id === currentAccount() && <StartRunButton issueId={issue.id} label={issue.title} />}
       <time className="issue-when" dateTime={issue.created_at} title={new Date(issue.created_at).toLocaleString('ko-KR')}>{relativeTime(issue.created_at)}</time>
     </div>
     </div>
@@ -208,7 +222,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const listedProjects = useMemo(() => projects.filter(project => project.archived_at == null || issues.some(issue => issue.project_id === project.id)), [issues, projects])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
   const filtered = useMemo(() => sorted.filter(issue => (projectId ? issue.project_id === projectId : (!me || isMyIssue(issue, actorMap, me)))
-    && matchesFilters(issue, filters, labelLinks.get(issue.id), labelNames)), [actorMap, filters, labelLinks, labelNames, me, projectId, sorted])
+    && matchesFilters(issue, filters, labelLinks.get(issue.id), labelNames, actorMap)), [actorMap, filters, labelLinks, labelNames, me, projectId, sorted])
   const lastPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1)
   const current = Math.min(page, lastPage)
   const key = (issue: Issue) => grouping === 'status' ? issue.status : issue.project_id

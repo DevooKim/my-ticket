@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router'
-import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
+import { ChevronLeft, Hand, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucide-react'
 import { currentAccount, useMe } from './account'
 import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
@@ -18,7 +18,8 @@ import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
 import { inTerminal } from './notices'
 import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
-import { botBlank, formatDuration, latestRun, runRunner } from './runs'
+import { botBlank, formatDuration, latestRun, ownerMustStart, ownerMustStartText, runRunner } from './runs'
+import { StartRunButton } from './run-marks'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
@@ -232,6 +233,16 @@ function CommentBox({ issue, members }: { issue: Issue; members: readonly Mentio
   </form>
 }
 
+// "봇 주인이 시작해야 함" under the title, with "실행" for the bot's owner (SPEC §8.2, §10.2).
+function OwnerStart({ issue, actors }: { issue: Issue; actors: readonly Row[] }) {
+  const runs = useIssueRuns(issue.id)
+  const assignee = actors.find(actor => actor.id === issue.assignee_id)
+  if (!ownerMustStart(issue, assignee, latestRun(runs))) return null
+  return <div className="detail-blocked detail-start"><Hand /><span>{ownerMustStartText}</span>
+    {assignee?.owner_id === currentAccount() && <StartRunButton issueId={issue.id} />}
+  </div>
+}
+
 // Phone: the review request stays at the bottom of the issue, as in the mockup.
 function ReviewBar({ item }: { item: InboxItem }) {
   const now = useNow()
@@ -424,6 +435,7 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
       <ParentLink issue={issue} />
       <Title issue={issue} />
       <BlockedNotice issue={issue} />
+      <OwnerStart issue={issue} actors={actors} />
       {phone && <Properties issue={issue} project={project} actors={actors} />}
       <Description issue={issue} />
       <SubIssues issue={issue} />

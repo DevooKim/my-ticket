@@ -376,6 +376,7 @@ select.field option { background: var(--background); }
 .detail-parent:hover { color: var(--foreground); }
 .detail-blocked { display: flex; align-items: center; gap: 8px; margin-block: -4px; color: var(--muted-foreground); font-size: 13px; line-height: 16px; }
 .detail-blocked svg { width: 14px; height: 14px; flex: none; }
+.detail-start { margin-block: 0; }
 .issue-note > span + span::before { content: "·"; margin-inline: 6px; color: var(--faint); }
 .issue-note > .run-mark:has(.run-dots) + span::before { content: none; }
 .relations { display: grid; gap: 4px; }

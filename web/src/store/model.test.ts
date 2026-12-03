@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, pingCursor, myRunSettings, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, pingCursor, myRunSettings, rebase, rejectionText, relativeTime, replay, runByAfter, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -245,4 +245,25 @@ test('run settings are shown at once: a new row from the defaults, then the patc
   const gone = makeRows({ run_settings: [{ id: 'old', project_id: 'project', account_id: 'me', finish: 'deploy', deploy_cmd: 'make ship', push_after_merge: false, deleted_at: '2026-01-01' }] })
   expect(replay(gone, [pending('again', 'run_setting.set', { project_id: 'project', patch: { finish: 'merge' } })]).run_settings.get('old'))
     .toMatchObject({ finish: 'merge', deploy_cmd: null, deleted_at: null })
+})
+
+// SPEC §8.2: the device mirrors who allowed a bot to start, as the server sets it.
+test('mirrors issues.run_by: the bot owner allows, another member takes it back', () => {
+  const actors = new Map([
+    ['me', { id: 'me', kind: 'human' }], ['minji', { id: 'minji', kind: 'human' }],
+    ['my-bot', { id: 'my-bot', kind: 'bot', owner_id: 'me' }], ['her-bot', { id: 'her-bot', kind: 'bot', owner_id: 'minji' }],
+  ])
+  const issue: Record<string, unknown> = { id: 'i', title: 't', description: '', status: 'backlog', assignee_id: 'my-bot', run_by: null }
+  const after = (prior: Record<string, unknown> | undefined, sent: Record<string, unknown>, me: string) =>
+    runByAfter(prior, { ...(prior ?? issue), ...sent }, sent, actors, me)
+  expect(after(undefined, { status: 'todo' }, 'me')).toBe('me')
+  expect(after(undefined, { status: 'todo' }, 'minji')).toBe(null)
+  expect(after(issue, { status: 'todo' }, 'minji')).toBe(null)
+  expect(after(issue, { status: 'todo' }, 'me')).toBe('me')
+  const allowed = { ...issue, status: 'todo', run_by: 'me' }
+  expect(after(allowed, { priority: 2 }, 'minji')).toBe('me')
+  expect(after(allowed, { title: 'B가 바꿈' }, 'minji')).toBe(null)
+  expect(after(allowed, { assign_effort: 'high' }, 'minji')).toBe(null)
+  expect(after(allowed, { title: '내가 바꿈' }, 'me')).toBe('me')
+  expect(after({ ...allowed, assignee_id: 'her-bot', run_by: 'minji' }, { status: 'todo' }, 'minji')).toBe('minji')
 })

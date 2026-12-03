@@ -5,8 +5,8 @@ import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { botGroups } from './bot-runners'
 import { BotSwitch, NewBotButton, RunnerTitle, botRoleName } from './settings-bots'
 import { RunStateIcon, useNow } from './run-block'
-import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
-import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
+import { RunLine, RunMark, StartRunButton, toolName, useLatestRuns } from './run-marks'
+import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, ownerMustStart, ownerMustStartText, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
 import { useBlockers, useMySettings, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
 
@@ -80,13 +80,19 @@ export function Bots() {
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const actorMap = useMemo(() => new Map(actors.map(actor => [String(actor.id), actor])), [actors])
   const botMap = useMemo(() => new Map(bots.map(bot => [String(bot.actor_id), bot])), [bots])
-  const running = runs.filter(run => doing.has(String(run.state))).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
-  const queued = runs.filter(run => run.state === 'queued').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+  // Only my bots' runs: the tab is about my bots and my slots (SPEC §10.2).
+  const mine = runs.filter(run => botMap.has(String(run.bot_id)))
+  const running = mine.filter(run => doing.has(String(run.state))).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+  const queued = mine.filter(run => run.state === 'queued').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
   // Issues that wait on a blocker have no run yet (SPEC §8.2), so they are found by their bot and status.
   const blocked = useMemo(() => issues.filter(issue => issue.status === 'todo' && typeof issue.assignee_id === 'string'
     && botMap.get(issue.assignee_id)?.enabled !== false && botMap.has(issue.assignee_id)
     && !runs.some(run => run.issue_id === issue.id && run.state !== 'succeeded' && run.state !== 'failed' && run.state !== 'canceled')
     && blockers.has(issue.id)), [botMap, blockers, issues, runs])
+  const latest = useLatestRuns()
+  // My bots' todo issues another member moved or edited: they wait for my "실행" (SPEC §8.2).
+  const unallowed = useMemo(() => issues.filter(issue => typeof issue.assignee_id === 'string' && botMap.has(issue.assignee_id)
+    && !blockers.has(issue.id) && ownerMustStart(issue, actorMap.get(issue.assignee_id), latest.get(issue.id))), [actorMap, botMap, blockers, issues, latest])
   const limit = maxRunning(settings)
   const sorted = [...bots].sort((a, b) => String(actorMap.get(String(a.actor_id))?.name).localeCompare(String(actorMap.get(String(b.actor_id))?.name)))
   // Bots under the runner they run on; a runner without bots has no line here (settings offers to make one).
@@ -94,7 +100,6 @@ export function Bots() {
   const named = runners.length > 1
   const anyRunner = runners.length > 0
   const connected = runners.some(runner => runnerConnected(runner, now))
-  const latest = useLatestRuns()
   const kidsOf = (issue: Issue) => issues.filter(item => item.parent_id === issue.id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id.localeCompare(b.id))
   // A sub-issue's run is written under its parent's run when that one is going too; otherwise it stands alone.
   const parents = new Set(running.map(run => String(run.issue_id)))
@@ -110,7 +115,7 @@ export function Bots() {
       {standing.map(run => <RunCard key={String(run.id)} run={run} issue={issueMap.get(String(run.issue_id))} project={projectMap.get(String(issueMap.get(String(run.issue_id))?.project_id))}
         bot={actorMap.get(String(run.bot_id))} kids={kidsOf(issueMap.get(String(run.issue_id)) as Issue)} actors={actorMap} projects={projectMap} latest={latest} blockers={blockers} />)}
       {!running.length && <p className="text-muted-foreground">실행 중인 봇 없음</p>}
-      <h2 className="bots-label">대기 중 <span className="font-mono">{queued.length + blocked.length}</span></h2>
+      <h2 className="bots-label">대기 중 <span className="font-mono">{queued.length + blocked.length + unallowed.length}</span></h2>
       {queued.map(run => {
         const issue = issueMap.get(String(run.issue_id))
         const project = projectMap.get(String(issue?.project_id))
@@ -133,7 +138,17 @@ export function Bots() {
           <p className="bot-hint">선행 이슈 {open.map(item => issueNumber(item, projectMap.get(item.project_id))).join(', ')}</p>
         </article>
       })}
-      {!queued.length && !blocked.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}
+      {unallowed.map(issue => {
+        const project = projectMap.get(issue.project_id)
+        return <article key={issue.id} className="glass-panel bot-card">
+          <Link to="/issue/$ref" params={{ ref: issueRef(issue, project) }} className="bot-card-line">
+            <StatusIcon status="todo" /><IssueKey issue={issue} project={project} /><span className="truncate font-medium">{issue.title}</span>
+            <span className="ml-auto">{actorMap.get(String(issue.assignee_id)) && <ActorName actor={actorMap.get(String(issue.assignee_id))} badge />}</span>
+          </Link>
+          <div className="bot-hint flex items-center justify-between gap-2">{ownerMustStartText}<StartRunButton issueId={issue.id} label={issue.title} /></div>
+        </article>
+      })}
+      {!queued.length && !blocked.length && !unallowed.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}
     </div>
     <div className="bots-col">
       <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><NewBotButton variant="outline" to="/bots/new" /></h2>

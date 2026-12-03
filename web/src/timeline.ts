@@ -45,6 +45,8 @@ export function describeActivity(activity: Row, actorName: (id: string) => strin
     case 'priority': return change('우선순위를', value => priorities[Number(value)] ?? value ?? '')
     case 'assignee_id': return change('담당자를', value => value ? actorName(value) : '담당자 없음')
     case 'title': return change('제목을', value => value ?? '', '"')
+    // Who changed what the bot reads stays; the text itself is in the description (SPEC §8.7).
+    case 'description': return '설명을 고침'
     // On the parent: a sub-issue (to_value) was approved or sent back with the note in from_value.
     case 'child_approve': return `하위 이슈 ${issueKey(to ?? '')} 승인`
     case 'child_rework': return `하위 이슈 ${issueKey(to ?? '')} 수정 요청${from ? `: ${from}` : ''}`

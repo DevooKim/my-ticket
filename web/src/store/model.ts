@@ -123,6 +123,21 @@ function replayBot(
   }
 }
 
+// issues.run_by as the server sets it (SPEC §8.2): the bot's owner allows a start by leaving their bot on a todo issue
+// (sending todo, or assigning it); anyone else who changes what the bot reads takes it back. Mirrored so the row
+// does not show "봇 주인이 시작해야 함" until the server answers.
+export function runByAfter(prior: Row | undefined, next: Row, sent: Row, actors: ReadonlyMap<string, Row>, me: string | undefined): unknown {
+  const assignee = typeof next.assignee_id === 'string' ? actors.get(next.assignee_id) : undefined
+  const owner = assignee?.kind === 'bot' ? assignee.owner_id : undefined
+  const allows = !prior || sent.status === 'todo' || typeof sent.assignee_id === 'string'
+  if (me && owner === me && next.status === 'todo' && allows) return me
+  if (!prior || prior.run_by == null) return prior?.run_by ?? null
+  const changed = (field: string) => field in sent && (sent[field] ?? null) !== (prior[field] ?? null)
+  if (changed('assignee_id')) return null
+  if (owner !== me && ['title', 'description', 'status', 'assign_model', 'assign_effort'].some(changed)) return null
+  return prior.run_by
+}
+
 export function replay(base: Rows, pending: Iterable<Pending>): Rows {
   return replace(base, (put, view) => {
     for (const { request: { id: requestID, name, args }, at } of pending) {
@@ -186,11 +201,13 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
       const patch = args.patch
       const prior = view(table).get(id)
       if (action === 'create' && !prior) {
-        put(table, id, { ...(table === 'issues' ? { status: 'backlog', description: '', priority: 0, number: null } : {}), ...args, created_at: at })
+        const row: Row = { ...(table === 'issues' ? { status: 'backlog', description: '', priority: 0, number: null } : {}), ...args, created_at: at }
+        put(table, id, table === 'issues' ? { ...row, run_by: runByAfter(undefined, row, args, view('actors'), currentAccount()) } : row)
       } else if (prior && live(prior)) {
         if (action === 'update' && object(patch)) {
           const moved = table === 'issues' && typeof patch.project_id === 'string' && patch.project_id !== prior.project_id
-          put(table, id, { ...prior, ...patch, id, ...(moved && { number: null }) })
+          const row: Row = { ...prior, ...patch, id, ...(moved && { number: null }) }
+          put(table, id, table === 'issues' ? { ...row, run_by: runByAfter(prior, row, patch, view('actors'), currentAccount()) } : row)
         } else if (action === 'delete') {
           put(table, id, { ...prior, deleted_at: at })
           // The server deletes sub-issues with their parent.

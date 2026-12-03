@@ -148,7 +148,8 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
   const now = useNow()
   const [open, setOpen] = useState(defaultOpen)
   const live = isOpenRun(run)
-  // Another member's bot shows its state, summary and PR only: its log is its owner's (SPEC §7.6). MY-91 draws the rest.
+  // Another member's bot shows its state, summary and PR only: its log and terminal are its owner's (SPEC §7.6).
+  // Canceling it is its owner's or the project owner's (SPEC §13.3).
   const me = currentAccount() ?? ''
   const mine = bot === undefined || bot.owner_id === me
   const owns = useProjectOwnerOf(run) === me

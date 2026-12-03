@@ -14,6 +14,7 @@ test('says what changed from what to what', () => {
   expect(describe('assignee_id', null, 'bot')).toBe('담당자를 담당자 없음에서 claude-opus로 변경')
   expect(describe('assignee_id', 'me', null)).toBe('담당자를 나에서 담당자 없음으로 변경')
   expect(describe('title', '이전', '새 제목')).toBe('제목을 "이전"에서 "새 제목"으로 변경')
+  expect(describe('description', null, null)).toBe('설명을 고침')
   expect(describe('labels', null, null)).toBe('labels 변경')
 })
 

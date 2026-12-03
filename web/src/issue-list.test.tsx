@@ -53,3 +53,19 @@ test('내 이슈 matches only issues assigned to me or my own bots (SPEC §10.2)
   expect(isMyIssue(make('her-bot'), actors, 'me')).toBe(false)
   expect(isMyIssue(make(null), actors, 'me')).toBe(false)
 })
+
+test('the assignee filter finds a member with their bots, and a bot alone (SPEC §10.2)', () => {
+  const actors = new Map([
+    ['me', { id: 'me', kind: 'human', name: '서연' }],
+    ['minji', { id: 'minji', kind: 'human', name: '민지' }],
+    ['my-bot', { id: 'my-bot', kind: 'bot', name: 'claude-opus', owner_id: 'me' }],
+    ['her-bot', { id: 'her-bot', kind: 'bot', name: 'sonnet', owner_id: 'minji' }],
+  ])
+  const make = (assignee_id: string | null): Issue => ({ id: 'i', project_id: 'p', number: 1, title: 't', status: 'todo', created_at: '', assignee_id })
+  const shown = (actor: string) => ['me', 'minji', 'my-bot', 'her-bot', null]
+    .filter(id => matchesFilters(make(id), { project: '*', actor, label: '*', priority: '*' }, undefined, new Map(), actors))
+  expect(shown('minji')).toEqual(['minji', 'her-bot'])
+  expect(shown('me')).toEqual(['me', 'my-bot'])
+  expect(shown('my-bot')).toEqual(['my-bot'])
+  expect(shown('')).toEqual([null])
+})

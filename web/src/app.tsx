@@ -40,7 +40,9 @@ export function App() {
   const [help, setHelp] = useState(false)
   const projects = useRows('projects')
   const count = useInbox().length
-  const working = useRows('runs').filter(isWorkingRun).length
+  // The sidebar counts my bots' runs only (SPEC §10.2); the bots table holds mine alone.
+  const myBots = useRows('bots')
+  const working = useRows('runs').filter(run => isWorkingRun(run) && myBots.some(bot => bot.actor_id === run.bot_id)).length
   const { pathname } = useLocation()
   const navigate = useNavigate()
   useServerVersionWatch(online)

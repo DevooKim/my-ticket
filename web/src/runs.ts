@@ -139,3 +139,11 @@ export function finishWarnings(finish: string, testCmd: string, deployCmd: strin
   if (finish === 'deploy' && !deployCmd.trim()) warnings.push('배포 명령이 없어 배포하지 않습니다')
   return warnings
 }
+
+// A bot's todo issue that its owner has not allowed to start (SPEC §8.2): another member moved it to todo or changed
+// what the bot reads. The owner's "실행" allows it. An open run is already going, so nothing waits on the owner then.
+export function ownerMustStart(issue: Row, assignee: Row | undefined, run: Row | undefined): boolean {
+  return assignee?.kind === 'bot' && issue.status === 'todo' && (issue.run_by ?? null) !== (assignee.owner_id ?? null)
+    && !(run && isOpenRun(run))
+}
+export const ownerMustStartText = '봇 주인이 시작해야 함'
