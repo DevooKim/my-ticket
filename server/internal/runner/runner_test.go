@@ -184,23 +184,23 @@ func TestPrepareWorktree(t *testing.T) {
 	if reason := checkRepo(ctx, repo, filepath.Join(repo, "state", "worktrees", "test-3")); !strings.HasPrefix(reason, "상태 폴더가 저장소 안에 있음") {
 		t.Fatalf("state inside repo: %q", reason)
 	}
-	if reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "missing", true); reason != "기준 브랜치 없음: missing" {
+	if _, reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "missing", ""); reason != "기준 브랜치 없음: missing" {
 		t.Fatalf("missing base: %q", reason)
 	}
-	if reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", true); reason != "" {
+	if _, reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", ""); reason != "" {
 		t.Fatal(reason)
 	}
 	// A rework reuses the worktree; a lost worktree folder is rebuilt on the same branch.
-	if reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", true); reason != "" {
+	if _, reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", ""); reason != "" {
 		t.Fatal(reason)
 	}
 	if err := os.RemoveAll(worktree); err != nil {
 		t.Fatal(err)
 	}
-	if reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", true); reason != "" {
+	if _, reason := prepareWorktree(ctx, repo, worktree, "mt/test-3", "main", ""); reason != "" {
 		t.Fatal(reason)
 	}
-	if reason := prepareWorktree(ctx, repo, worktree, "mt/test-4", "main", true); !strings.HasPrefix(reason, "워크트리 폴더가 이미 있음") {
+	if _, reason := prepareWorktree(ctx, repo, worktree, "mt/test-4", "main", ""); !strings.HasPrefix(reason, "워크트리 폴더가 이미 있음") {
 		t.Fatalf("other branch in folder: %q", reason)
 	}
 	out, err := exec.Command("git", "-C", repo, "status", "--porcelain").Output()

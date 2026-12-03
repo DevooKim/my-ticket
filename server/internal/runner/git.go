@@ -99,81 +99,134 @@ func checkRepo(ctx context.Context, path, worktree string) string {
 	return ""
 }
 
-// prepareWorktree makes or reuses the run worktree on its branch and returns a
-// failure reason, or "" when it is ready. legacy is set for the default
-// runner, which owns the branches made before owners were recorded.
-func prepareWorktree(ctx context.Context, repo, worktree, branch, base string, legacy bool) string {
+// prepareWorktree makes or reuses the run worktree on its branch and returns
+// whether an existing branch (local or fetched from remote) was carried over,
+// plus a failure reason or "" when ready.
+func prepareWorktree(ctx context.Context, repo, worktree, branch, base, githubRepo string) (bool, string) {
 	if branch == "" || base == "" {
-		return "브랜치 정보 없음"
+		return false, "브랜치 정보 없음"
 	}
 	if _, err := os.Stat(worktree); err == nil {
 		// A rework reuses the same branch and worktree (SPEC §8.4).
 		head, err := git(ctx, worktree, "rev-parse", "--abbrev-ref", "HEAD")
 		if err == nil && head == branch {
 			if err := sameRepo(ctx, repo, worktree); err != nil {
-				return err.Error()
+				return false, err.Error()
 			}
-			return ""
+			return true, ""
 		}
-		return "워크트리 폴더가 이미 있음: " + worktree
+		return false, "워크트리 폴더가 이미 있음: " + worktree
 	}
 	if _, err := git(ctx, repo, "worktree", "prune"); err != nil {
-		return "워크트리 정리 실패: " + err.Error()
+		return false, "워크트리 정리 실패: " + err.Error()
 	}
 	if err := os.MkdirAll(filepath.Dir(worktree), 0o700); err != nil {
-		return "워크트리 폴더 만들기 실패: " + err.Error()
+		return false, "워크트리 폴더 만들기 실패: " + err.Error()
 	}
 	args := []string{"worktree", "add", worktree, branch}
+	carried := true
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-		if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-			return "기준 브랜치 없음: " + base
+		// Try carrying over the branch from the project's remote (SPEC §8.4).
+		remote := repoRemote(ctx, repo, githubRepo)
+		if _, fetchErr := git(ctx, repo, "fetch", remote, "refs/heads/"+branch+":refs/heads/"+branch); fetchErr != nil {
+			carried = false
+			if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+				return false, "기준 브랜치 없음: " + base
+			}
+			args = []string{"worktree", "add", "-b", branch, worktree, base}
 		}
-		args = []string{"worktree", "add", "-b", branch, worktree, base}
-	} else if reason := otherOwner(ctx, repo, worktree, branch, legacy); reason != "" {
-		return reason
+	} else if reason := claimExistingBranch(ctx, repo, worktree, branch); reason != "" {
+		return false, reason
 	}
 	if _, err := git(ctx, repo, args...); err != nil {
-		return "워크트리 만들기 실패: " + err.Error()
+		return false, "워크트리 만들기 실패: " + err.Error()
 	}
-	// Recorded so another runner sharing the repository leaves the branch
-	// alone; git drops it with the branch.
+	// Recorded so another runner sharing the repository recognizes this worktree;
+	// git drops it with the branch.
 	if _, err := git(ctx, repo, "config", ownerKey(branch), worktree); err != nil {
-		return "브랜치 주인 기록 실패: " + err.Error()
+		return false, "브랜치 주인 기록 실패: " + err.Error()
 	}
-	return ""
+	return carried, ""
 }
 
 // ownerKey is the git setting that names the run worktree a branch was made
-// for. Two runners on one machine (two profiles) can get the same issue key
-// from different servers, and so the same branch name in a shared repository.
+// for.
 func ownerKey(branch string) string { return "branch." + branch + ".my-ticket-worktree" }
 
-// otherOwner returns a failure reason when an existing branch is not this
-// runner's: checked out in another worktree, or made for another one. A
-// branch with no record was made before runner profiles, so by the default
-// runner.
-func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool) string {
+// claimExistingBranch checks whether an existing local branch can be checked
+// out into worktree. If it is not checked out elsewhere it is reused directly.
+// If another runner's worktree holds it and has no live run and no uncommitted
+// changes, that worktree is removed so this runner can continue on the branch.
+func claimExistingBranch(ctx context.Context, repo, worktree, branch string) string {
 	refused := "브랜치가 이미 있음: " + branch
 	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "워크트리 목록 실패: " + err.Error()
 	}
 	path := ""
+	otherPath := ""
 	for line := range strings.SplitSeq(list, "\n") {
 		if value, ok := strings.CutPrefix(line, "worktree "); ok {
 			path = value
 		} else if line == "branch refs/heads/"+branch && resolved(path) != resolved(worktree) {
-			return refused + " (다른 워크트리: " + path + ")"
+			otherPath = path
+			break
 		}
 	}
-	owner, err := git(ctx, repo, "config", "--get", ownerKey(branch))
-	switch {
-	case err == nil && owner != "" && resolved(owner) != resolved(worktree):
-		return refused + " (다른 러너의 워크트리: " + owner + ")"
-	case (err != nil || owner == "") && !legacy:
-		return refused + " (다른 러너가 만든 브랜치일 수 있음)"
+	if otherPath == "" {
+		return ""
+	}
+	owner, _ := git(ctx, repo, "config", "--get", ownerKey(branch))
+	isRunnerWT := (owner != "" && resolved(owner) == resolved(otherPath)) || filepath.Base(filepath.Dir(otherPath)) == "worktrees"
+	if !isRunnerWT {
+		return refused + " (다른 워크트리: " + otherPath + ". 그 워크트리에서 다른 브랜치로 옮기거나 정리한 뒤 다시 시도하세요)"
+	}
+	otherState := State{Dir: filepath.Dir(filepath.Dir(otherPath))}
+	if files, err := otherState.List(); err == nil {
+		target := resolved(otherPath)
+		for _, file := range files {
+			if !file.Ended && resolved(file.Worktree) == target {
+				return refused + " (다른 실행이 사용 중: " + otherPath + ". 그 실행이 끝난 뒤 다시 시도하세요)"
+			}
+		}
+	}
+	held, err := dirty(ctx, otherPath)
+	if err != nil {
+		return refused + " (워크트리 확인 실패: " + otherPath + ": " + err.Error() + ")"
+	}
+	if held {
+		return refused + " (커밋하지 않은 변경이 남은 워크트리: " + otherPath + ". 변경을 커밋하거나 정리한 뒤 다시 시도하세요)"
+	}
+	if _, err := git(ctx, repo, "worktree", "remove", otherPath); err != nil {
+		return "다른 러너의 워크트리 정리 실패: " + otherPath + ": " + err.Error()
 	}
 	return ""
+}
+
+// cleanupClosed removes the worktree of a canceled or failed run once its
+// issue is done or canceled, and deletes the branch only if it is already
+// merged into base (SPEC §8.4, §8.6).
+func cleanupClosed(ctx context.Context, repo, worktree, branch, base string) (string, error) {
+	if _, err := os.Stat(worktree); err == nil {
+		if err := sameRepo(ctx, repo, worktree); err != nil {
+			return "", err
+		}
+		if _, err := git(ctx, repo, "worktree", "remove", "--force", worktree); err != nil {
+			return "", &leftover{fmt.Errorf("워크트리 정리 실패: %w", err)}
+		}
+	}
+	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return "", nil
+	}
+	if base != "" {
+		if _, err := git(ctx, repo, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base); err == nil {
+			if _, err := git(ctx, repo, "branch", "-D", branch); err != nil {
+				return "", &leftover{fmt.Errorf("브랜치 정리 실패: %w", err)}
+			}
+			return "", nil
+		}
+	}
+	return "워크트리 정리됨 (머지되지 않은 브랜치는 남김: " + branch + ")", nil
 }
 
 // Merge joins a run branch into its base with a merge commit (SPEC §8.6),
@@ -210,10 +263,14 @@ func mergeThen(ctx context.Context, repo, worktree, branch, base, squash string,
 	} else if changes != "" {
 		return errors.New("기준 브랜치 " + base + "에 커밋하지 않은 변경 있음: " + target)
 	}
+	if ctx.Err() != nil {
+		return errFinishCanceled
+	}
+	noCancel := context.WithoutCancel(ctx)
 	if squash != "" {
-		err = squashMerge(ctx, target, branch, squash)
+		err = squashMerge(noCancel, target, branch, squash)
 	} else {
-		err = mergeCommit(ctx, target, branch)
+		err = mergeCommit(noCancel, target, branch)
 	}
 	if err != nil {
 		return err
@@ -222,7 +279,7 @@ func mergeThen(ctx context.Context, repo, worktree, branch, base, squash string,
 	if after != nil {
 		failed = after(target)
 	}
-	return joinCleanup(failed, cleanup(ctx, repo, worktree, branch))
+	return joinCleanup(failed, cleanup(noCancel, repo, worktree, branch))
 }
 
 func mergeCommit(ctx context.Context, target, branch string) error {
@@ -249,6 +306,7 @@ func squashMerge(ctx context.Context, target, branch, message string) error {
 		}
 		return fmt.Errorf("머지 실패: %w", err)
 	}
+<<<<<<< HEAD
 	if _, err := git(ctx, target, "diff", "--cached", "--quiet"); err == nil {
 		return nil
 	}
@@ -278,6 +336,9 @@ func merged(ctx context.Context, repo, branch, base string) bool {
 func HasBranch(ctx context.Context, repo, branch string) bool {
 	_, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", branch+"^{commit}")
 	return err == nil
+=======
+	return joinCleanup(failed, cleanup(noCancel, repo, worktree, branch))
+>>>>>>> caa4575 (feat(my-96): clean up closed worktrees, carry over remote/other-runner branches, and handle cancel during finishing)
 }
 
 // baseCheckout finds the checkout that has base checked out, other than the

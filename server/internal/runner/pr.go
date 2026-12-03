@@ -18,11 +18,13 @@ import (
 
 // repoRemote picks the remote that points at repo; origin when none does.
 func repoRemote(ctx context.Context, dir, repo string) string {
-	list, err := git(ctx, dir, "remote")
-	if err == nil {
-		for name := range strings.FieldsSeq(list) {
-			if url, err := git(ctx, dir, "remote", "get-url", name); err == nil && strings.EqualFold(github.ParseRemote(url), repo) {
-				return name
+	if repo != "" {
+		list, err := git(ctx, dir, "remote")
+		if err == nil {
+			for name := range strings.FieldsSeq(list) {
+				if url, err := git(ctx, dir, "remote", "get-url", name); err == nil && strings.EqualFold(github.ParseRemote(url), repo) {
+					return name
+				}
 			}
 		}
 	}
@@ -136,12 +138,19 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 		// `deploy` bot tested before it opened the pull request (SPEC §8.8).
 		if b.SkipApproval && b.Scope != "deploy" {
 			if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
+				if ctx.Err() != nil {
+					return errFinishCanceled
+				}
 				return err
 			}
 		}
+		if ctx.Err() != nil {
+			return errFinishCanceled
+		}
 		// Only the commit pushed from here, and tested here, may be merged.
 		// Without the branch (cleaned up by hand) GitHub's head is taken as is.
-		head, _ := git(ctx, job.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+job.Branch)
+		noCancel := context.WithoutCancel(ctx)
+		head, _ := git(noCancel, job.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+job.Branch)
 		if brief.Deploys(b) {
 			// A crash between the merge and the deploy must not lose the deploy.
 			file.Deploy = true
@@ -150,20 +159,28 @@ func (r *Runner) finishPullRequest(ctx context.Context, job Job, worktree string
 			}
 			owed = true
 		}
-		if err := r.GitHub.Merge(ctx, repo, number, job.MergeMethod, head); err != nil {
+		if err := r.GitHub.Merge(noCancel, repo, number, job.MergeMethod, head); err != nil {
 			return err
 		}
 		output(fmt.Sprintf("PR #%d 머지: %s", number, methodNames[job.MergeMethod]))
 	}
 	var failed error
 	if owed && brief.Deploys(b) {
-		failed = r.deployMerged(ctx, job, worktree, repo, output)
+		if ctx.Err() != nil {
+			output(finishCanceledAfterMerge)
+		} else {
+			failed = r.deployMerged(ctx, job, worktree, repo, output)
+			if failed != nil && ctx.Err() != nil {
+				output(finishCanceledAfterMerge)
+				failed = nil
+			}
+		}
 	}
 	if held {
 		keep(worktree, output)
 		return failed
 	}
-	return joinCleanup(failed, cleanup(ctx, job.Repo, worktree, job.Branch))
+	return joinCleanup(failed, cleanup(context.WithoutCancel(ctx), job.Repo, worktree, job.Branch))
 }
 
 // deployMerged brings the base branch up to what GitHub merged and runs the

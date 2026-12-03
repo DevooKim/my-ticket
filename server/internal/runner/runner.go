@@ -73,8 +73,9 @@ type Runner struct {
 	// when they end after a reconnect.
 	live *session
 	// finishing holds runs whose finish steps are under way, so a finish
-	// sent again after a reconnect does not run them twice at once.
-	finishing map[string]bool
+	// sent again after a reconnect does not run them twice at once, and a
+	// cancel can stop steps before the merge.
+	finishing map[string]context.CancelFunc
 	// publishing is the same for runs whose pull request is being opened.
 	publishing map[string]bool
 	// repos serializes the finish steps of runs that share a repository:
@@ -338,7 +339,7 @@ func (s *session) handle(msg Message) {
 			s.r.Log.Warn("ignore invalid cleanup")
 			return
 		}
-		go s.tidy(*msg.Job)
+		go s.tidy(*msg.Job, msg.State)
 	case TypeWatchPRs:
 		s.watchPullRequests(msg.PRs)
 	case TypeRemote:
@@ -390,9 +391,13 @@ func (s *session) start(job Job, token string) {
 		fail(reason)
 		return
 	}
-	if reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch, r.Profile == ""); reason != "" {
+	carriedOver, reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch, job.Brief.GithubRepo)
+	if reason != "" {
 		fail(reason)
 		return
+	}
+	if job.Brief.Previous != nil && !carriedOver {
+		job.Brief.CodeMissing = true
 	}
 	file := RunFile{
 		Run: job.Run, Issue: job.Issue, URL: r.URL, Token: token, Repo: job.Repo,
@@ -584,6 +589,13 @@ func (s *session) unwatch(run string) {
 
 func (s *session) cancel(run string) {
 	s.unwatch(run)
+	s.r.mu.Lock()
+	cancelFinish := s.r.finishing[run]
+	s.r.mu.Unlock()
+	if cancelFinish != nil {
+		cancelFinish()
+		return
+	}
 	s.r.end(s.ctx, run)
 }
 
@@ -640,11 +652,9 @@ func (s *session) remove(run, issue string) {
 }
 
 // tidy removes the worktree and branch a succeeded run left behind when its
-// cleanup failed (SPEC §8.6). It holds the repository like a finish does,
-// and leaves both alone while another run of the issue works in them or
-// the worktree holds uncommitted work. Without the answer the server asks
-// again on the next connection.
-func (s *session) tidy(job Job) {
+// cleanup failed, or the worktree of a canceled/failed run once its issue is
+// closed (deleting the branch only if already merged, SPEC §8.4, §8.6).
+func (s *session) tidy(job Job, state string) {
 	r := s.r
 	if job.Repo == "" || job.Branch == "" {
 		r.Log.Warn("cleanup: no repository or branch", "run", job.Run)
@@ -672,6 +682,12 @@ func (s *session) tidy(job Job) {
 	}
 	if held {
 		keep(worktree, func(line string) { body = line })
+	} else if state == "canceled" || state == "failed" {
+		body, err = cleanupClosed(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch)
+		if err != nil {
+			r.Log.Warn("cleanup", "run", job.Run, "error", err)
+			return
+		}
 	} else if err := cleanup(s.ctx, job.Repo, worktree, job.Branch); err != nil {
 		r.Log.Warn("cleanup", "run", job.Run, "error", err)
 		return
@@ -749,10 +765,15 @@ func (s *session) finish(job Job) {
 	r := s.r
 	r.mu.Lock()
 	if r.finishing == nil {
-		r.finishing = map[string]bool{}
+		r.finishing = map[string]context.CancelFunc{}
 	}
-	busy := r.finishing[job.Run]
-	r.finishing[job.Run] = true
+	_, busy := r.finishing[job.Run]
+	var finishCtx context.Context
+	var finishCancel context.CancelFunc
+	if !busy {
+		finishCtx, finishCancel = context.WithCancel(s.base)
+		r.finishing[job.Run] = finishCancel
+	}
 	r.mu.Unlock()
 	if busy {
 		return
@@ -761,18 +782,25 @@ func (s *session) finish(job Job) {
 	s.unwatch(job.Run)
 	go func() {
 		defer func() {
+			finishCancel()
 			r.mu.Lock()
 			delete(r.finishing, job.Run)
 			r.mu.Unlock()
 		}()
-		ctx := s.base
+		ctx := finishCtx
 		if file, err := r.State.Load(job.Run); err == nil && file.Terminal != "" && file.Failed == "" {
-			if err := r.Adapter.Cancel(ctx, file.Terminal); err != nil {
+			if err := r.Adapter.Cancel(context.WithoutCancel(ctx), file.Terminal); err != nil {
 				r.Log.Warn("cancel terminal", "run", job.Run, "error", err)
 			}
 		}
 		output := func(body string) { r.report(Message{T: TypeOutput, Run: job.Run, Body: body}) }
 		err := r.runFinish(ctx, job, output)
+		if errors.Is(err, errFinishCanceled) {
+			if err := r.State.Remove(job.Run); err != nil {
+				r.Log.Warn("remove run file", "run", job.Run, "error", err)
+			}
+			return
+		}
 		left, ok := onlyLeftover(err)
 		if err != nil && !ok {
 			r.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: "완료 단계 실패: " + err.Error()})
@@ -780,7 +808,7 @@ func (s *session) finish(job Job) {
 		}
 		// Done issues keep no terminals; a failed or canceled one stays
 		// until then so its screen can be read.
-		if err := r.Adapter.Remove(ctx, job.Issue, ""); err != nil {
+		if err := r.Adapter.Remove(context.WithoutCancel(ctx), job.Issue, ""); err != nil {
 			r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
 		}
 		// A failed cleanup rides on the success: the server asks for it again.
@@ -809,6 +837,9 @@ func (r *Runner) runFinish(ctx context.Context, job Job, output func(string)) er
 	}
 	unlock := r.lockRepo(ctx, job.Repo)
 	defer unlock()
+	if ctx.Err() != nil {
+		return errFinishCanceled
+	}
 	worktree := r.State.Worktree(job.Issue)
 	finish := r.Finish
 	if job.Brief.PullRequest && !job.Brief.IntoParent {
@@ -818,6 +849,9 @@ func (r *Runner) runFinish(ctx context.Context, job Job, output func(string)) er
 	err := sameRepo(ctx, job.Repo, worktree)
 	if err == nil {
 		err = finish(ctx, job, worktree, output)
+	}
+	if errors.Is(err, errFinishCanceled) {
+		return err
 	}
 	file := r.runFile(job)
 	file.Ended, file.Terminal = true, ""
@@ -898,7 +932,7 @@ func (s *session) approve(job Job) {
 		}
 		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
 	}
-	if reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch, r.Profile == ""); reason != "" {
+	if _, reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch, job.Brief.GithubRepo); reason != "" {
 		fail(reason)
 		return
 	}

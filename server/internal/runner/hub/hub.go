@@ -393,22 +393,22 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 	if err != nil {
 		return err
 	}
-	for _, run := range leftovers {
+	for _, item := range leftovers {
 		s.mu.Lock()
-		due := !s.live[run] && !s.tidying[run]
+		due := !s.live[item.Run] && !s.tidying[item.Run]
 		if due {
-			s.tidying[run] = true
+			s.tidying[item.Run] = true
 		}
 		s.mu.Unlock()
 		if !due {
 			continue
 		}
-		job, err := mutate.LoadJob(ctx, h.conn, run)
+		job, err := mutate.LoadJob(ctx, h.conn, item.Run)
 		if err != nil {
 			return err
 		}
-		if err := s.send(runner.Message{T: runner.TypeCleanup, Run: run, Job: wireJob(job)}); err != nil {
-			h.Log.WarnContext(ctx, "clean up worktree on runner", "run", run, "error", err)
+		if err := s.send(runner.Message{T: runner.TypeCleanup, Run: item.Run, State: item.State, Job: wireJob(job)}); err != nil {
+			h.Log.WarnContext(ctx, "clean up worktree on runner", "run", item.Run, "error", err)
 		}
 	}
 	return nil

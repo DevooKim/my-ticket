@@ -105,50 +105,70 @@ func TestModelDetectionUsesEnv(t *testing.T) {
 	}
 }
 
-func TestBranchOfAnotherRunnerIsRefused(t *testing.T) {
+func TestBranchOfAnotherRunner(t *testing.T) {
 	ctx := context.Background()
 	repo := gitRepo(t)
 	mine, theirs := State{Dir: t.TempDir()}, State{Dir: t.TempDir()}
-	// Two runners whose servers both have issue LIB-1 share the repository.
-	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
+
+	// Another runner creates the branch and leaves a live run on it: refused.
+	if _, reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", ""); reason != "" {
 		t.Fatal(reason)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); !strings.HasPrefix(reason, "브랜치가 이미 있음: mt/lib-1 (다른 워크트리") {
-		t.Fatalf("checked-out branch: %q", reason)
-	}
-	// With its worktree gone the branch is still theirs.
-	if _, err := git(ctx, repo, "worktree", "remove", "--force", theirs.Worktree("LIB-1")); err != nil {
+	liveRun := "01938240-6c00-7000-8000-0000000000aa"
+	if err := theirs.Save(RunFile{Run: liveRun, Issue: "LIB-1", Worktree: theirs.Worktree("LIB-1"), Branch: "mt/lib-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); !strings.HasPrefix(reason, "브랜치가 이미 있음: mt/lib-1 (다른 러너의 워크트리") {
-		t.Fatalf("branch without worktree: %q", reason)
+	if _, reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", ""); !strings.Contains(reason, "다른 실행이 사용 중") || !strings.Contains(reason, theirs.Worktree("LIB-1")) {
+		t.Fatalf("live run worktree: %q", reason)
 	}
-	if _, err := os.Stat(mine.Worktree("LIB-1")); err == nil {
-		t.Fatal("made a worktree on another runner's branch")
+	if err := theirs.Remove(liveRun); err != nil {
+		t.Fatal(err)
 	}
-	// Its owner takes it up again, and the cleanup forgets the owner with the branch.
-	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
-		t.Fatal(reason)
+
+	// Idle other-runner worktree with uncommitted changes: refused with path and guidance.
+	if err := os.WriteFile(filepath.Join(theirs.Worktree("LIB-1"), "wip.txt"), []byte("wip"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	if _, reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", ""); !strings.Contains(reason, "커밋하지 않은 변경이 남은 워크트리") || !strings.Contains(reason, theirs.Worktree("LIB-1")) {
+		t.Fatalf("dirty other worktree: %q", reason)
+	}
+	if err := os.Remove(filepath.Join(theirs.Worktree("LIB-1"), "wip.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clean, idle other-runner worktree: removed and branch is carried over.
+	carried, reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", "")
+	if reason != "" || !carried {
+		t.Fatalf("clean other worktree: carried=%v reason=%q", carried, reason)
+	}
+	if _, err := os.Stat(theirs.Worktree("LIB-1")); !os.IsNotExist(err) {
+		t.Fatalf("expected old worktree to be removed, err=%v", err)
+	}
+
+	// Detached branch (no worktree checked out): reused directly.
+	if _, err := git(ctx, repo, "worktree", "remove", "--force", mine.Worktree("LIB-1")); err != nil {
+		t.Fatal(err)
+	}
+	carried, reason = prepareWorktree(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1", "main", "")
+	if reason != "" || !carried {
+		t.Fatalf("detached branch reuse: carried=%v reason=%q", carried, reason)
+	}
+
+	// Cleanup forgets the owner with the branch.
 	if err := cleanup(ctx, repo, theirs.Worktree("LIB-1"), "mt/lib-1"); err != nil {
 		t.Fatal(err)
 	}
 	if owner, err := git(ctx, repo, "config", "--get", ownerKey("mt/lib-1")); err == nil {
 		t.Fatalf("owner left after cleanup: %q", owner)
 	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-1"), "mt/lib-1", "main", true); reason != "" {
-		t.Fatal(reason)
-	}
-	// A branch from before owners were recorded is the default runner's: a
-	// profile runner leaves it alone, the default one reuses it as before.
-	if _, err := git(ctx, repo, "branch", "mt/lib-2", "main"); err != nil {
+
+	// A non-runner manual worktree holding the branch is never removed.
+	manual := filepath.Join(t.TempDir(), "manual-wt")
+	if _, err := git(ctx, repo, "worktree", "add", "-b", "mt/lib-2", manual, "main"); err != nil {
 		t.Fatal(err)
 	}
-	if reason := prepareWorktree(ctx, repo, theirs.Worktree("LIB-2"), "mt/lib-2", "main", false); reason != "브랜치가 이미 있음: mt/lib-2 (다른 러너가 만든 브랜치일 수 있음)" {
-		t.Fatalf("unrecorded branch on a profile runner: %q", reason)
-	}
-	if reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-2"), "mt/lib-2", "main", true); reason != "" {
-		t.Fatal(reason)
+	if _, reason := prepareWorktree(ctx, repo, mine.Worktree("LIB-2"), "mt/lib-2", "main", ""); !strings.Contains(reason, "다른 워크트리") || !strings.Contains(reason, manual) {
+		t.Fatalf("manual worktree: %q", reason)
 	}
 }
 
@@ -258,6 +278,74 @@ func TestEnvValuesStayOffTheServerAndLog(t *testing.T) {
 type lockedWriter struct {
 	w  *bytes.Buffer
 	mu *sync.Mutex
+}
+
+// TestRemoteBranchCarryOverAndCodeMissing verifies that another machine
+// fetches mt/<key> from a remote when available, and marks CodeMissing when
+// no remote branch exists so the first message tells the agent.
+func TestRemoteBranchCarryOverAndCodeMissing(t *testing.T) {
+	ctx := context.Background()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if _, err := git(ctx, t.TempDir(), "init", "--bare", remote); err != nil {
+		t.Fatal(err)
+	}
+	machine1 := gitRepo(t)
+	if _, err := git(ctx, machine1, "remote", "add", "origin", remote); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, machine1, "push", "-u", "origin", "main"); err != nil {
+		t.Fatal(err)
+	}
+	// Machine 1 commits on mt/web-1 and pushes to remote.
+	st1 := State{Dir: t.TempDir()}
+	if _, reason := prepareWorktree(ctx, machine1, st1.Worktree("WEB-1"), "mt/web-1", "main", ""); reason != "" {
+		t.Fatal(reason)
+	}
+	wt1 := st1.Worktree("WEB-1")
+	if err := os.WriteFile(filepath.Join(wt1, "carry.txt"), []byte("from machine 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, wt1, "add", "carry.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, wt1, "commit", "-m", "work on machine 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, wt1, "push", "origin", "mt/web-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Machine 2 clones the bare remote (no local mt/web-1 branch).
+	machine2 := filepath.Join(t.TempDir(), "machine2")
+	if _, err := git(ctx, t.TempDir(), "clone", remote, machine2); err != nil {
+		t.Fatal(err)
+	}
+	st2 := State{Dir: t.TempDir()}
+	carried, reason := prepareWorktree(ctx, machine2, st2.Worktree("WEB-1"), "mt/web-1", "main", "")
+	if reason != "" || !carried {
+		t.Fatalf("remote carry over: carried=%v reason=%q", carried, reason)
+	}
+	data, err := os.ReadFile(filepath.Join(st2.Worktree("WEB-1"), "carry.txt"))
+	if err != nil || strings.TrimSpace(string(data)) != "from machine 1" {
+		t.Fatalf("expected commit from machine 1, got %q err=%v", string(data), err)
+	}
+
+	// For WEB-2 (no remote branch), machine 2 starts fresh from main and sets CodeMissing.
+	carried, reason = prepareWorktree(ctx, machine2, st2.Worktree("WEB-2"), "mt/web-2", "main", "")
+	if reason != "" || carried {
+		t.Fatalf("fresh branch: carried=%v reason=%q", carried, reason)
+	}
+	msg := FirstMessage(Job{
+		Issue: "WEB-2",
+		Brief: brief.Brief{
+			Issue:       brief.Issue{Key: "WEB-2", Title: "새 작업"},
+			Previous:    &brief.Attempt{Attempt: 1, State: "canceled", Summary: "중간 저장"},
+			CodeMissing: !carried,
+		},
+	})
+	if !strings.Contains(msg, "이전 시도의 코드가 이 기기로 넘어오지 않아 기준 브랜치에서 새로 시작한다.") {
+		t.Fatalf("first message missing code-missing note:\n%s", msg)
+	}
 }
 
 func (l *lockedWriter) Write(p []byte) (int, error) {

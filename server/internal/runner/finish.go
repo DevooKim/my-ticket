@@ -14,6 +14,12 @@ import (
 	"my-ticket/server/internal/brief"
 )
 
+// errFinishCanceled marks a finish step stopped before merging because the
+// run was canceled (SPEC §8.6).
+var errFinishCanceled = errors.New("실행 취소됨")
+
+const finishCanceledAfterMerge = "실행이 취소되었으나 이미 머지되어 완료로 처리함 (남은 배포 단계를 건너뜀)"
+
 // FinishFunc runs the finish steps (test, merge, push, deploy) of a run.
 // output adds a line to the run history.
 type FinishFunc func(ctx context.Context, job Job, worktree string, output func(string)) error
@@ -62,21 +68,49 @@ func Finish(ctx context.Context, job Job, worktree string, output func(string)) 
 	// An approved run is not tested here: the person saw the work (SPEC §8.6).
 	if b.SkipApproval {
 		if err := step(ctx, worktree, "테스트", b.TestCmd, output); err != nil {
+			if ctx.Err() != nil {
+				return errFinishCanceled
+			}
 			return err
 		}
+	}
+	if ctx.Err() != nil {
+		return errFinishCanceled
 	}
 	squash := ""
 	if b.Squash {
 		squash = squashMessage(job)
 	}
 	return mergeThen(ctx, job.Repo, worktree, job.Branch, job.BaseBranch, squash, func(dir string) error {
+		if ctx.Err() != nil {
+			if b.Push || brief.Deploys(b) {
+				output(finishCanceledAfterMerge)
+			}
+			return nil
+		}
 		if b.Push {
 			if err := push(ctx, dir, job.BaseBranch, output); err != nil {
+				if ctx.Err() != nil {
+					output(finishCanceledAfterMerge)
+					return nil
+				}
 				return err
 			}
 		}
+		if ctx.Err() != nil {
+			if brief.Deploys(b) {
+				output(finishCanceledAfterMerge)
+			}
+			return nil
+		}
 		if brief.Deploys(b) {
-			return step(ctx, dir, "배포", b.DeployCmd, output)
+			if err := step(ctx, dir, "배포", b.DeployCmd, output); err != nil {
+				if ctx.Err() != nil {
+					output(finishCanceledAfterMerge)
+					return nil
+				}
+				return err
+			}
 		}
 		return nil
 	})
