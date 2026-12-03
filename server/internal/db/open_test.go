@@ -59,7 +59,7 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 			}
 			var logged int
 			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM changes WHERE entity_id = '01938240-6c00-7000-8000-000000000003'
-				AND json_extract(row, '$.deleted_at') IS NULL`).Scan(&logged); err != nil || logged != 2 {
+				AND json_extract(row, '$.deleted_at') IS NULL`).Scan(&logged); err != nil || logged != 3 {
 				t.Fatalf("orchestrator changes = %d, %v", logged, err)
 			}
 
@@ -71,6 +71,94 @@ func TestOpenMigratesAndSeedsOnce(t *testing.T) {
 			}
 			if err := queries.UpdateSetting(ctx, db.UpdateSettingParams{Key: key, Value: "3"}); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The seed sentence on --model and --effort is fixed only in an orchestrator
+// the user never edited, and devices learn of it from the change log.
+func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
+	ctx := t.Context()
+	const (
+		id     = "01938240-6c00-7000-8000-000000000003"
+		oldSay = "모델이나 effort가 비어 있는 봇에게는 일의 크기에 맞춰 `--model`, `--effort`를 정한다."
+		newSay = "`--model`은 모델을 비워 둔 봇에게만, `--effort`는 effort를 비워 둔 봇에게만 일의 크기에 맞춰 정한다."
+	)
+	path := filepath.Join(t.TempDir(), "my-ticket.db")
+	instructions := func(conn *sql.DB) string {
+		var text string
+		if err := conn.QueryRowContext(ctx, `SELECT instructions FROM bots WHERE actor_id = ?`, id).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	logged := func(conn *sql.DB) (count int, last string) {
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM changes WHERE entity = 'bots' AND entity_id = ?`, id).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.QueryRowContext(ctx, `SELECT json_extract(row, '$.instructions') FROM changes WHERE entity = 'bots' AND entity_id = ?
+			ORDER BY seq DESC LIMIT 1`, id).Scan(&last); err != nil {
+			t.Fatal(err)
+		}
+		return count, last
+	}
+	conn, err := db.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed := instructions(conn)
+	if !strings.Contains(fixed, newSay) || strings.Contains(fixed, oldSay) {
+		t.Fatalf("a new database keeps the old sentence:\n%s", fixed)
+	}
+	if count, last := logged(conn); count != 2 || last != fixed {
+		t.Fatalf("change log has %d rows for the orchestrator, last = %q", count, last)
+	}
+	seed := strings.Replace(fixed, newSay, oldSay, 1)
+
+	// Take the migration back as an upgrade from the old release would find the database.
+	rewind := func(text string) {
+		for _, query := range []string{
+			`DELETE FROM goose_db_version WHERE version_id = 15`,
+			`DELETE FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `' AND seq > (SELECT min(seq) FROM changes WHERE entity = 'bots' AND entity_id = '` + id + `')`,
+		} {
+			if _, err := conn.ExecContext(ctx, query); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE bots SET instructions = ? WHERE actor_id = ?`, text, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if conn, err = db.Open(ctx, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { conn.Close() }()
+
+	for _, tc := range []struct {
+		name, before, after string
+		wantLogged          int
+	}{
+		{"the seed text is fixed and logged", seed, fixed, 2},
+		{"an edited orchestrator is left alone", seed + "\n추가: 항상 한국어로 쓴다.", seed + "\n추가: 항상 한국어로 쓴다.", 1},
+		{"an edited sentence is left alone", strings.Replace(seed, "일의 크기에", "일의 규모에", 1), strings.Replace(seed, "일의 크기에", "일의 규모에", 1), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rewind(tc.before)
+			if got := instructions(conn); got != tc.after {
+				t.Fatalf("instructions:\n%s\nwant:\n%s", got, tc.after)
+			}
+			// 'last' is the bot row the devices read: the new text, or the seed's own row.
+			count, last := logged(conn)
+			wantLast := fixed
+			if tc.wantLogged == 1 {
+				wantLast = seed
+			}
+			if count != tc.wantLogged || last != wantLast {
+				t.Fatalf("change log has %d bot rows, last = %q", count, last)
 			}
 		})
 	}

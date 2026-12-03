@@ -33,7 +33,7 @@ func TestWebSocketPingsWhenIdleAndStillDeliversChanges(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/sync/ws?since=2", strings.TrimPrefix(srv.URL, "http")), nil)
+	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/sync/ws?since=3", strings.TrimPrefix(srv.URL, "http")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
