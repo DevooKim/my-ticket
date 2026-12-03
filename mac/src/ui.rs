@@ -341,6 +341,11 @@ impl Root {
             .child(div().flex_1())
             .children(status_lines.into_iter().map(|line| meta(line).px(px(10.))))
             .child(runner)
+            .child(
+                meta(format!("버전 {}", mtcore::version::version()))
+                    .px(px(10.))
+                    .pt(px(8.)),
+            )
     }
 
     /// The embedded runner: only problems are shown, plus the runner's own

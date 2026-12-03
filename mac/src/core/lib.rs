@@ -13,6 +13,7 @@ pub mod secrets;
 pub mod store;
 pub mod sync;
 pub mod time;
+pub mod version;
 pub mod view;
 
 pub use error::{Error, Result};
