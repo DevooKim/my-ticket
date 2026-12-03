@@ -160,7 +160,7 @@ func parse(args []string) ([]string, map[string]string, bool, error) {
 }
 func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) error {
 	for k := range opts {
-		if k != "url" && k != "token" && k != "profile" {
+		if k != "url" && k != "token" && k != "profile" && k != "login" {
 			return fmt.Errorf("unknown option --%s", k)
 		}
 	}
@@ -197,7 +197,13 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 		if e != nil && password == "" {
 			return errors.New("enter a password")
 		}
-		_, resp, e := c.call(ctx, cfg, "POST", "/api/login", map[string]string{"password": strings.TrimRight(password, "\r\n")}, nil)
+		// Since 0.2.0 an account signs in with its login (SPEC §13.1); the
+		// first account before it chose one signs in without.
+		body := map[string]string{"password": strings.TrimRight(password, "\r\n")}
+		if login, ok := opts["login"]; ok {
+			body["login"] = login
+		}
+		_, resp, e := c.call(ctx, cfg, "POST", "/api/login", body, nil)
 		if e != nil {
 			return e
 		}

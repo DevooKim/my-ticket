@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -178,6 +179,40 @@ func TestPasswordLogin(t *testing.T) {
 		}
 		if strings.Contains(string(b), "password") || !strings.Contains(string(b), "issued-token") || asked != tc.actor {
 			t.Fatalf("%s: password stored, token missing or token for %q", tc.cookie, asked)
+		}
+	}
+}
+
+// --login names the account to sign in to (0.2.0); without it the body has
+// no login, as a 0.1.0 server expects.
+func TestPasswordLoginNamesTheAccount(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want map[string]string
+	}{
+		{[]string{"login", "--login", "minji"}, map[string]string{"login": "minji", "password": "password"}},
+		{[]string{"login"}, map[string]string{"password": "password"}},
+	} {
+		var sent map[string]string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/login":
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				http.SetCookie(w, &http.Cookie{Name: "mt_session_account-1", Value: "session", Secure: true})
+			case "/api/sync/bootstrap":
+				fmt.Fprint(w, `{"rows":{"actors":[]}}`)
+			case "/api/tokens":
+				fmt.Fprint(w, `{"token":"issued-token"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		var out bytes.Buffer
+		c := &cli{in: strings.NewReader(server.URL + "\npassword\n"), out: &out, errout: &out, client: server.Client(), configPath: filepath.Join(t.TempDir(), "config.toml")}
+		err := c.run(context.Background(), tc.args)
+		server.Close()
+		if err != nil || !maps.Equal(sent, tc.want) {
+			t.Fatalf("%v: sent %v, %v", tc.args, sent, err)
 		}
 	}
 }
