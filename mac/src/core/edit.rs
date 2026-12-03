@@ -17,7 +17,37 @@ pub struct Editor {
     reversed: bool,
     /// Byte range of the text still being composed.
     marked: Option<Range<usize>>,
+    history: History,
 }
+
+/// Undo and redo, as text fields on macOS keep them: a run of typing is one
+/// step, and moving the caret starts a new one.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// The kind of the step still open, which the next edit of the same kind joins.
+    open: Option<Kind>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    text: String,
+    selected: Range<usize>,
+    reversed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// Keys and composed syllables.
+    Typing,
+    /// Backspace and forward delete, one character at a time.
+    Deleting,
+    /// Paste, cut and the word and line deletes: always a step of their own.
+    Other,
+}
+
+const HISTORY_LIMIT: usize = 100;
 
 impl Editor {
     pub fn new(text: &str) -> Self {
@@ -56,11 +86,14 @@ impl Editor {
         }
     }
 
+    /// Replaces the whole text, as loading or clearing a field does; the
+    /// previous text cannot be brought back with undo.
     pub fn set_text(&mut self, text: &str) {
         self.text = text.to_string();
         self.selected = text.len()..text.len();
         self.reversed = false;
         self.marked = None;
+        self.history = History::default();
     }
 
     pub fn clear(&mut self) {
@@ -105,8 +138,9 @@ impl Editor {
         self.marked.as_ref().map(|r| self.range_to_utf16(r))
     }
 
-    pub fn unmark(&mut self) {
-        self.marked = None;
+    /// Keeps the composing text as typed text. Returns whether anything was marked.
+    pub fn unmark(&mut self) -> bool {
+        self.marked.take().is_some()
     }
 
     fn target(&self, range16: Option<Range<usize>>) -> Range<usize> {
@@ -119,12 +153,14 @@ impl Editor {
     /// `insertText`: commits text (a finished syllable, or a typed key) in place
     /// of the given range, else the composing text, else the selection.
     pub fn replace(&mut self, range16: Option<Range<usize>>, new_text: &str) {
-        let range = self.target(range16);
-        self.text.replace_range(range.clone(), new_text);
-        let caret = range.start + new_text.len();
-        self.selected = caret..caret;
-        self.reversed = false;
-        self.marked = None;
+        self.edit(Kind::Typing, |e| {
+            let range = e.target(range16);
+            e.text.replace_range(range.clone(), new_text);
+            let caret = range.start + new_text.len();
+            e.selected = caret..caret;
+            e.reversed = false;
+            e.marked = None;
+        });
     }
 
     /// `setMarkedText`: shows composing text. `selected16` is relative to `new_text`.
@@ -134,48 +170,86 @@ impl Editor {
         new_text: &str,
         selected16: Option<Range<usize>>,
     ) {
-        let range = self.target(range16);
-        self.text.replace_range(range.clone(), new_text);
-        self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
-        self.selected = match selected16 {
-            Some(sel) => {
-                let start = utf8_offset(new_text, sel.start);
-                let end = utf8_offset(new_text, sel.end).max(start);
-                range.start + start..range.start + end
-            }
-            None => {
-                let caret = range.start + new_text.len();
-                caret..caret
-            }
-        };
-        self.reversed = false;
+        self.edit(Kind::Typing, |e| {
+            let range = e.target(range16);
+            e.text.replace_range(range.clone(), new_text);
+            e.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+            e.selected = match selected16 {
+                Some(sel) => {
+                    let start = utf8_offset(new_text, sel.start);
+                    let end = utf8_offset(new_text, sel.end).max(start);
+                    range.start + start..range.start + end
+                }
+                None => {
+                    let caret = range.start + new_text.len();
+                    caret..caret
+                }
+            };
+            e.reversed = false;
+        });
     }
 
-    // Editing keys. While composing, macOS gives these keys to the input
-    // method first, so they normally arrive here only with nothing marked.
+    // Editing keys. While composing, macOS gives these keys to the input method
+    // first; the Korean one commits the syllable and passes the key on, so they
+    // normally arrive here with nothing marked. If something is still marked,
+    // each key treats it as typed text, which gives the same result.
 
+    /// Backspace. Still composing, it takes away the composing text only.
     pub fn backspace(&mut self) {
-        if let Some(marked) = self.marked.take() {
-            self.selected = marked;
-        } else if self.selected.is_empty() {
-            self.select_to(self.previous_boundary(self.cursor()));
-        }
-        self.replace_selection("");
+        self.edit(Kind::Deleting, |e| {
+            if let Some(marked) = e.marked.take() {
+                e.selected = marked;
+            } else if e.selected.is_empty() {
+                e.select_to(e.previous_boundary(e.cursor()));
+            }
+            e.replace_selection("");
+        });
     }
 
+    /// Forward delete (fn-delete, ⌃D).
     pub fn delete(&mut self) {
-        if let Some(marked) = self.marked.take() {
-            self.selected = marked;
-        } else if self.selected.is_empty() {
-            self.select_to(self.next_boundary(self.cursor()));
-        }
-        self.replace_selection("");
+        self.delete_to(Kind::Deleting, Editor::next_boundary);
+    }
+
+    /// ⌥⌫
+    pub fn delete_word_back(&mut self) {
+        self.delete_to(Kind::Other, Editor::previous_word_start);
+    }
+
+    /// ⌥⌦
+    pub fn delete_word_forward(&mut self) {
+        self.delete_to(Kind::Other, Editor::next_word_end);
+    }
+
+    /// ⌘⌫
+    pub fn delete_to_start(&mut self) {
+        self.delete_to(Kind::Other, |_, _| 0);
+    }
+
+    /// ⌘⌦, ⌃K
+    pub fn delete_to_end(&mut self) {
+        self.delete_to(Kind::Other, |e, _| e.text.len());
+    }
+
+    /// Deletes the selection, or from the caret to where `to` points.
+    fn delete_to(&mut self, kind: Kind, to: impl Fn(&Editor, usize) -> usize) {
+        self.edit(kind, |e| {
+            e.marked = None;
+            if e.selected.is_empty() {
+                let caret = e.cursor();
+                let target = to(e, caret);
+                e.selected = caret.min(target)..caret.max(target);
+            }
+            e.replace_selection("");
+        });
     }
 
     /// Typing or pasting outside composition.
     pub fn insert(&mut self, text: &str) {
-        self.marked = None;
-        self.replace_selection(text);
+        self.edit(Kind::Other, |e| {
+            e.marked = None;
+            e.replace_selection(text);
+        });
     }
 
     fn replace_selection(&mut self, text: &str) {
@@ -186,7 +260,11 @@ impl Editor {
         self.reversed = false;
     }
 
+    // Caret movement. Each one keeps composing text as typed and ends the undo step.
+
+    /// ←: one character, or to the start of the selection.
     pub fn left(&mut self) {
+        self.unmark();
         let to = if self.selected.is_empty() {
             self.previous_boundary(self.cursor())
         } else {
@@ -195,7 +273,9 @@ impl Editor {
         self.move_to(to);
     }
 
+    /// →: one character, or to the end of the selection.
     pub fn right(&mut self) {
+        self.unmark();
         let to = if self.selected.is_empty() {
             self.next_boundary(self.cursor())
         } else {
@@ -204,25 +284,72 @@ impl Editor {
         self.move_to(to);
     }
 
-    pub fn select_left(&mut self) {
-        self.select_to(self.previous_boundary(self.cursor()));
+    /// ⌥←
+    pub fn word_left(&mut self) {
+        self.unmark();
+        self.move_to(self.previous_word_start(self.selected.start));
     }
 
-    pub fn select_right(&mut self) {
-        self.select_to(self.next_boundary(self.cursor()));
+    /// ⌥→
+    pub fn word_right(&mut self) {
+        self.unmark();
+        self.move_to(self.next_word_end(self.selected.end));
     }
 
+    /// ⌘←, Home, ⌃A, ↑
     pub fn home(&mut self) {
+        self.unmark();
         self.move_to(0);
     }
 
+    /// ⌘→, End, ⌃E, ↓
     pub fn end(&mut self) {
+        self.unmark();
         self.move_to(self.text.len());
     }
 
+    /// ⇧←
+    pub fn select_left(&mut self) {
+        self.unmark();
+        self.select_to(self.previous_boundary(self.cursor()));
+    }
+
+    /// ⇧→
+    pub fn select_right(&mut self) {
+        self.unmark();
+        self.select_to(self.next_boundary(self.cursor()));
+    }
+
+    /// ⇧⌥←
+    pub fn select_word_left(&mut self) {
+        self.unmark();
+        self.select_to(self.previous_word_start(self.cursor()));
+    }
+
+    /// ⇧⌥→
+    pub fn select_word_right(&mut self) {
+        self.unmark();
+        self.select_to(self.next_word_end(self.cursor()));
+    }
+
+    /// ⇧⌘←, ⇧Home, ⇧↑
+    pub fn select_to_start(&mut self) {
+        self.unmark();
+        self.select_to(0);
+    }
+
+    /// ⇧⌘→, ⇧End, ⇧↓
+    pub fn select_to_end(&mut self) {
+        self.unmark();
+        self.select_to(self.text.len());
+    }
+
+    /// ⌘A
     pub fn select_all(&mut self) {
+        self.unmark();
         self.selected = 0..self.text.len();
         self.reversed = false;
+        self.history.open = None;
     }
 
     pub fn selected_text(&self) -> &str {
@@ -233,6 +360,7 @@ impl Editor {
         let offset = self.snap(offset);
         self.selected = offset..offset;
         self.reversed = false;
+        self.history.open = None;
     }
 
     /// Extends the selection from its anchor to `offset` (shift+arrow, drag).
@@ -247,6 +375,69 @@ impl Editor {
             self.reversed = !self.reversed;
             self.selected = self.selected.end..self.selected.start;
         }
+        self.history.open = None;
+    }
+
+    // Undo and redo (⌘Z, ⇧⌘Z). Composing text is kept as typed first, so it
+    // belongs to the step being undone.
+
+    pub fn undo(&mut self) -> bool {
+        self.unmark();
+        let Some(snapshot) = self.history.undo.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.history.redo.push(current);
+        self.restore(snapshot);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.unmark();
+        let Some(snapshot) = self.history.redo.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.history.undo.push(current);
+        self.restore(snapshot);
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.text.clone(),
+            selected: self.selected.clone(),
+            reversed: self.reversed,
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.text = snapshot.text;
+        self.selected = snapshot.selected;
+        self.reversed = snapshot.reversed;
+        self.marked = None;
+        self.history.open = None;
+    }
+
+    /// Runs one edit and records the text before it, unless the edit joins
+    /// the open step (more typing after typing). Edits that change nothing
+    /// leave the history alone.
+    fn edit(&mut self, kind: Kind, change: impl FnOnce(&mut Editor)) {
+        let before = self.snapshot();
+        let open = self.history.open;
+        change(self);
+        if self.text == before.text {
+            return;
+        }
+        let joins = kind != Kind::Other && open == Some(kind);
+        if !joins {
+            self.history.undo.push(before);
+            if self.history.undo.len() > HISTORY_LIMIT {
+                self.history.undo.remove(0);
+            }
+        }
+        self.history.redo.clear();
+        self.history.open = Some(kind);
     }
 
     fn snap(&self, offset: usize) -> usize {
@@ -271,6 +462,39 @@ impl Editor {
             .find_map(|(i, _)| (i > offset).then_some(i))
             .unwrap_or(self.text.len())
     }
+
+    /// The start of the word before `offset`, skipping spaces and punctuation
+    /// first. Hangul, Latin letters and digits are word characters alike, so a
+    /// word ends only at a space or a punctuation mark ("이슈를", "API를").
+    pub fn previous_word_start(&self, offset: usize) -> usize {
+        let mut graphemes = self.text[..offset].grapheme_indices(true).rev().peekable();
+        while graphemes.next_if(|(_, g)| !is_word(g)).is_some() {}
+        let mut start = graphemes.peek().map_or(0, |(i, g)| i + g.len());
+        while let Some((i, _)) = graphemes.next_if(|(_, g)| is_word(g)) {
+            start = i;
+        }
+        start
+    }
+
+    /// The end of the word after `offset`, skipping spaces and punctuation first.
+    pub fn next_word_end(&self, offset: usize) -> usize {
+        let mut graphemes = self.text[offset..].grapheme_indices(true).peekable();
+        while graphemes.next_if(|(_, g)| !is_word(g)).is_some() {}
+        let mut end = graphemes
+            .peek()
+            .map_or(self.text.len() - offset, |(i, _)| *i);
+        while let Some((i, g)) = graphemes.next_if(|(_, g)| is_word(g)) {
+            end = i + g.len();
+        }
+        offset + end
+    }
+}
+
+fn is_word(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// The marked texts a Korean input method shows while one syllable is typed:
@@ -521,5 +745,291 @@ mod tests {
         e.replace_and_mark(None, "가", None);
         e.replace(Some(0..1), "Z");
         assert_eq!((e.text(), e.marked()), ("Zbc가", None));
+    }
+
+    /// Builds an editor from a picture of its state: `|` is the caret, `[`…`]`
+    /// a selection with the caret at `]` (written `]`…`[` when the caret is at
+    /// the start), `{`…`}` the composing text.
+    fn parse(picture: &str) -> Editor {
+        let mut text = String::new();
+        let (mut caret, mut open, mut close, mut mark) = (None, None, None, (None, None));
+        for ch in picture.chars() {
+            match ch {
+                '|' => caret = Some(text.len()),
+                '[' => open = Some(text.len()),
+                ']' => close = Some(text.len()),
+                '{' => mark.0 = Some(text.len()),
+                '}' => mark.1 = Some(text.len()),
+                _ => text.push(ch),
+            }
+        }
+        let mut e = Editor::new(&text);
+        match (open, close) {
+            (Some(a), Some(b)) => {
+                e.selected = a.min(b)..a.max(b);
+                e.reversed = b < a;
+            }
+            _ => {
+                let at = caret.or(mark.1).unwrap_or(text.len());
+                e.selected = at..at;
+            }
+        }
+        if let (Some(a), Some(b)) = mark {
+            e.marked = Some(a..b);
+        }
+        check(&e);
+        e
+    }
+
+    fn picture(e: &Editor) -> String {
+        let mut marks: Vec<(usize, char)> = Vec::new();
+        if let Some(m) = e.marked() {
+            marks.push((m.start, '{'));
+            marks.push((m.end, '}'));
+        }
+        let s = e.selected();
+        if s.is_empty() {
+            marks.push((s.start, '|'));
+        } else if e.reversed {
+            marks.push((s.start, ']'));
+            marks.push((s.end, '['));
+        } else {
+            marks.push((s.start, '['));
+            marks.push((s.end, ']'));
+        }
+        // At the same offset: a closing mark before the caret, an opening one after.
+        marks.sort_by_key(|&(at, ch)| (at, "}]|[{".find(ch)));
+        let mut out = String::new();
+        let mut last = 0;
+        for (at, ch) in marks {
+            out.push_str(&e.text()[last..at]);
+            out.push(ch);
+            last = at;
+        }
+        out.push_str(&e.text()[last..]);
+        out
+    }
+
+    #[test]
+    fn pictures_read_back() {
+        for p in ["ab|c", "[ab]c", "]ab[c", "ab{한}|", "|", "목록 {ㅇ}|"] {
+            assert_eq!(picture(&parse(p)), p);
+        }
+    }
+
+    type Key = fn(&mut Editor);
+
+    #[test]
+    fn editing_keys() {
+        let cases: &[(&str, &str, Key, &str)] = &[
+            // ⌥← / ⌥→: spaces and punctuation separate words; Hangul and Latin do not.
+            ("⌥←", "목록 이미지|", Editor::word_left, "목록 |이미지"),
+            (
+                "⌥← over a space",
+                "목록 |이미지",
+                Editor::word_left,
+                "|목록 이미지",
+            ),
+            ("⌥← mixed", "API를 고침|", Editor::word_left, "API를 |고침"),
+            (
+                "⌥← mixed 2",
+                "API를| 고침",
+                Editor::word_left,
+                "|API를 고침",
+            ),
+            (
+                "⌥← punctuation",
+                "로그인, 저장.|",
+                Editor::word_left,
+                "로그인, |저장.",
+            ),
+            ("⌥← at start", "|abc", Editor::word_left, "|abc"),
+            ("⌥← only spaces", "   |", Editor::word_left, "|   "),
+            (
+                "⌥← from a selection",
+                "ab cd[ef]",
+                Editor::word_left,
+                "ab |cdef",
+            ),
+            ("⌥→", "|목록 이미지", Editor::word_right, "목록| 이미지"),
+            (
+                "⌥→ over punctuation",
+                "목록|, 이미지",
+                Editor::word_right,
+                "목록, 이미지|",
+            ),
+            ("⌥→ at end", "abc|", Editor::word_right, "abc|"),
+            (
+                "⌥→ emoji is not a word",
+                "a| 😀 b",
+                Editor::word_right,
+                "a 😀 b|",
+            ),
+            (
+                "⌥→ snake_case is one word",
+                "|my_ticket x",
+                Editor::word_right,
+                "my_ticket| x",
+            ),
+            // ⌘← / ⌘→ (also Home/End, ⌃A/⌃E, ↑/↓)
+            ("⌘←", "ab|c", Editor::home, "|abc"),
+            ("⌘→", "a[b]c", Editor::end, "abc|"),
+            // Arrows collapse a selection to its side.
+            ("← selection", "a[bc]", Editor::left, "a|bc"),
+            ("→ reversed selection", "a]bc[", Editor::right, "abc|"),
+            ("← grapheme", "🇰🇷|", Editor::left, "|🇰🇷"),
+            // Shift extends from the anchor.
+            (
+                "⇧⌥←",
+                "목록 이미지|",
+                Editor::select_word_left,
+                "목록 ]이미지[",
+            ),
+            (
+                "⇧⌥→",
+                "|목록 이미지",
+                Editor::select_word_right,
+                "[목록] 이미지",
+            ),
+            (
+                "⇧⌥← shrinks",
+                "[목록 이미지]",
+                Editor::select_word_left,
+                "[목록 ]이미지",
+            ),
+            ("⇧⌘←", "ab|c", Editor::select_to_start, "]ab[c"),
+            ("⇧⌘→", "a|bc", Editor::select_to_end, "a[bc]"),
+            ("⇧⌘→ from reversed", "a]b[c", Editor::select_to_end, "ab[c]"),
+            ("⇧←", "ab|", Editor::select_left, "a]b["),
+            ("⌘A", "a|bc", Editor::select_all, "[abc]"),
+            // Deletes take the selection when there is one.
+            ("⌫", "한글|", Editor::backspace, "한|"),
+            ("⌫ selection", "a[bc]", Editor::backspace, "a|"),
+            ("⌦", "|한글", Editor::delete, "|글"),
+            ("⌥⌫", "목록 이미지|", Editor::delete_word_back, "목록 |"),
+            (
+                "⌥⌫ after punctuation",
+                "로그인, |",
+                Editor::delete_word_back,
+                "|",
+            ),
+            ("⌥⌫ mid-word", "이미|지", Editor::delete_word_back, "|지"),
+            (
+                "⌥⌫ selection",
+                "목록 [이미]지",
+                Editor::delete_word_back,
+                "목록 |지",
+            ),
+            (
+                "⌥⌦",
+                "|목록 이미지",
+                Editor::delete_word_forward,
+                "| 이미지",
+            ),
+            ("⌘⌫", "목록 이미|지", Editor::delete_to_start, "|지"),
+            (
+                "⌘⌫ selection",
+                "목록 [이미]지",
+                Editor::delete_to_start,
+                "목록 |지",
+            ),
+            ("⌃K", "목록 |이미지", Editor::delete_to_end, "목록 |"),
+            // Composing: backspace takes the syllable only; other keys keep it as typed.
+            ("⌫ composing", "목록 {한}|", Editor::backspace, "목록 |"),
+            ("⌘⌫ composing", "목록 {한}|", Editor::delete_to_start, "|"),
+            (
+                "⌥⌫ composing",
+                "목록 이{미}|",
+                Editor::delete_word_back,
+                "목록 |",
+            ),
+            ("⌃K composing", "{한}|글", Editor::delete_to_end, "한|"),
+            ("← composing", "목록{한}|", Editor::left, "목록|한"),
+            (
+                "⌥← composing",
+                "목록 이{미}|",
+                Editor::word_left,
+                "목록 |이미",
+            ),
+            ("⌘A composing", "a{한}|", Editor::select_all, "[a한]"),
+        ];
+        for (name, before, key, after) in cases {
+            let mut e = parse(before);
+            key(&mut e);
+            check(&e);
+            assert_eq!(picture(&e), *after, "{name}: {before}");
+        }
+    }
+
+    #[test]
+    fn undo_steps() {
+        // Typing (with composition) is one step; a move starts the next one.
+        let mut e = Editor::default();
+        type_keys(&mut e, &[Mark("ㅁ"), Mark("모"), Mark("목"), Commit("목")]);
+        type_keys(&mut e, &[Commit(" ")]);
+        e.home();
+        type_keys(&mut e, &[Commit("a")]);
+        assert_eq!(e.text(), "a목 ");
+        assert!(e.undo());
+        assert_eq!(picture(&e), "|목 ");
+        assert!(e.undo());
+        assert_eq!(picture(&e), "|");
+        assert!(!e.undo());
+        assert!(e.redo());
+        assert_eq!(e.text(), "목 ");
+        assert!(e.redo());
+        assert_eq!(e.text(), "a목 ");
+        assert!(!e.redo());
+
+        // Backspaces in a row are one step; ⌘⌫ and paste are steps of their own.
+        let mut e = Editor::default();
+        e.insert("목록 이미지");
+        e.backspace();
+        e.backspace();
+        e.delete_to_start();
+        assert_eq!(e.text(), "");
+        e.undo();
+        assert_eq!(picture(&e), "목록 이|");
+        e.undo();
+        assert_eq!(picture(&e), "목록 이미지|");
+        e.undo();
+        assert_eq!(picture(&e), "|");
+
+        // Undo while composing takes the syllable with the step it belongs to.
+        let mut e = Editor::default();
+        e.insert("목록 ");
+        type_keys(&mut e, &[Mark("ㅇ"), Mark("이")]);
+        e.undo();
+        assert_eq!(picture(&e), "목록 |");
+
+        // A new edit drops what could be redone; edits that change nothing are not steps.
+        let mut e = Editor::new("ab");
+        e.backspace();
+        e.undo();
+        e.insert("c");
+        assert!(!e.redo());
+        e.move_to(0);
+        e.backspace();
+        e.undo();
+        assert_eq!(e.text(), "ab");
+
+        // Loading or clearing a field starts a new history.
+        let mut e = Editor::default();
+        e.insert("보낸 댓글");
+        e.clear();
+        assert!(!e.undo());
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut e = Editor::default();
+        for i in 0..(HISTORY_LIMIT + 20) {
+            e.insert(&i.to_string());
+        }
+        let mut steps = 0;
+        while e.undo() {
+            steps += 1;
+        }
+        assert_eq!(steps, HISTORY_LIMIT);
     }
 }
