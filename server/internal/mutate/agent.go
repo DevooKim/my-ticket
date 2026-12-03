@@ -68,15 +68,18 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 		return b, fmt.Errorf("read previous attempt: %w", err)
 	}
 
+	if err := bylines(ctx, q, issueID, &b.Issue); err != nil {
+		return b, err
+	}
 	b.Comments = []brief.Comment{}
-	rows, err := q.QueryContext(ctx, `SELECT a.name, c.body FROM comments c JOIN actors a ON a.id = c.author_id
+	rows, err := q.QueryContext(ctx, `SELECT a.name, COALESCE(a.login, ''), a.kind = 'bot', c.body FROM comments c JOIN actors a ON a.id = c.author_id
 		WHERE c.issue_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at, c.id`, issueID)
 	if err != nil {
 		return b, fmt.Errorf("read run comments: %w", err)
 	}
 	for rows.Next() {
 		var c brief.Comment
-		if err := rows.Scan(&c.Author, &c.Body); err != nil {
+		if err := rows.Scan(&c.Author, &c.Login, &c.Bot, &c.Body); err != nil {
 			rows.Close()
 			return b, fmt.Errorf("scan run comment: %w", err)
 		}
@@ -102,6 +105,9 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	}
 	if len(issues) == 1 {
 		b.Parent = &issues[0]
+		if err := bylines(ctx, q, parent.String, b.Parent); err != nil {
+			return b, err
+		}
 	}
 	siblings, err := briefIssues(ctx, q, `i.parent_id = ? AND i.id != ?`, parent.String, issueID)
 	if err != nil {
@@ -109,6 +115,35 @@ func LoadBrief(ctx context.Context, q rowsQuerier, run string) (brief.Brief, err
 	}
 	b.Siblings = siblings
 	return b, nil
+}
+
+// bylines reads who wrote an issue and who else changed its description
+// (SPEC §8.7): the description activities say who, not what.
+func bylines(ctx context.Context, q rowsQuerier, issue string, into *brief.Issue) error {
+	var author brief.Person
+	if err := q.QueryRowContext(ctx, `SELECT a.name, COALESCE(a.login, ''), a.kind = 'bot' FROM issues i JOIN actors a ON a.id = i.created_by
+		WHERE i.id = ?`, issue).Scan(&author.Name, &author.Login, &author.Bot); err != nil {
+		return fmt.Errorf("read issue author: %w", err)
+	}
+	into.Author = &author
+	rows, err := q.QueryContext(ctx, `SELECT a.name, COALESCE(a.login, ''), a.kind = 'bot' FROM activities v JOIN actors a ON a.id = v.actor_id
+		JOIN issues i ON i.id = v.issue_id WHERE v.issue_id = ? AND v.type = 'description' AND v.actor_id <> i.created_by
+		GROUP BY a.id ORDER BY MAX(v.created_at), a.id`, issue)
+	if err != nil {
+		return fmt.Errorf("read description editors: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var editor brief.Person
+		if err := rows.Scan(&editor.Name, &editor.Login, &editor.Bot); err != nil {
+			return fmt.Errorf("scan description editor: %w", err)
+		}
+		into.Editors = append(into.Editors, editor)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate description editors: %w", err)
+	}
+	return nil
 }
 
 // childRuns adds each sub-issue's latest run to the list briefIssues made

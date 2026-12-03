@@ -115,7 +115,8 @@ func TestMutationReplayAndPatches(t *testing.T) {
 	// The duplicate payload is ignored even if it would override the later value.
 	results := send(t, router, first, second, first)
 	expectOK(t, results...)
-	if results[0] != results[2] || results[0].Seq != base+2 || results[1].Seq != base+7 {
+	// first logs the issue and two activities (status, description); second the issue and four.
+	if results[0] != results[2] || results[0].Seq != base+3 || results[1].Seq != base+8 {
 		t.Fatalf("unexpected sequences: %+v after %d", results, base)
 	}
 	row, err := db.New(conn).GetIssue(t.Context(), issue)

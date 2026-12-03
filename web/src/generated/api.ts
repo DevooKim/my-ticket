@@ -577,6 +577,8 @@ export interface components {
         Comment: {
             author: string;
             body: string;
+            bot?: boolean;
+            login?: string;
         };
         CreateRunnerInputBody: {
             /**
@@ -675,7 +677,9 @@ export interface components {
             version: string;
         };
         Issue: {
+            author?: components["schemas"]["Person"];
             description?: string;
+            editors?: components["schemas"]["Person"][] | null;
             key: string;
             run?: components["schemas"]["IssueRun"];
             status: string;
@@ -716,6 +720,11 @@ export interface components {
             resync?: boolean;
             /** Format: int64 */
             seq: number;
+        };
+        Person: {
+            bot?: boolean;
+            login?: string;
+            name: string;
         };
         ProjectOriginBody: {
             /**

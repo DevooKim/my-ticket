@@ -15,8 +15,50 @@ type Issue struct {
 	Title       string `json:"title"`
 	Status      string `json:"status"`
 	Description string `json:"description,omitempty"`
+	// Author wrote the issue; Editors are the others who changed its
+	// description since, latest last (SPEC §8.7). The issue's text is the
+	// bot's instruction, so the bot is told whose it is.
+	Author  *Person  `json:"author,omitempty"`
+	Editors []Person `json:"editors,omitempty"`
 	// Run is how a sub-issue's latest run stands, for the bot that reviews it.
 	Run *IssueRun `json:"run,omitempty"`
+}
+
+// Person is who wrote something an agent reads: a person by name and login,
+// a bot by its name.
+type Person struct {
+	Name  string `json:"name"`
+	Login string `json:"login,omitempty"`
+	Bot   bool   `json:"bot,omitempty"`
+}
+
+// String is "민지 (@minji)", or "orchestrator (봇)" for a bot. An account
+// that has no login yet goes by its name alone.
+func (p Person) String() string {
+	switch {
+	case p.Bot:
+		return p.Name + " (봇)"
+	case p.Login != "":
+		return p.Name + " (@" + p.Login + ")"
+	}
+	return p.Name
+}
+
+// byline is the line under an issue's first line: who wrote it, and who
+// else changed its description.
+func (i Issue) byline() string {
+	if i.Author == nil {
+		return ""
+	}
+	text := "작성: " + i.Author.String()
+	if len(i.Editors) > 0 {
+		names := make([]string, len(i.Editors))
+		for n, editor := range i.Editors {
+			names[n] = editor.String()
+		}
+		text += " · 설명 고침: " + strings.Join(names, ", ")
+	}
+	return text
 }
 
 // IssueRun is the latest run of a sub-issue: its state, what it reported,
@@ -30,6 +72,8 @@ type IssueRun struct {
 
 type Comment struct {
 	Author string `json:"author"`
+	Login  string `json:"login,omitempty"`
+	Bot    bool   `json:"bot,omitempty"`
 	Body   string `json:"body"`
 }
 
@@ -210,13 +254,17 @@ func Context(b Brief) string { return b.render(true) }
 func (b Brief) render(full bool) string {
 	var out strings.Builder
 	out.WriteString(b.Issue.Key + " " + oneLine(b.Issue.Title) + "\n")
+	if by := b.Issue.byline(); by != "" {
+		out.WriteString(by + "\n")
+	}
 	if desc := strings.TrimSpace(b.Issue.Description); desc != "" {
 		out.WriteString("\n" + desc + "\n")
 	}
 	if len(b.Comments) > 0 {
 		out.WriteString("\n## 댓글\n")
 		for _, c := range b.Comments {
-			out.WriteString("- " + c.Author + ": " + indent(strings.TrimSpace(c.Body)) + "\n")
+			author := Person{Name: c.Author, Login: c.Login, Bot: c.Bot}
+			out.WriteString("- " + author.String() + ": " + indent(strings.TrimSpace(c.Body)) + "\n")
 		}
 	}
 	if p := b.Previous; p != nil {
@@ -236,6 +284,9 @@ func (b Brief) render(full bool) string {
 	if b.Parent != nil {
 		out.WriteString("\n## 부모 이슈\n")
 		out.WriteString(line(*b.Parent) + "\n")
+		if by := b.Parent.byline(); by != "" {
+			out.WriteString(by + "\n")
+		}
 		desc := strings.TrimSpace(b.Parent.Description)
 		if !full {
 			desc = clip(desc, parentLimit)

@@ -307,6 +307,7 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 		{"assignee_id", old.AssigneeID},
 		{"priority", stringValue(strconv.FormatInt(old.Priority, 10))},
 		{"title", stringValue(old.Title)},
+		{"description", stringValue(old.Description)},
 	} {
 		value, ok := values[diff.field]
 		if !ok {
@@ -318,6 +319,10 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 		}
 		if after == diff.before {
 			continue
+		}
+		if diff.field == "description" {
+			// Who edited what the bot reads is kept, not the text (SPEC §8.7).
+			diff.before, after = sql.NullString{}, sql.NullString{}
 		}
 		activityID, err := uuid.NewV7()
 		if err != nil {
