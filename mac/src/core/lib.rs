@@ -7,6 +7,7 @@ pub mod edit;
 pub mod engine;
 pub mod error;
 pub mod model;
+pub mod secrets;
 pub mod store;
 pub mod sync;
 pub mod time;
