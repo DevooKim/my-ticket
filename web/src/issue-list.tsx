@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { CircleUserRound, Folder, ListFilter, Settings, Signal, Tag } from 'lucide-react'
+import { currentAccount } from './account'
 import { botPlaces } from './bot-runners'
 import { useSwipe, type SwipeAction } from './swipe-row'
 import { nameTitleRow } from './transitions'
@@ -24,7 +25,35 @@ export function actorChoice(actor: Row, places?: ReadonlyMap<string, string>): C
   const place = places?.get(String(actor.id))
   return { id: String(actor.id), label: place ? `${String(actor.name)} ${place}` : String(actor.name), content: <><ActorName actor={actor} />{place && <span className="actor-place text-faint">{place}</span>}</> }
 }
-export const actorChoices = (actors: readonly Row[], places?: ReadonlyMap<string, string>): Choice[] => [unassigned, ...actors.map(actor => actorChoice(actor, places))]
+// Who an issue may be assigned to (SPEC §10.2): the project's members with me
+// first, then my own bots. Another member's bot is not offered. Without a
+// project the members of all my projects are offered, as the filter does.
+export function assigneeChoices(actors: readonly Row[], members: readonly Row[], me: string, project?: string, places?: ReadonlyMap<string, string>): Choice[] {
+  const memberIds = new Set(members.filter(member => project === undefined || member.project_id === project).map(member => String(member.actor_id)))
+  const people = actors.filter(actor => actor.kind === 'human' && memberIds.has(String(actor.id)))
+    .sort((a, b) => Number(b.id === me) - Number(a.id === me) || String(a.name).localeCompare(String(b.name), 'ko'))
+  const bots = actors.filter(actor => actor.kind === 'bot' && actor.owner_id === me)
+  return [
+    unassigned,
+    ...people.map(actor => ({ id: String(actor.id), label: String(actor.name), group: '멤버',
+      content: <><ActorName actor={actor} />{actor.id === me && <span className="text-faint">(나)</span>}</> })),
+    ...bots.map(actor => ({ ...actorChoice(actor, places), group: '내 봇' })),
+  ]
+}
+// The choices for an issue in a project, or for the filter without one.
+export function useAssigneeChoices(project?: string) {
+  const actors = useRows('actors')
+  const members = useRows('project_members')
+  const places = useBotPlaces()
+  const me = currentAccount() ?? ''
+  return useMemo(() => assigneeChoices(actors, members, me, project, places), [actors, members, me, project, places])
+}
+// Who may review an issue in a project: its members and their bots (SPEC §6.2).
+export function reviewerChoices(actors: readonly Row[], members: readonly Row[], project: string): Choice[] {
+  const memberIds = new Set(members.filter(member => member.project_id === project).map(member => String(member.actor_id)))
+  return actors.filter(actor => memberIds.has(String(actor.kind === 'bot' ? actor.owner_id : actor.id)))
+    .map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))
+}
 export function useBotPlaces() {
   const bots = useRows('bots')
   const runners = useRows('runners')
@@ -133,7 +162,10 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
   const places = useBotPlaces()
-  const actorOptions = useMemo(() => actorChoices(actors, places), [actors, places])
+  const members = useRows('project_members')
+  const me = currentAccount() ?? ''
+  const actorOptions = useMemo(() => assigneeChoices(actors, members, me, undefined, places), [actors, members, me, places])
+  const assigneesByProject = useMemo(() => new Map(projects.map(project => [project.id, assigneeChoices(actors, members, me, project.id, places)])), [actors, members, me, places, projects])
   const labelNames = useMemo(() => new Map(labels.map(label => [String(label.id), String(label.name)])), [labels])
   const labelsByProject = useMemo(() => {
     const byProject = new Map<string, Choice[]>()
@@ -207,7 +239,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         const project = projectMap.get(id)
         return <section key={id} className="issue-group">
           <h2 className="group-heading">{grouping === 'status' ? <><StatusIcon status={id as keyof typeof statuses} />{statuses[id as keyof typeof statuses]}</> : project && <ProjectName project={project} />}<span className="font-mono text-faint">{counts.get(id)}</span></h2>
-          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelsByProject.get(issue.project_id) ?? noLabels} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
+          <ul>{rows.map(issue => <IssueRow key={issue.id} issue={issue} project={projectMap.get(issue.project_id)} actor={actorMap.get(issue.assignee_id)} actors={assigneesByProject.get(issue.project_id) ?? actorOptions} labels={labelLinks.get(issue.id)} labelOptions={labelsByProject.get(issue.project_id) ?? noLabels} subIssues={subIssues.get(issue.id)} blocked={blocked.get(issue.id)} run={latestRuns.get(issue.id)} />)}</ul>
         </section>
       })}
       {!filtered.length && <p className="p-4 text-muted-foreground">이슈 없음</p>}

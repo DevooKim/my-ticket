@@ -14,6 +14,8 @@ import { trustResults, trustSummary } from './repo-trust'
 import { useNow } from './run-block'
 import { finishWarnings, runnerConnected, runnerState, runnerStateText } from './runs'
 import { SetupList } from './settings'
+import { currentAccount } from './account'
+import { MembersGroup } from './project-members'
 import { AreaHead, Group, RowMenu } from './settings-ui'
 import { store, useRows, useStore } from './store/hooks'
 import { uuid7, type Project, type Row } from './store/model'
@@ -318,7 +320,8 @@ function ArchiveGroup({ project }: { project: Project }) {
   </Group>
 }
 
-// General → repository → when done → merge: the order a project needs before a bot can work in it (MY-66).
+// Members, then general → repository → when done → merge: the order a project needs before a bot can work in it (MY-66).
+// MY-90 splits the rest into "내 실행 설정" and "공통".
 export function ProjectSettings({ projectId }: { projectId: string }) {
   const project = useRows('projects').find(item => item.id === projectId)
   const runners = useRows('runners')
@@ -329,10 +332,11 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   const repoKey = JSON.stringify(runners.map(runner => [runner.id, repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)?.path ?? null]))
   return <div className="settings-stack">
     <nav aria-label="위치" className="set-crumb set-desktop"><Link to="/settings/projects">프로젝트</Link><ChevronRight /><span>{project.name}</span></nav>
+    <MembersGroup project={project} />
     <GeneralGroup key={own('name', 'key', 'color')} project={project} />
     <RepoGroup key={repoKey} project={project} runners={runners} repos={repos} />
     <FinishGroup key={own('finish', 'test_cmd', 'deploy_cmd')} project={project} />
     <MergeGroup key={own('merge_via', 'github_repo', 'merge_method', 'push_after_merge')} project={project} />
-    <ArchiveGroup project={project} />
+    {project.owner_id === currentAccount() && <ArchiveGroup project={project} />}
   </div>
 }

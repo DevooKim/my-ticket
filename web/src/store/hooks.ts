@@ -28,6 +28,11 @@ export function useMySettings() {
   return useMemo(() => mySettings(rows, account), [rows, account])
 }
 
+export function useActor(id: string) {
+  const row = useTable('actors').get(id)
+  return live(row) ? row : undefined
+}
+
 export function useIssue(id: string) {
   const row = useTable('issues').get(id)
   return live(row) ? row : undefined

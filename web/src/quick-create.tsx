@@ -6,7 +6,7 @@ import { insertAt, uploadErrors, uploadWhenOnServer, withoutImages } from './att
 import { AutoTextarea, submitKey } from './auto-textarea'
 import { Button } from './components/ui/button'
 import { AttachButton, useHeldImages } from './image-field'
-import { actorChoices, projectChoices, statusChoices, useBotPlaces } from './issue-list'
+import { projectChoices, statusChoices, useAssigneeChoices } from './issue-list'
 import { ActorName, Picker, ProjectName, Sheet, StatusIcon, statuses } from './issue-ui'
 import { select } from './selection'
 import { useAfterSheets } from './sheet-history'
@@ -39,7 +39,6 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const actors = useRows('actors')
   const bots = useRows('bots')
-  const places = useBotPlaces()
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
@@ -51,6 +50,7 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
   const [effort, setEffort] = useState('')
   const [busy, setBusy] = useState(false)
   const project = projects.find(item => item.id === projectId) ?? projects.find(item => item.id === preferredProject) ?? projects[0]
+  const assignees = useAssigneeChoices(project?.id)
   const actor = actors.find(item => item.id === assignee)
   const bot = bots.find(item => item.actor_id === assignee)
 
@@ -103,7 +103,7 @@ export function QuickCreate({ open, onOpenChange, preferredProject, trigger, onC
         onChange={event => setDescription(event.target.value)} {...images.bind} />
       <div className="flex flex-wrap items-center gap-2">
         <Picker label="상태" choices={statusChoices} selected={status} trigger={<><StatusIcon status={status} />{statuses[status]}</>} onSelect={id => setStatus(id as Status)} />
-        <Picker label="담당자" choices={actorChoices(actors, places)} selected={assignee} trigger={actor ? <ActorName actor={actor} /> : <><User />담당자 없음</>} onSelect={id => { setAssignee(id); setModel(''); setEffort('') }} />
+        <Picker label="담당자" choices={assignees} selected={assignee} trigger={actor ? <ActorName actor={actor} /> : <><User />담당자 없음</>} onSelect={id => { setAssignee(id); setModel(''); setEffort('') }} />
         <Picker label="프로젝트" choices={projectChoices(projects)} selected={project.id} trigger={<ProjectName project={project} />} onSelect={setProjectId} />
       </div>
       {bot && (!bot.model || !bot.effort) && <div className="flex flex-wrap gap-2">

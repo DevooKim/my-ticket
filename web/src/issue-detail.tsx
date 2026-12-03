@@ -4,7 +4,7 @@ import { ChevronLeft, Pencil, Signal, Tag, Trash2, User, UserCheck } from 'lucid
 import { useMe } from './account'
 import { AssignFields, AssignOverrides } from './assign-fields'
 import { Button } from './components/ui/button'
-import { actorChoices, labelChoices, priorityChoices, projectChoices, statusChoices, useBotPlaces, useLabelLinks } from './issue-list'
+import { labelChoices, reviewerChoices, useAssigneeChoices, priorityChoices, projectChoices, statusChoices, useLabelLinks } from './issue-list'
 import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, statuses, usePhone, type Choice } from './issue-ui'
 import { AutoTextarea, submitKey } from './auto-textarea'
 import { AttachButton, useImageField } from './image-field'
@@ -230,7 +230,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const projects = useRows('projects')
   const labels = useRows('labels')
   const bots = useRows('bots')
-  const places = useBotPlaces()
+  const members = useRows('project_members')
   const [pending, setPending] = useState<{ id: string; model: string; effort: string }>()
   const attached = useLabelLinks().get(issue.id)
   const save = (fields: Row) => store.request('issue.update', { id: issue.id, patch: fields })
@@ -243,7 +243,8 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
   const priority = Number(issue.priority ?? 0)
   const labelNames = labels.filter(label => attached?.has(String(label.id))).map(label => String(label.name))
   const className = phone ? 'property-badge' : 'prop-value'
-  const reviewers: Choice[] = actors.map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))
+  const assignees = useAssigneeChoices(issue.project_id)
+  const reviewers: Choice[] = reviewerChoices(actors, members, issue.project_id)
   const labelTrigger = <><Tag />{labelNames.length ? <span className="truncate">{labelNames.join(', ')}</span> : <span className="text-faint">라벨 없음</span>}</>
   const pick = {
     status: <Picker key="status" label="상태" className={className} choices={statusChoices} selected={issue.status}
@@ -252,7 +253,7 @@ function Properties({ issue, project, actors }: { issue: Issue; project?: Projec
     project: <Picker key="project" label="프로젝트" className={className} choices={projectChoices(projects.filter(item => item.archived_at == null || item.id === issue.project_id))}
       selected={issue.project_id} trigger={project ? <ProjectName project={project} /> : '프로젝트'}
       onSelect={id => { if (id !== issue.project_id) update({ project_id: id }) }} />,
-    assignee: <Picker key="assignee" label="담당자" className={className} choices={actorChoices(actors, places)} selected={String(issue.assignee_id ?? '')}
+    assignee: <Picker key="assignee" label="담당자" className={className} choices={assignees} selected={String(issue.assignee_id ?? '')}
       trigger={phone ? (assignee ? <ActorName actor={assignee} /> : <><User />담당자 없음</>) : <ActorName actor={assignee} badge />}
       onSelect={id => {
         if (id === String(issue.assignee_id ?? '')) return

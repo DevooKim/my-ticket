@@ -113,6 +113,7 @@
 .picker-options button { display: flex; align-items: center; gap: 8px; min-height: 32px; border-radius: 8px; padding: 0 8px; text-align: left; }
 /* Every row holds the check's place, so what a row ends with sits in the same column whether or not it is the chosen one. */
 .picker-check { margin-left: auto; display: grid; width: 16px; height: 16px; flex: none; }
+.picker-group { padding: 6px 8px 2px; font-size: 13px; color: var(--faint); }
 .actor-place + .picker-check { margin-left: 0; }
 .solid-popup { font-size: 14px; line-height: 20px; }
 

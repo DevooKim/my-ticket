@@ -3,7 +3,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useNavigate } from '@tanstack/react-router'
 import { Command } from 'cmdk'
 import { Bot, Check, CircleDot, Folder, Inbox, Plus, Search, Settings, Signal, User } from 'lucide-react'
-import { actorChoices, priorityChoices, statusChoices, updateIssue, useBotPlaces } from './issue-list'
+import { assigneeChoices, priorityChoices, statusChoices, updateIssue, useBotPlaces } from './issue-list'
 import { ProjectName, StatusIcon, type Choice } from './issue-ui'
 import { shortcutList } from './keys'
 import { readRecent } from './recent'
@@ -35,6 +35,7 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
   const comments = useRows('comments')
   const actors = useRows('actors')
   const places = useBotPlaces()
+  const members = useRows('project_members')
   const profiles = useProfiles()
   const [text, setText] = useState('')
   // Hangul is composed jamo by jamo; results follow finished text only, so the list does not jump under the cursor.
@@ -63,7 +64,7 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp }: Props) {
     if (!issue) return null
     const choices: Record<typeof mode, { choices: readonly Choice[]; current: string; apply: (id: string) => Record<string, unknown> }> = {
       status: { choices: statusChoices, current: issue.status, apply: id => ({ status: id }) },
-      assignee: { choices: actorChoices(actors, places), current: String(issue.assignee_id ?? ''), apply: id => ({ assignee_id: id || null }) },
+      assignee: { choices: assigneeChoices(actors, members, currentAccount() ?? '', issue.project_id, places), current: String(issue.assignee_id ?? ''), apply: id => ({ assignee_id: id || null }) },
       priority: { choices: priorityChoices, current: String(issue.priority ?? 0), apply: id => ({ priority: Number(id) }) },
     }
     const picked = choices[mode]

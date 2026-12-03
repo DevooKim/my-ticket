@@ -289,6 +289,8 @@ const rejections = new Map([
   ['label belongs to another project', '다른 프로젝트의 라벨입니다'],
   ['bot name is already in use', '이미 있는 이름'],
   ["reviewer must be a member or a member's bot", '멤버나 멤버의 봇만 확인자가 될 수 있습니다'],
+  ["the bot's owner reviews its issues", '담당이 봇이면 봇 주인이 확인자입니다'],
+  ['too many member lookups', '시도가 너무 많습니다. 잠시 후 다시 시도하세요.'],
 ])
 
 // A toast is a failure unless its patch says it only informs, so a failure after an info toast is not drawn as one.

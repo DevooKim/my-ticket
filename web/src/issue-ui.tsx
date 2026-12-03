@@ -1,10 +1,12 @@
-import { useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { Drawer } from '@base-ui/react/drawer'
 import { Popover } from '@base-ui/react/popover'
 import { Bot, Check, Search, User, X } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { StatusGlyph } from './glyphs'
+import { currentAccount } from './account'
 import { useSheetHistory } from './sheet-history'
+import { useActor } from './store/hooks'
 import type { Project, Row, Status } from './store/model'
 
 export const statuses = {
@@ -31,11 +33,18 @@ export function ProjectName({ project }: { project: Project }) {
   return <span className="inline-flex min-w-0 items-center gap-2"><Dot color={project.color} /><span className="truncate">{project.name}</span></span>
 }
 
+// Another member's bot carries its owner's name: "sonnet · 민지" (SPEC §10.2).
+export function actorLabel(actor: Row, owner: Row | undefined, me: string): string {
+  return actor.kind === 'bot' && owner && owner.id !== me ? `${String(actor.name)} · ${String(owner.name)}` : String(actor.name)
+}
+
 export function ActorName({ actor, badge = false }: { actor?: Row; badge?: boolean }) {
+  const owner = useActor(typeof actor?.owner_id === 'string' ? actor.owner_id : '')
   if (!actor) return <span className="truncate text-faint">담당자 없음</span>
   const bot = actor.kind === 'bot'
-  return badge ? <span className={`actor-tag ${bot ? 'rounded-[6px] font-mono' : 'rounded-full'}`}>{String(actor.name)}</span>
-    : <>{bot ? <Bot /> : <User />}<span className={`truncate ${bot ? 'font-mono' : ''}`}>{String(actor.name)}</span></>
+  const name = actorLabel(actor, owner, currentAccount() ?? '')
+  return badge ? <span className={`actor-tag ${bot ? 'rounded-[6px] font-mono' : 'rounded-full'}`}>{name}</span>
+    : <>{bot ? <Bot /> : <User />}<span className={`truncate ${bot ? 'font-mono' : ''}`}>{name}</span></>
 }
 
 export const phoneQuery = '(width < 768px)'
@@ -78,7 +87,8 @@ export function Sheet({ title, open, onOpenChange, trigger, children, panelClass
   </Drawer.Root>
 }
 
-export type Choice = { id: string; label: string; content?: ReactNode }
+// group names the heading a choice sits under; choices of one group come together.
+export type Choice = { id: string; label: string; content?: ReactNode; group?: string }
 
 export function Picker({ label, choices, selected, onSelect, trigger, className = 'property-badge', multiple = false, open: controlled, onOpenChange, extra, footer }: {
   label: string; choices: readonly Choice[]; selected: string | readonly string[]; onSelect: (id: string) => void;
@@ -115,10 +125,13 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
       if (next) { event.preventDefault(); next.focus() }
       else if (event.key === 'ArrowUp') { event.preventDefault(); search.current?.focus() }
     }}>
-      {results.map(choice => <button type="button" key={choice.id} aria-pressed={isSelected(choice.id)} onClick={() => {
-        onSelect(choice.id)
-        if (!multiple) setVisible(false)
-      }}>{choice.content ?? choice.label}<span className="picker-check">{isSelected(choice.id) && <Check />}</span></button>)}
+      {results.map((choice, index) => <Fragment key={choice.id}>
+        {choice.group && choice.group !== results[index - 1]?.group && <p className="picker-group">{choice.group}</p>}
+        <button type="button" aria-pressed={isSelected(choice.id)} onClick={() => {
+          onSelect(choice.id)
+          if (!multiple) setVisible(false)
+        }}>{choice.content ?? choice.label}<span className="picker-check">{isSelected(choice.id) && <Check />}</span></button>
+      </Fragment>)}
       {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
     </div>
     {footer}

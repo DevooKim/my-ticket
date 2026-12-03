@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
-import { matchesFilters } from './issue-list'
+import { assigneeChoices, matchesFilters, reviewerChoices } from './issue-list'
+import { actorLabel } from './issue-ui'
 import type { Issue } from './store/model'
 
 vi.mock('./store/hooks', () => ({}))
@@ -16,4 +17,24 @@ test('combines project, actor, label and priority filters', () => {
   }
   expect(matchesFilters(issue, { ...filters, label: '' }, links, names)).toBe(false)
   expect(matchesFilters({ ...issue, assignee_id: null }, { ...filters, actor: '', label: '' }, undefined, names)).toBe(true)
+})
+
+// SPEC §10.2: members of the issue's project with me first, then my own bots; never another member's bot.
+test('offers members and my bots as assignees', () => {
+  const actors = [
+    { id: 'minji', kind: 'human', name: '민지' }, { id: 'me', kind: 'human', name: '서연' }, { id: 'junho', kind: 'human', name: '준호' },
+    { id: 'outsider', kind: 'human', name: '가람' },
+    { id: 'opus', kind: 'bot', name: 'claude-opus', owner_id: 'me' }, { id: 'sonnet', kind: 'bot', name: 'sonnet', owner_id: 'minji' },
+  ]
+  const members = [
+    { id: 'm1', project_id: 'web', actor_id: 'me' }, { id: 'm2', project_id: 'web', actor_id: 'minji' },
+    { id: 'm3', project_id: 'app', actor_id: 'me' }, { id: 'm4', project_id: 'app', actor_id: 'junho' },
+  ]
+  const ids = (project?: string) => assigneeChoices(actors, members, 'me', project).map(choice => `${choice.group ?? ''}:${choice.id}`)
+  expect(ids('web')).toEqual([':', '멤버:me', '멤버:minji', '내 봇:opus'])
+  // The filter has no project: the members of all my projects.
+  expect(ids()).toEqual([':', '멤버:me', '멤버:minji', '멤버:junho', '내 봇:opus'])
+  expect(reviewerChoices(actors, members, 'web').map(choice => choice.id)).toEqual(['minji', 'me', 'opus', 'sonnet'])
+  expect(actorLabel(actors[5]!, actors[0], 'me')).toBe('sonnet · 민지')
+  expect(actorLabel(actors[4]!, actors[1], 'me')).toBe('claude-opus')
 })
