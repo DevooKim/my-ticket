@@ -42,10 +42,16 @@ func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
 	return nil, fmt.Errorf("no adapter for tool %q; set tool in runner.toml", cfg.Tool)
 }
 
-func launchctl(ctx context.Context, args ...string) error {
-	out, err := exec.CommandContext(ctx, "launchctl", args...).CombinedOutput()
+func launchctl(ctx context.Context, args ...string) error { return runTool(ctx, "launchctl", args...) }
+
+func systemctl(ctx context.Context, args ...string) error {
+	return runTool(ctx, "systemctl", append([]string{"--user"}, args...)...)
+}
+
+func runTool(ctx context.Context, name string, args ...string) error {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("launchctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -237,11 +243,14 @@ func (c *cli) runnerStatus(ctx context.Context, jsonOut bool) error {
 }
 
 func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
+	if c.goos != "darwin" && c.goos != "linux" {
+		return fmt.Errorf("mt runner install supports macOS and Linux, not %s", c.goos)
+	}
 	cfg, err := c.runnerConfig()
 	if err != nil {
 		return err
 	}
-	// launchd would restart a runner that exits at once, forever.
+	// launchd and systemd would restart a runner that exits at once, forever.
 	if _, err := c.newAdapter(cfg, slog.Default()); err != nil {
 		return err
 	}
@@ -261,6 +270,9 @@ func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
 		configDirEnv: filepath.Dir(c.runnerPath),
 		stateDirEnv:  c.stateDir,
 	}
+	if c.goos == "linux" {
+		return c.installUnit(ctx, program, env, jsonOut)
+	}
 	plist := runner.Plist(program, env, filepath.Join(c.stateDir, "runner.log"))
 	if err := os.MkdirAll(c.agentsDir, 0o755); err != nil {
 		return fmt.Errorf("create LaunchAgents folder: %w", err)
@@ -277,6 +289,29 @@ func (c *cli) runnerInstall(ctx context.Context, jsonOut bool) error {
 	}
 	if jsonOut {
 		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": runner.LaunchdLabel})
+	}
+	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\n", path)
+	return nil
+}
+
+// installUnit registers the runner as a systemd user unit. It starts at login,
+// or at boot once `loginctl enable-linger` is set for the user.
+func (c *cli) installUnit(ctx context.Context, program string, env map[string]string, jsonOut bool) error {
+	if err := os.MkdirAll(c.unitsDir, 0o755); err != nil {
+		return fmt.Errorf("create systemd user folder: %w", err)
+	}
+	path := filepath.Join(c.unitsDir, runner.SystemdUnit)
+	if err := os.WriteFile(path, runner.Unit(program, env), 0o644); err != nil {
+		return fmt.Errorf("write systemd unit: %w", err)
+	}
+	if err := c.systemctl(ctx, "daemon-reload"); err != nil {
+		return err
+	}
+	if err := c.systemctl(ctx, "enable", "--now", runner.SystemdUnit); err != nil {
+		return err
+	}
+	if jsonOut {
+		return json.NewEncoder(c.out).Encode(map[string]string{"unit": path, "name": runner.SystemdUnit})
 	}
 	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\n", path)
 	return nil

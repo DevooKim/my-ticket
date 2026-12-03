@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -36,8 +37,11 @@ type cli struct {
 	runnerPath string
 	stateDir   string
 	agentsDir  string
+	unitsDir   string
+	goos       string
 	newAdapter func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
 	launchctl  func(ctx context.Context, args ...string) error
+	systemctl  func(ctx context.Context, args ...string) error
 	executable func() (string, error)
 }
 
@@ -60,7 +64,9 @@ func newCLI() (*cli, error) {
 		runnerPath: filepath.Join(configDir, "runner.toml"),
 		stateDir:   stateDir,
 		agentsDir:  filepath.Join(home, "Library", "LaunchAgents"),
-		newAdapter: newAdapter, launchctl: launchctl, executable: os.Executable,
+		unitsDir:   filepath.Join(home, ".config", "systemd", "user"),
+		goos:       runtime.GOOS,
+		newAdapter: newAdapter, launchctl: launchctl, systemctl: systemctl, executable: os.Executable,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
@@ -501,7 +507,7 @@ func (c *cli) printHuman(data []byte) error {
 			fmt.Fprintf(c.out, "%v  %v  [%v]\n", key, row["title"], row["status"])
 		} else if name, ok := row["name"]; ok {
 			autonomous := row["model"] == nil || row["model"] == "" || row["effort"] == nil || row["effort"] == ""
-			fmt.Fprintf(c.out, "%v  ADE: %v  model: %s  effort: %s  autonomous: %t  role: %v  scope: %v\n", name, row["ade"], dash(row["model"]), dash(row["effort"]), autonomous, row["role"], row["scope"])
+			fmt.Fprintf(c.out, "%v  ADE: %v  model: %s  effort: %s  autonomous: %t  role: %v  scope: %v  enabled: %t\n", name, row["ade"], dash(row["model"]), dash(row["effort"]), autonomous, row["role"], row["scope"], row["enabled"] != false)
 			printChoices(c.out, row)
 		} else if body, ok := row["body"]; ok {
 			fmt.Fprintln(c.out, body)

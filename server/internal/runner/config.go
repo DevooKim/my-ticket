@@ -195,6 +195,9 @@ func DetectADEs(commands map[string][]string) []string {
 // LaunchdLabel names the launchd job that keeps `mt runner start` alive.
 const LaunchdLabel = "my-ticket.runner"
 
+// SystemdUnit names the systemd user unit that does the same on Linux.
+const SystemdUnit = "my-ticket-runner.service"
+
 // Plist builds the launchd agent for `mt runner start`. env carries PATH so
 // the agent finds ADEs that launchd's minimal PATH would miss.
 func Plist(program string, env map[string]string, logPath string) []byte {
@@ -238,5 +241,29 @@ func Plist(program string, env map[string]string, logPath string) []byte {
 	b.WriteString("\t<key>StandardOutPath</key>\n\t<string>" + esc(logPath) + "</string>\n")
 	b.WriteString("\t<key>StandardErrorPath</key>\n\t<string>" + esc(logPath) + "</string>\n")
 	b.WriteString("</dict>\n</plist>\n")
+	return []byte(b.String())
+}
+
+// Unit builds the systemd user unit for `mt runner start`: the same program
+// and environment as Plist, restarted when it dies. Output goes to the journal.
+func Unit(program string, env map[string]string) []byte {
+	// Values sit inside double quotes; % and $ are expanded by systemd, and a
+	// newline would start another directive.
+	esc := func(s string) string {
+		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "\n", `\n`).Replace(s)
+	}
+	var b strings.Builder
+	b.WriteString("[Unit]\nDescription=my-ticket runner\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n")
+	b.WriteString("ExecStart=\"" + strings.ReplaceAll(esc(program), "$", "$$") + "\" runner start\n")
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		b.WriteString("Environment=\"" + esc(key+"="+env[key]) + "\"\n")
+	}
+	// A pause keeps a runner that exits at once from spinning.
+	b.WriteString("Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 	return []byte(b.String())
 }

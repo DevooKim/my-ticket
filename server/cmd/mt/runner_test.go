@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,8 +29,11 @@ func runnerCLI(t *testing.T, server *httptest.Server) (*cli, *bytes.Buffer) {
 		runnerPath: filepath.Join(dir, "config", "runner.toml"),
 		stateDir:   filepath.Join(dir, "state"),
 		agentsDir:  filepath.Join(dir, "LaunchAgents"),
+		unitsDir:   filepath.Join(dir, "systemd", "user"),
+		goos:       "darwin",
 		newAdapter: newAdapter,
 		launchctl:  func(context.Context, ...string) error { return nil },
+		systemctl:  func(context.Context, ...string) error { return nil },
 		executable: func() (string, error) { return "/fake/bin/mt", nil },
 	}, &out
 }
@@ -134,6 +138,65 @@ func TestRunnerInstallWritesPlist(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), path) {
 		t.Fatal(out.String())
+	}
+}
+
+func TestRunnerInstallWritesSystemdUnitOnLinux(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	c, out := runnerCLI(t, server)
+	c.goos = "linux"
+	var calls [][]string
+	c.systemctl = func(_ context.Context, args ...string) error { calls = append(calls, args); return nil }
+	c.launchctl = func(context.Context, ...string) error { t.Fatal("launchctl called on Linux"); return nil }
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "paseo", ADEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil || len(calls) != 0 {
+		t.Fatalf("installed a runner without an adapter: %v %v", err, calls)
+	}
+	if _, err := os.Stat(c.unitsDir); err == nil {
+		t.Fatal("wrote a unit for a runner without an adapter")
+	}
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "fake", ADEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/fake/ade/bin:/usr/bin")
+	if err := c.run(context.Background(), []string{"runner", "install"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(c.unitsDir, "my-ticket-runner.service")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[Unit]\nDescription=my-ticket runner\nWants=network-online.target\nAfter=network-online.target\n\n" +
+		"[Service]\nExecStart=\"/fake/bin/mt\" runner start\n" +
+		"Environment=\"MT_CONFIG_DIR=" + filepath.Dir(c.runnerPath) + "\"\n" +
+		"Environment=\"MT_STATE_DIR=" + c.stateDir + "\"\n" +
+		"Environment=\"PATH=/fake/ade/bin:/usr/bin\"\n" +
+		"Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+	if string(data) != want {
+		t.Fatalf("unit:\n%s\nwant:\n%s", data, want)
+	}
+	if len(calls) != 2 || !slices.Equal(calls[0], []string{"daemon-reload"}) ||
+		!slices.Equal(calls[1], []string{"enable", "--now", "my-ticket-runner.service"}) {
+		t.Fatalf("systemctl calls: %v", calls)
+	}
+	if !strings.Contains(out.String(), path) {
+		t.Fatal(out.String())
+	}
+	if _, err := os.Stat(c.agentsDir); err == nil {
+		t.Fatal("wrote a launchd folder on Linux")
+	}
+	// A failing systemctl surfaces, and other systems are refused before any write.
+	c.systemctl = func(context.Context, ...string) error { return errors.New("no bus") }
+	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil || !strings.Contains(err.Error(), "no bus") {
+		t.Fatalf("systemctl failure: %v", err)
+	}
+	c.goos = "windows"
+	if err := c.run(context.Background(), []string{"runner", "install"}); err == nil || !strings.Contains(err.Error(), "windows") {
+		t.Fatalf("windows: %v", err)
 	}
 }
 

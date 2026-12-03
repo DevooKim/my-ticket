@@ -98,6 +98,22 @@ func TestDirsFollowXDG(t *testing.T) {
 	}
 }
 
+func TestUnitQuotesWhatSystemdExpands(t *testing.T) {
+	got := string(Unit(`/opt/m "t"/100%/$mt`, map[string]string{"A": "x\ny", "B": `q"%h\`}))
+	for _, want := range []string{
+		`ExecStart="/opt/m \"t\"/100%%/$$mt" runner start` + "\n",
+		`Environment="A=x\ny"` + "\n",
+		`Environment="B=q\"%%h\\"` + "\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("unit lacks %s:\n%s", want, got)
+		}
+	}
+	if n := strings.Count(got, "\nEnvironment="); n != 2 {
+		t.Fatalf("a value started another directive:\n%s", got)
+	}
+}
+
 func TestPlist(t *testing.T) {
 	data := Plist("/fake/bin/m&t", map[string]string{"PATH": "/fake/bin:/usr/bin"}, "/fake/state/runner.log")
 	text := string(data)
