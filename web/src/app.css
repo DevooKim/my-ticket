@@ -414,3 +414,13 @@ select.field option { background: var(--background); }
 .tabbar a { position: relative; }
 /* Phone cards carry text-only buttons, as in the mockup. */
 .notice-card .notice-actions [data-slot="button"]:not([aria-label]) > svg.lucide, .review-bar [data-slot="button"] > svg.lucide { display: none; }
+
+/* A double tap on a button or row must not zoom the page. Low specificity so rows and sheets that set their own touch-action keep it. */
+:where(html, a, button, input, select, textarea, label, summary, [role], [tabindex]) { touch-action: manipulation; }
+
+/* iOS zooms the page when a field under 16px gets focus. Touch devices only; the phone layout is by width, but a narrow desktop window
+   with a mouse keeps its 14px, and an iPad gets 16px at any width. !important because fields set their size in several scoped rules.
+   The two title fields are 20px already; 16px would shrink them. */
+@media (pointer: coarse) {
+  :is(input, textarea, select, [contenteditable]):not(.create-title, .detail-title) { font-size: 16px !important; }
+}
