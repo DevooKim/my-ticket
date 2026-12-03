@@ -73,6 +73,9 @@ type Runner struct {
 	repos map[string]*sync.Mutex
 	// trusting serializes trust registrations, which edit the same files.
 	trusting sync.Mutex
+	// removing keeps terminal removals one at a time: a reconnect may bring
+	// many at once.
+	removing sync.Mutex
 	// PollEvery is how often open pull requests are checked on GitHub (60s);
 	// it grows up to MaxPollEvery while GitHub limits the calls.
 	PollEvery    time.Duration
@@ -308,6 +311,12 @@ func (s *session) handle(msg Message) {
 			return
 		}
 		s.openPR(*msg.Job, msg.Body)
+	case TypeRemove:
+		if !runID.MatchString(msg.Run) || !issueKey.MatchString(msg.Issue) {
+			s.r.Log.Warn("ignore invalid remove")
+			return
+		}
+		go s.remove(msg.Run, msg.Issue)
 	case TypeWatchPRs:
 		s.watchPullRequests(msg.PRs)
 	case TypeRemote:
@@ -569,6 +578,28 @@ func (r *Runner) end(ctx context.Context, run string) {
 	r.Log.Info("run ended", "run", run, "issue", file.Issue)
 }
 
+// remove deletes the ended terminals of a run nobody needs to read anymore
+// (SPEC §8.6). A terminal that would not close before keeps its run file;
+// it is closed first. Without the confirmation the server asks again on the
+// next connection.
+func (s *session) remove(run, issue string) {
+	r := s.r
+	r.removing.Lock()
+	defer r.removing.Unlock()
+	if _, err := r.State.Load(run); err == nil {
+		s.cancel(run)
+		if _, err := r.State.Load(run); err == nil {
+			r.Log.Warn("remove terminals: terminal did not close", "run", run)
+			return
+		}
+	}
+	if err := r.Adapter.Remove(s.ctx, issue, run); err != nil {
+		r.Log.Warn("remove terminals", "run", run, "issue", issue, "error", err)
+		return
+	}
+	s.report(Message{T: TypeRemoved, Run: run})
+}
+
 func (s *session) deliver(run, body, event string) {
 	file, err := s.r.State.Load(run)
 	if err == nil && file.Terminal == "" {
@@ -668,7 +699,7 @@ func (s *session) finish(job Job) {
 		}
 		// Done issues keep no terminals; a failed or canceled one stays
 		// until then so its screen can be read.
-		if err := r.Adapter.Remove(ctx, job.Issue); err != nil {
+		if err := r.Adapter.Remove(ctx, job.Issue, ""); err != nil {
 			r.Log.Warn("remove terminals", "issue", job.Issue, "error", err)
 		}
 		r.report(Message{T: TypeState, Run: job.Run, State: "succeeded"})

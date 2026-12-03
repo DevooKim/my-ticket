@@ -124,14 +124,22 @@ func (a *Adapter) Cancel(_ context.Context, address string) error {
 	return nil
 }
 
-// Remove marks the ended terminals of an issue removed; they stay listed.
-func (a *Adapter) Remove(_ context.Context, issue string) error {
+// Remove marks the ended terminals of an issue (or of one run) removed; they
+// stay listed.
+func (a *Adapter) Remove(_ context.Context, issue, run string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, t := range a.terminals {
-		if t.job.Issue == issue && !t.alive {
-			t.removed = true
+		if t.job.Issue != issue || (run != "" && t.job.Run != run) {
+			continue
 		}
+		if t.alive {
+			if run != "" {
+				return errors.New("terminal is still live")
+			}
+			continue
+		}
+		t.removed = true
 	}
 	return nil
 }

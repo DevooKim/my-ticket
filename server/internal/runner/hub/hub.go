@@ -88,6 +88,9 @@ type session struct {
 	// trusting holds trust requests sent on this connection; a new
 	// connection sends unanswered ones again.
 	trusting map[string]bool
+	// removing holds runs whose terminals were asked to be removed on this
+	// connection; a new connection asks again until the runner confirms.
+	removing map[string]bool
 	seen     time.Time
 	// retries counts the refused deliveries handed over again, by event.
 	retries map[string]int
@@ -342,6 +345,25 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 			h.Log.WarnContext(ctx, "finish run on runner", "run", r.id, "error", err)
 		}
 	}
+	cleanups, err := mutate.PendingCleanups(ctx, h.conn, s.runner)
+	if err != nil {
+		return err
+	}
+	for _, c := range cleanups {
+		s.mu.Lock()
+		// A run the runner still holds hears its cancel first.
+		due := !s.live[c.Run] && !s.removing[c.Run]
+		if due {
+			s.removing[c.Run] = true
+		}
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		if err := s.send(runner.Message{T: runner.TypeRemove, Run: c.Run, Issue: c.Issue}); err != nil {
+			h.Log.WarnContext(ctx, "remove terminals on runner", "run", c.Run, "error", err)
+		}
+	}
 	return nil
 }
 
@@ -489,7 +511,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}, removing: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -608,6 +630,12 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return err
 	case runner.TypeApproved:
 		err := h.service.ApprovalDelivered(ctx, s.runner, msg.Run, msg.Terminal)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
+		}
+		return err
+	case runner.TypeRemoved:
+		err := h.service.TerminalRemoved(ctx, s.runner, msg.Run)
 		if mutate.IsRejected(err) {
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}

@@ -215,6 +215,11 @@ type RunAsk struct {
 	DeliveredAt sql.NullString
 }
 
+type RunCleanup struct {
+	RunID     string
+	RemovedAt string
+}
+
 type RunEvent struct {
 	ID    string
 	RunID string

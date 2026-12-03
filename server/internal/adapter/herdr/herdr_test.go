@@ -421,7 +421,7 @@ func TestAdopt(t *testing.T) {
 func TestRemoveFinishedTerminalsOfAnIssue(t *testing.T) {
 	f, a := newFake(t)
 	f.set("ls.out", `{"terminals":[{"address":"t1","state":"finished"},{"address":"t2","state":"live"},{"address":"t3","state":"finished"}]}`)
-	if err := a.Remove(context.Background(), "LIB-22"); err != nil {
+	if err := a.Remove(context.Background(), "LIB-22", ""); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]string{
@@ -435,11 +435,32 @@ func TestRemoveFinishedTerminalsOfAnIssue(t *testing.T) {
 	// A terminal someone removed meanwhile is fine; other failures are not.
 	f.set("rm.err", `{"error":{"kind":"not_found","message":"no terminal"}}`)
 	f.set("rm.code", "1")
-	if err := a.Remove(context.Background(), "LIB-22"); err != nil {
+	if err := a.Remove(context.Background(), "LIB-22", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.set("rm.err", `{"error":{"kind":"busy","message":"core busy"}}`)
-	if err := a.Remove(context.Background(), "LIB-22"); err == nil || !strings.Contains(err.Error(), "core busy") {
+	if err := a.Remove(context.Background(), "LIB-22", ""); err == nil || !strings.Contains(err.Error(), "core busy") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestRemoveFinishedTerminalsOfARun(t *testing.T) {
+	f, a := newFake(t)
+	f.set("ls.out", `{"terminals":[{"address":"t1","state":"finished"}]}`)
+	if err := a.Remove(context.Background(), "LIB-22", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue=LIB-22", "--label", "run=run-1"},
+		{"rm", "--json", "--", "t1"},
+	}
+	if got := f.calls(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("calls %q", got)
+	}
+	// A run's terminal that is still live was not closed: say so, so the
+	// removal is asked for again.
+	f.set("ls.out", `{"terminals":[{"address":"t2","state":"live"}]}`)
+	if err := a.Remove(context.Background(), "LIB-22", "run-2"); err == nil || !strings.Contains(err.Error(), "still live") {
 		t.Fatalf("error %v", err)
 	}
 }

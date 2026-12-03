@@ -39,6 +39,8 @@ const (
 	// TypeModels reports the models each ADE can run on this machine
 	// (Models). It follows hello and every TypeDetect.
 	TypeModels = "models"
+	// TypeRemoved confirms that the terminals of an ended run are gone.
+	TypeRemoved = "removed"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
@@ -54,6 +56,10 @@ const (
 	// request (or, for a scope `deploy` bot, to find it). Body is the run's
 	// summary, which becomes the pull request text.
 	TypeOpenPR = "open_pr"
+	// TypeRemove asks the runner to remove the ended terminals of a canceled
+	// or failed run (Run, of issue Issue) once nobody needs to read them; the
+	// runner answers with TypeRemoved.
+	TypeRemove = "remove"
 	// TypeWatchPRs tells the runner which open pull requests to check, a
 	// whole list each time. Empty means none, so the runner makes no gh calls.
 	TypeWatchPRs = "watch_prs"
@@ -86,6 +92,7 @@ type Message struct {
 	Version  string     `json:"version,omitempty"`
 	Runs     []LocalRun `json:"runs,omitempty"`
 	Run      string     `json:"run,omitempty"`
+	Issue    string     `json:"issue,omitempty"`
 	Job      *Job       `json:"job,omitempty"`
 	Token    string     `json:"token,omitempty"`
 	Body     string     `json:"body,omitempty"`

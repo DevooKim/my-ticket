@@ -270,10 +270,15 @@ func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
 	return nil
 }
 
-// Remove deletes the finished terminals of an issue. Only terminals this
-// app started carry both labels; live ones are left alone.
-func (a *Adapter) Remove(ctx context.Context, issue string) error {
-	out, err := a.call(ctx, "ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue="+issue)
+// Remove deletes the finished terminals of an issue, or of one of its runs.
+// Only terminals this app started carry these labels. Live ones are left
+// alone; for a run that is an error, since its terminal should have ended.
+func (a *Adapter) Remove(ctx context.Context, issue, run string) error {
+	args := []string{"ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue=" + issue}
+	if run != "" {
+		args = append(args, "--label", "run="+run)
+	}
+	out, err := a.call(ctx, args...)
 	if err != nil {
 		return err
 	}
@@ -285,6 +290,10 @@ func (a *Adapter) Remove(ctx context.Context, issue string) error {
 	}
 	var failed []error
 	for _, t := range list.Terminals {
+		if t.State == "live" && run != "" {
+			failed = append(failed, fmt.Errorf("terminal %s is still live", t.Address))
+			continue
+		}
 		if t.State == "live" || t.Address == "" {
 			continue
 		}
