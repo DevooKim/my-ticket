@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/github"
 )
@@ -44,6 +45,13 @@ type Runner struct {
 	HTTPClient *http.Client
 	// HomeDir overrides the home folder for directory browsing.
 	HomeDir string
+
+	// Commands is runner.toml's command.<ade>; model detection asks an ADE the
+	// way a run starts it. ModelExec replaces running them, for tests.
+	Commands  map[string][]string
+	ModelExec ade.Exec
+	// detecting keeps two model detections from running at once.
+	detecting sync.Mutex
 
 	mu sync.Mutex
 	// live is the connected session, which finish steps report through
@@ -197,6 +205,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	r.Log.Info("runner connected", "server", r.URL, "runs", len(files))
+	go s.reportModels()
 	for _, file := range files {
 		if file.Terminal != "" && !file.Ended {
 			s.watch(file.Run, file.Terminal, false)
@@ -297,6 +306,8 @@ func (s *session) handle(msg Message) {
 		go s.remote(msg)
 	case TypeDirectories:
 		go s.directories(msg)
+	case TypeDetect:
+		go s.reportModels()
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:

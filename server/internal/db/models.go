@@ -242,6 +242,8 @@ type Runner struct {
 	LastSeenAt sql.NullString
 	DeletedAt  sql.NullString
 	TokenHash  []byte
+	Models     string
+	ModelsAt   sql.NullString
 }
 
 type Session struct {

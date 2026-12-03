@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -28,6 +29,7 @@ import (
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/adapter/fake"
+	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/github"
@@ -63,6 +65,8 @@ type runnerFixture struct {
 	idleAfter time.Duration
 	// maxPoll caps the pull request check interval; zero keeps the default.
 	maxPoll time.Duration
+	// modelExec answers the runner's model detection; nil answers that no ADE can be asked.
+	modelExec ade.Exec
 }
 
 func newID(t testing.TB) string {
@@ -240,6 +244,10 @@ func (f *runnerFixture) startRunner(ades []string, finished chan<- finishCall) f
 		State: f.state, HomeDir: f.home, Adapter: f.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
+		ModelExec: f.modelExec,
+	}
+	if r.ModelExec == nil {
+		r.ModelExec = func(context.Context, []string) ([]byte, error) { return nil, errors.New("not available in tests") }
 	}
 	if finished != nil {
 		r.Finish = func(_ context.Context, job runner.Job, worktree string, _ func(string)) error {

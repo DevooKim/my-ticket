@@ -438,6 +438,7 @@ mt skill
 
 mt bot list
   맡길 수 있는 봇과 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위.
+  모델이나 effort를 비워 둔 봇은 러너가 감지한 고를 수 있는 값(models, efforts)도 보여 준다. --model, --effort는 그 목록에서 고른다.
 
 mt issue create --project 키 --parent KEY --assign 봇 --status todo --title "제목" --desc "작업 지시서"
     [--model m] [--effort e] [--blocked-by KEY,KEY]

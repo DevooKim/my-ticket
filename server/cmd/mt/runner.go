@@ -168,7 +168,7 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	r := &runner.Runner{
-		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs,
+		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Commands: cfg.Commands,
 		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log,
 	}
 	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)

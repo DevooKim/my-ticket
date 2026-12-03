@@ -443,8 +443,9 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	if path == "/api/sync/bootstrap" {
 		var s struct {
 			Rows struct {
-				Bots   []map[string]any `json:"bots"`
-				Actors []map[string]any `json:"actors"`
+				Bots    []map[string]any `json:"bots"`
+				Actors  []map[string]any `json:"actors"`
+				Runners []map[string]any `json:"runners"`
 			} `json:"rows"`
 		}
 		if err = json.Unmarshal(data, &s); err != nil {
@@ -463,6 +464,7 @@ func (c *cli) run(ctx context.Context, args []string) error {
 				}
 			}
 		}
+		offerChoices(bots, s.Rows.Runners)
 		data, err = json.Marshal(bots)
 		if err != nil {
 			return fmt.Errorf("encode bots: %w", err)
@@ -499,7 +501,8 @@ func (c *cli) printHuman(data []byte) error {
 			fmt.Fprintf(c.out, "%v  %v  [%v]\n", key, row["title"], row["status"])
 		} else if name, ok := row["name"]; ok {
 			autonomous := row["model"] == nil || row["model"] == "" || row["effort"] == nil || row["effort"] == ""
-			fmt.Fprintf(c.out, "%v  ADE: %v  model: %v  effort: %v  autonomous: %t  role: %v  scope: %v\n", name, row["ade"], row["model"], row["effort"], autonomous, row["role"], row["scope"])
+			fmt.Fprintf(c.out, "%v  ADE: %v  model: %s  effort: %s  autonomous: %t  role: %v  scope: %v\n", name, row["ade"], dash(row["model"]), dash(row["effort"]), autonomous, row["role"], row["scope"])
+			printChoices(c.out, row)
 		} else if body, ok := row["body"]; ok {
 			fmt.Fprintln(c.out, body)
 		} else if kind, ok := row["type"]; ok {

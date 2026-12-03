@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"my-ticket/server/internal/adapter"
+	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/brief"
 )
 
@@ -34,12 +35,17 @@ const (
 	// TypePRStatus reports where a followed pull request stands on GitHub:
 	// its state and its checks (SPEC §8.8).
 	TypePRStatus = "pr_status"
+	// TypeModels reports the models each ADE can run on this machine
+	// (Models). It follows hello and every TypeDetect.
+	TypeModels = "models"
 	// Server → runner.
 	TypePong    = "pong"
 	TypeStart   = "start"
 	TypeDeliver = "deliver"
 	TypeCancel  = "cancel"
 	TypeFinish  = "finish"
+	// TypeDetect asks the runner to look for models again and report them.
+	TypeDetect = "detect"
 	// TypeApprove hands an approval to a scope `deploy` bot, which merges by
 	// itself; it carries the job in case the terminal must start again.
 	TypeApprove = "approve"
@@ -93,6 +99,8 @@ type Message struct {
 	PR *PullRequest `json:"pr,omitempty"`
 	// PRs is the list of a watch_prs message.
 	PRs []WatchedPR `json:"prs,omitempty"`
+	// Models is the list of a models message, one entry per ADE.
+	Models []ade.Catalog `json:"models,omitempty"`
 }
 
 // WatchedPR is an open pull request the runner checks on GitHub.

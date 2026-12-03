@@ -49,6 +49,7 @@ type Hub struct {
 	sessions       map[string]*session
 	remotes        map[string]remoteQuery
 	terminalInputs map[string]*terminalInputQuery
+	detects        detectWaiters
 	kick           chan struct{}
 }
 
@@ -643,6 +644,8 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 	case runner.TypeTerminalInput:
 		h.answerTerminalInput(ctx, s, msg)
 		return nil
+	case runner.TypeModels:
+		return h.models(ctx, s, msg)
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)
 		if msg.Event != "" {

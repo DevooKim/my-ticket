@@ -20,7 +20,7 @@ func rowQuery(entity string) (query, key string, err error) {
 		}
 		switch entity {
 		case "runners":
-			return "SELECT id, name, tool, ades, version, last_seen_at, deleted_at FROM runners", "id", nil
+			return "SELECT id, name, tool, ades, models, models_at, version, last_seen_at, deleted_at FROM runners", "id", nil
 		case "bots":
 			return "SELECT * FROM bots", "actor_id", nil
 		case "settings":

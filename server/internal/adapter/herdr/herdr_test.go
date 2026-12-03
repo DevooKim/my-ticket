@@ -99,6 +99,16 @@ func TestStart(t *testing.T) {
 			return j
 		},
 			[]string{"env", "PATH=/opt/node/bin", "/opt/node/bin/pi", "--model", "openai/gpt:high", "MY-7 Say hi"}, ""},
+		{"agy with a model picked from its list", func(j adapter.Job) adapter.Job {
+			j.ADE, j.Model, j.Effort, j.Message = "agy", "claude-opus-5-5-low", "", "MY-7 Say hi"
+			return j
+		},
+			[]string{"agy", "--model", "claude-opus-5-5-low", "--mode", "auto", "-i", "MY-7 Say hi"}, ""},
+		{"codex with a model and effort picked from its list", func(j adapter.Job) adapter.Job {
+			j.ADE, j.Model, j.Effort, j.Message = "codex", "gpt-6-astra", "high", "MY-7 Say hi"
+			return j
+		},
+			[]string{"codex", "--approve-for-me", "--model", "gpt-6-astra", "-c", `model_reasoning_effort="high"`, "MY-7 Say hi"}, ""},
 		{"mt folder first on the core's PATH", func(j adapter.Job) adapter.Job { j.Model, j.Effort = "", ""; return j },
 			[]string{"/bin/sh", "-c", wrap, "/opt/mt", "claude", "--permission-mode", "auto", "MY-7 Say hi\n\nAnswer in one line."}, "/opt/mt"},
 		{"mt folder also in a PATH that env replaces", func(j adapter.Job) adapter.Job {

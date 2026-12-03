@@ -1,0 +1,84 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const botListRows = `{"rows":{
+ "actors":[{"id":"a","name":"open-pi","deleted_at":null},{"id":"b","name":"fixed-pi","deleted_at":null},{"id":"c","name":"agy-bot","deleted_at":null},{"id":"d","name":"codex-bot","deleted_at":null}],
+ "bots":[
+  {"actor_id":"a","ade":"pi","model":null,"effort":null,"role":"worker","scope":"commit","deleted_at":null},
+  {"actor_id":"b","ade":"pi","model":"acme/fast-1","effort":"high","role":"worker","scope":"commit","deleted_at":null},
+  {"actor_id":"c","ade":"agy","model":"","effort":"","role":"worker","scope":"commit","deleted_at":null},
+  {"actor_id":"d","ade":"codex","model":"","effort":"","role":"worker","scope":"commit","deleted_at":null}],
+ "runners":[
+  {"id":"r1","deleted_at":null,"models":"[{\"ade\":\"pi\",\"models\":[{\"id\":\"acme/fast-1\"},{\"id\":\"acme/slow-1\"}],\"efforts\":[\"low\",\"high\"]},{\"ade\":\"agy\",\"models\":[{\"id\":\"gemini-4-neon-high\"}],\"efforts\":[]}]"},
+  {"id":"r2","deleted_at":null,"models":"[{\"ade\":\"pi\",\"models\":[{\"id\":\"acme/slow-1\"},{\"id\":\"other/big\"}],\"efforts\":[\"high\",\"max\"]},{\"ade\":\"codex\",\"models\":[],\"efforts\":[],\"error\":\"codex debug models: exit status 1\"}]"},
+  {"id":"r3","deleted_at":"2026-12-01T00:00:00Z","models":"[{\"ade\":\"pi\",\"models\":[{\"id\":\"gone/one\"}],\"efforts\":[]}]"}]}}`
+
+func TestBotListShowsWhatEachADECanRun(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/sync/bootstrap" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, botListRows)
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	c := &cli{in: strings.NewReader(""), out: &out, errout: &bytes.Buffer{}, client: server.Client(), configPath: filepath.Join(t.TempDir(), "config.toml")}
+	ctx := context.Background()
+	if err := c.run(ctx, []string{"login", "--url", server.URL, "--token", "t"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.run(ctx, []string{"bot", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"open-pi  ADE: pi  model: -  effort: -  autonomous: true",
+		"  models: acme/fast-1, acme/slow-1, other/big\n  efforts: low, high, max\n",
+		"fixed-pi  ADE: pi  model: acme/fast-1  effort: high  autonomous: false",
+		"agy-bot  ADE: agy  model: -  effort: -",
+		"  models: gemini-4-neon-high\n",
+		"  models: not detected (codex debug models: exit status 1)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	for _, bad := range []string{"<nil>", "gone/one"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("found %q in:\n%s", bad, text)
+		}
+	}
+	// A bot with a fixed model and effort has nothing left to choose; agy takes no effort.
+	if strings.Count(text, "  models:") != 3 || strings.Count(text, "  efforts:") != 1 {
+		t.Fatalf("choices listed for the wrong bots:\n%s", text)
+	}
+
+	out.Reset()
+	if err := c.run(ctx, []string{"bot", "list", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var bots []struct {
+		Name             string   `json:"name"`
+		AvailableModels  []string `json:"available_models"`
+		AvailableEfforts []string `json:"available_efforts"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &bots); err != nil || len(bots) != 4 {
+		t.Fatalf("json %v: %s", err, out.String())
+	}
+	if len(bots[0].AvailableModels) != 3 || len(bots[1].AvailableModels) != 0 || len(bots[1].AvailableEfforts) != 0 {
+		t.Fatalf("json choices %+v", bots)
+	}
+}
