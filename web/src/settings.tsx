@@ -1,8 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
-import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, Tag, User, Users } from 'lucide-react'
+import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, User, Users } from 'lucide-react'
 import { api, ApiError } from './api'
-import { currentAccount, useMe } from './account'
+import { useMe } from './account'
 import { Sheet } from './issue-ui'
 import { Button } from './components/ui/button'
 import { Markdown } from './markdown'
@@ -20,12 +20,12 @@ import { store, useRows, useStore } from './store/hooks'
 import { rejectionText } from './store/model'
 import { appVersion, releases } from './version'
 
-type AreaPath = '/settings/projects' | '/settings/bots' | '/settings/labels' | '/settings/runners' | '/settings/tokens' | '/settings/notifications' | '/settings/account' | '/settings/accounts'
+type AreaPath = '/settings/projects' | '/settings/bots' | '/settings/runners' | '/settings/tokens' | '/settings/notifications' | '/settings/account' | '/settings/accounts'
 type Area = { to: AreaPath; label: string; icon: typeof Folder }
 
 // The settings areas in three groups: what the workspace holds, what runs the bots, and this device (MY-66).
 export const areaGroups: readonly { label: string; areas: readonly Area[] }[] = [
-  { label: '작업 공간', areas: [{ to: '/settings/projects', label: '프로젝트', icon: Folder }, { to: '/settings/bots', label: '봇', icon: Bot }, { to: '/settings/labels', label: '라벨', icon: Tag }] },
+  { label: '작업 공간', areas: [{ to: '/settings/projects', label: '프로젝트', icon: Folder }, { to: '/settings/bots', label: '봇', icon: Bot }] },
   { label: '실행', areas: [{ to: '/settings/runners', label: '러너', icon: Monitor }, { to: '/settings/tokens', label: 'API 토큰', icon: KeyRound }] },
   { label: '이 기기', areas: [{ to: '/settings/notifications', label: '알림', icon: Bell }, { to: '/settings/account', label: '계정', icon: User }] },
 ]
@@ -59,11 +59,6 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
   const { push, tokens } = useSettingsData()
   const projects = useRows('projects').filter(project => project.archived_at == null)
   const bots = useRows('bots')
-  // The labels of the projects the label screen shows: the account's own (SPEC §10.2).
-  const account = currentAccount()
-  const members = useRows('project_members').filter(member => account == null || member.actor_id === account)
-  const labels = useRows('labels').filter(label => projects.some(project => project.id === label.project_id
-    && members.some(member => member.project_id === project.id)))
   const runners = useRows('runners')
   const now = useNow()
   const phone = usePhone()
@@ -72,7 +67,6 @@ function useAreaValues(): Record<AreaPath, ReactNode> {
   return {
     '/settings/projects': projects.length,
     '/settings/bots': bots.length,
-    '/settings/labels': labels.length,
     '/settings/runners': phone
       ? group ? <><span className="led" data-on={group.state === 'connected' || undefined} data-state={group.state} aria-hidden="true" />{group.name} {group.text}</> : '없음'
       : runners.length,
@@ -93,7 +87,7 @@ export function SettingsLayout() {
     <div className="settings-layout">
       {!phone && <SettingsNav />}
       <div className="settings-main">
-        {/* A bot's own screen has its own way back, to wherever it was opened from. */}
+        {/* Bot forms link back to their list. */}
         {phone && !index && !pathname.startsWith('/settings/bots/') && <BackLink pathname={pathname} />}
         <Outlet />
       </div>

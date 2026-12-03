@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
@@ -16,6 +16,7 @@ import { finishWarnings, runnerConnected, runnerState, runnerStateText } from '.
 import { SetupList } from './settings'
 import { currentAccount } from './account'
 import { MembersGroup } from './project-members'
+import { LabelSettings } from './settings-labels'
 import { AreaHead, Group, RowMenu } from './settings-ui'
 import { store, useRows, useStore } from './store/hooks'
 import { live, myRunSettings, runDefaults, uuid7, type Project, type Row } from './store/model'
@@ -81,7 +82,9 @@ function ProjectRow({ project, paths, settings }: { project: Project; paths: rea
 }
 
 // Name, key and color only; everything else is set on the project's own screen, where creating leads.
-function NewProject({ requested }: { requested: boolean }) {
+export function NewProject({ requested = false, to = '/settings/projects/$projectId', trigger = <Button type="button" className="mobile-control"><Plus />새 프로젝트</Button> }: {
+  requested?: boolean; to?: '/settings/projects/$projectId' | '/projects/$projectId/settings'; trigger?: ReactElement
+}) {
   const projects = useRows('projects')
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -108,10 +111,12 @@ function NewProject({ requested }: { requested: boolean }) {
     const ok = await store.request('project.create', { id, name: name.trim(), key: key.trim().toUpperCase(), color })
     setBusy(false)
     // Replace the sheet's own history entry, so back from the new project returns to the list.
-    if (ok) void navigate({ to: '/settings/projects/$projectId', params: { projectId: id }, replace: true })
+    if (ok) {
+      await navigate({ to, params: { projectId: id }, replace: true })
+      change(false)
+    }
   }
-  return <Sheet title="새 프로젝트" open={open} onOpenChange={change}
-    trigger={<Button type="button" className="mobile-control"><Plus />새 프로젝트</Button>}>
+  return <Sheet title="새 프로젝트" open={open} onOpenChange={change} trigger={trigger}>
     <form onSubmit={create} className="grid gap-3" noValidate>
       <label className="set-field">이름<input className="field" value={name} onChange={event => setName(event.target.value)} autoComplete="off" autoFocus /></label>
       <label className="set-field">{keyLabel}<input className="field key-field" value={key} maxLength={5} autoCapitalize="characters" autoComplete="off" spellCheck={false}
@@ -323,22 +328,27 @@ function ArchiveGroup({ project }: { project: Project }) {
 }
 
 // Members, then my run settings, then what all members share (SPEC §10.2 "프로젝트 멤버").
-export function ProjectSettings({ projectId }: { projectId: string }) {
+export function ProjectSettings({ projectId, inProject = false }: { projectId: string; inProject?: boolean }) {
   const project = useRows('projects').find(item => item.id === projectId)
   const runners = useRows('runners')
   const repos = useRows('project_repos')
   const members = useRows('project_members').filter(member => member.project_id === projectId && live(member))
   const settings = useRunSettings(projectId)
-  if (!project) return <div className="settings-stack"><p className="text-muted-foreground">대상을 찾을 수 없습니다</p><Link to="/settings/projects" className="settings-back">프로젝트</Link></div>
-  const owner = project.owner_id === currentAccount()
+  const list = inProject ? '/projects' : '/settings/projects'
+  if (!project) return <div className="settings-stack"><p className="text-muted-foreground">대상을 찾을 수 없습니다</p><Link to={list} className="settings-back">프로젝트</Link></div>
+  const account = currentAccount()
+  const owner = project.owner_id === account
+  // The server allows both owners and members to manage project labels.
+  const canEditLabels = members.some(member => member.actor_id === account && (member.role === 'owner' || member.role === 'member'))
   // Each group remounts only when its own saved fields change, so saving one keeps another's unsaved edits.
   const own = (row: Row | undefined, ...keys: string[]) => JSON.stringify(keys.map(key => row?.[key] ?? null))
   const repoKey = JSON.stringify(runners.map(runner => [runner.id, repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)?.path ?? null]))
   return <div className="settings-stack">
-    <nav aria-label="위치" className="set-crumb set-desktop"><Link to="/settings/projects">프로젝트</Link><ChevronRight /><span>{project.name}</span></nav>
-    <MembersGroup project={project} />
+    <nav aria-label="위치" className="set-crumb set-desktop">{inProject ? <Link to="/projects/$projectId" params={{ projectId }}>프로젝트</Link> : <Link to={list}>프로젝트</Link>}<ChevronRight /><span>{inProject ? '프로젝트 설정' : project.name}</span></nav>
+    <MembersGroup project={project} list={list} />
     <RunGroup key={repoKey + own(settings, 'finish', 'test_cmd', 'deploy_cmd', 'push_after_merge')} project={project} runners={runners} repos={repos} settings={settings} />
     <CommonGroup key={own(project, 'name', 'key', 'color', 'default_branch', 'merge_via', 'github_repo', 'merge_method') + String(owner)} project={project} owner={owner} shared={members.length > 1} />
+    <LabelSettings key={projectId} project={project} locked={!canEditLabels} />
     {owner && <ArchiveGroup project={project} />}
   </div>
 }

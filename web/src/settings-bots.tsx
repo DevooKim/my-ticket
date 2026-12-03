@@ -23,8 +23,8 @@ export function BotSwitch({ bot, actor }: { bot: Row; actor?: Row }) {
   </label>
 }
 
-export function NewBotButton({ variant = 'default' }: { variant?: 'default' | 'outline' }) {
-  return <Button render={<Link to="/settings/bots/new" />} nativeButton={false} variant={variant} className="mobile-control"><Plus />새 봇</Button>
+export function NewBotButton({ variant = 'default', to }: { variant?: 'default' | 'outline'; to: '/bots/new' | '/settings/bots/new' }) {
+  return <Button render={<Link to={to} />} nativeButton={false} variant={variant} className="mobile-control"><Plus />새 봇</Button>
 }
 
 // The bots as a list, under the runner each runs on: switch, name, what it runs, role. A row opens that bot's
@@ -41,7 +41,7 @@ export function BotSettings() {
   const named = groups.length > 1
   // Same shape as the other areas: the title row outside, the rows in a card.
   return <div className="settings-stack">
-    <AreaHead title="봇"><NewBotButton /></AreaHead>
+    <AreaHead title="봇"><NewBotButton to="/settings/bots/new" /></AreaHead>
     {groups.map(group => <Group key={String(group.runner?.id ?? '')} title={named && group.runner ? <RunnerTitle runner={group.runner} now={now} /> : undefined}>
       {group.runner && <MissingBots runner={group.runner} />}
       {group.bots.map(bot => {

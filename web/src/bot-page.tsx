@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { Menu } from '@base-ui/react/menu'
 import { ChevronLeft, Copy, Ellipsis } from 'lucide-react'
 import { byRegistration, runnersFor } from './bot-runners'
 import { botCopy, botCreate, botPatch, botValues, trimmed, type BotValues } from './bot-values'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
+import { usePhone } from './issue-ui'
 import { ChoiceField, showsEffort, useADEChoices } from './model-fields'
 import { adeName, adeNames, isOpenRun, leftToAssigner, runnerADEs } from './runs'
 import { useAfterSheets } from './sheet-history'
 import { store, useRows } from './store/hooks'
 import { uuid7, type Row } from './store/model'
-import { markAppBack } from './transitions'
 
-// Where the list of bots is.
-const list = { to: '/settings/bots' } as const
+type BotList = '/bots' | '/settings/bots'
 
 // The ADEs the bot's runner reported; before it has connected the known names stand in so a bot can be prepared.
 function adeOptions(runners: readonly Row[], runner: string, current: string | undefined): string[] {
@@ -91,45 +90,36 @@ function BotFields({ values, ades, set, nameRef, focus, runners, locked }: {
   </>
 }
 
-// Back to where the person came from (the bots tab or settings); a page opened by address goes to the list.
-function useBack() {
-  const router = useRouter()
-  const navigate = useNavigate()
-  return () => {
-    markAppBack()
-    if (router.history.canGoBack()) router.history.back()
-    else void navigate(list)
-  }
-}
-
-function Nav({ children }: { children?: React.ReactNode }) {
-  const back = useBack()
+function Nav({ list, children }: { list: BotList; children?: React.ReactNode }) {
+  const phone = usePhone()
+  const headerBack = list === '/bots' && phone
+  if (headerBack && !children) return null
   return <nav className="detail-nav">
-    <Link {...list} className="detail-back" onClick={event => { event.preventDefault(); back() }}><ChevronLeft />봇</Link>
+    {!headerBack && <Link to={list} className="detail-back"><ChevronLeft />봇</Link>}
     {children}
   </nav>
 }
 
-function MoreMenu({ botId }: { botId: string }) {
+function MoreMenu({ botId, list }: { botId: string; list: BotList }) {
   const navigate = useNavigate()
   return <Menu.Root>
     <Menu.Trigger render={<Button variant="ghost" size="icon" className="bot-more mobile-control" aria-label="더 보기" />}><Ellipsis /></Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner align="end" sideOffset={8} collisionPadding={12} className="z-50">
         <Menu.Popup className="solid-popup bg-popover menu-popup">
-          <Menu.Item className="menu-item" onClick={() => { void navigate({ to: '/settings/bots/new', search: { from: botId } }) }}><Copy />복제</Menu.Item>
+          <Menu.Item className="menu-item" onClick={() => { void navigate({ to: `${list}/new`, search: { from: botId } }) }}><Copy />복제</Menu.Item>
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>
   </Menu.Root>
 }
 
-function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonly Row[] }) {
+function EditBot({ bot, actor, actors, list }: { bot: Row; actor: Row; actors: readonly Row[]; list: BotList }) {
   const botId = String(bot.actor_id)
   const runners = useRows('runners')
   // Its open run finishes in a worktree on this runner, so the bot stays until that run ends.
   const busyRun = useRows('runs').some(run => run.bot_id === botId && isOpenRun(run))
-  const back = useBack()
+  const navigate = useNavigate()
   const afterSheets = useAfterSheets()
   const [error, setError] = useState<string>()
   const [saved, setSaved] = useState(false)
@@ -152,7 +142,7 @@ function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonl
     if (ok) { reset(); setSaved(true) }
   }
   return <div className="settings-stack">
-    <Nav><MoreMenu botId={botId} /></Nav>
+    <Nav list={list}><MoreMenu botId={botId} list={list} /></Nav>
     <form onSubmit={submit} className="glass-panel settings-section bot-form">
       <div className="bot-form-wide bot-head">
         <h2 className="font-mono">{String(actor.name)}</h2>
@@ -170,7 +160,7 @@ function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonl
         onConfirm={async () => {
           // Leave before deleting, as the issue page does, so the removed bot never shows as missing.
           await afterSheets()
-          back()
+          await navigate({ to: list, replace: true })
           void store.request('bot.delete', { id: botId })
         }}
         trigger={<Button type="button" variant="destructive" size="lg" className="mobile-control justify-self-start">봇 삭제</Button>}>
@@ -180,18 +170,16 @@ function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonl
   </div>
 }
 
-// The screen at /settings/bots/<id>.
-export function BotPage({ botId }: { botId: string }) {
+export function BotPage({ botId, list }: { botId: string; list: BotList }) {
   const bots = useRows('bots')
   const actors = useRows('actors')
   const bot = bots.find(item => item.actor_id === botId)
   const actor = actors.find(item => item.id === botId)
-  if (!bot || !actor) return <div className="settings-stack"><Nav /><p className="text-muted-foreground">대상을 찾을 수 없습니다</p></div>
-  return <EditBot key={botId} bot={bot} actor={actor} actors={actors} />
+  if (!bot || !actor) return <div className="settings-stack"><Nav list={list} /><p className="text-muted-foreground">대상을 찾을 수 없습니다</p></div>
+  return <EditBot key={botId} bot={bot} actor={actor} actors={actors} list={list} />
 }
 
-// The screen at /settings/bots/new, empty or filled from the bot named by `from`.
-export function NewBotPage({ from }: { from?: string }) {
+export function NewBotPage({ from, list }: { from?: string; list: BotList }) {
   const bots = useRows('bots')
   const actors = useRows('actors')
   const runners = useRows('runners')
@@ -220,10 +208,10 @@ export function NewBotPage({ from }: { from?: string }) {
     const id = uuid7()
     const ok = await store.request('bot.create', botCreate(id, values))
     setBusy(false)
-    if (ok) void navigate({ to: '/settings/bots/$botId', params: { botId: id }, replace: true })
+    if (ok) void navigate({ to: `${list}/$botId`, params: { botId: id }, replace: true })
   }
   return <div className="settings-stack">
-    <Nav />
+    <Nav list={list} />
     <form onSubmit={submit} className="glass-panel settings-section bot-form">
       <h2 className="bot-form-wide">새 봇</h2>
       <BotFields values={values} ades={ades} set={set} nameRef={nameRef} focus runners={runners} />

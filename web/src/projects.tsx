@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { ChevronRight, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { IssueList } from './issue-list'
+import { NewProject } from './project-settings'
 import { AskGlyph, FailGlyph } from './glyphs'
 import { useInbox } from './inbox'
 import { ActorName, ProjectName, StatusIcon, finishText, statusKeys, statuses } from './issue-ui'
@@ -93,7 +94,7 @@ export function Projects() {
       <ProjectNow project={project} runs={projectRuns.get(project.id) ?? []} />
     </Link>)}
     {!projects.length && <p className="text-muted-foreground">프로젝트 없음</p>}
-    <Button render={<Link to="/settings/projects" search={{ new: true }} />} nativeButton={false} size="lg" className="justify-self-start">프로젝트 만들기</Button>
+    <NewProject to="/projects/$projectId/settings" trigger={<Button size="lg" className="justify-self-start">프로젝트 만들기</Button>} />
   </div>
 }
 
@@ -149,7 +150,7 @@ export function ProjectView({ project }: { project: Project }) {
         <div><dt>머지</dt><dd>{project.merge_via === 'github' ? 'GitHub PR' : '로컬'}</dd></div>
         <div><dt>완료 시</dt><dd>{finishText.get(String(settings?.finish ?? 'review')) ?? '리뷰 요청'}</dd></div>
       </dl>
-      <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/settings/projects/$projectId" params={{ projectId: project.id }} />} nativeButton={false}><Settings />프로젝트 설정</Button>
+      <Button variant="outline" className="mobile-control lg:hidden" render={<Link to="/projects/$projectId/settings" params={{ projectId: project.id }} />} nativeButton={false}><Settings />프로젝트 설정</Button>
     </aside>
     <ProjectAside project={project} />
     </div>

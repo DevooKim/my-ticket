@@ -239,7 +239,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
         </div>
         <Button variant="ghost" className="mobile-control" onClick={() => { setFilters(noFilters); setPage(0) }}>필터 초기화</Button>
       </Sheet>
-      {projectId && <Button variant="outline" className="max-lg:hidden" render={<Link to="/settings/projects/$projectId" params={{ projectId }} />} nativeButton={false}><Settings />프로젝트 설정</Button>}
+      {projectId && <Button variant="outline" className="max-lg:hidden" render={<Link to="/projects/$projectId/settings" params={{ projectId }} />} nativeButton={false}><Settings />프로젝트 설정</Button>}
     </div>
     <div className="glass-panel list-panel">
       {(grouping === 'status' ? statusKeys : projects.map(project => project.id)).map(id => {

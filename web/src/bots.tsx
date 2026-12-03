@@ -136,7 +136,7 @@ export function Bots() {
       {!queued.length && !blocked.length && <p className="text-muted-foreground">대기 중인 이슈 없음</p>}
     </div>
     <div className="bots-col">
-      <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><NewBotButton variant="outline" /></h2>
+      <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><NewBotButton variant="outline" to="/bots/new" /></h2>
       <div className="glass-panel bots-list">
         {bots.length > 0 && <div className="bots-row bots-head" aria-hidden="true"><span /><div className="bots-link"><span>봇</span><span>역할</span><span /></div></div>}
         {groups.map(group => [
@@ -146,7 +146,7 @@ export function Bots() {
             const run = running.find(item => item.bot_id === bot.actor_id)
             return <div key={String(bot.actor_id)} className="bots-row">
               <BotSwitch bot={bot} actor={actor} />
-              <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bots-link">
+              <Link to="/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bots-link">
                 <div className="bots-id">
                   {actor && <ActorName actor={actor} badge />}
                   <span className="bots-spec">{botSpec(bot)}</span>

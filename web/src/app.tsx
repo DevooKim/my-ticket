@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
-import { Bot, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
+import { Bot, ChevronLeft, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
 import { ChooseLogin, JoinPage, Login, ResetPage } from './account-pages'
@@ -10,6 +10,7 @@ import { refreshProfiles, touchProfile, updateInbox, useCurrentProfile } from '.
 import { ConnectionStatus, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName, usePhone } from './issue-ui'
 import { QuickCreate } from './quick-create'
+import { NewProject } from './project-settings'
 import { useRecordRecent } from './recent'
 import { selectedId } from './selection'
 import { settingsTitle } from './settings'
@@ -52,7 +53,11 @@ export function App() {
   const issueRef = pathname.startsWith('/issue/') ? decodeURIComponent(pathname.slice('/issue/'.length)) : undefined
   const openIssue = issueRef === undefined ? undefined : findIssue(issues, projects, issueRef)
   useRecordRecent(openIssue?.id)
-  const project = projects.find(item => pathname === `/projects/${item.id}` || item.id === openIssue?.project_id)
+  const [, , projectId] = pathname.startsWith('/projects/') ? pathname.split('/') : []
+  const project = projects.find(item => item.id === (projectId ?? openIssue?.project_id))
+  const projectForm = projectId !== undefined && pathname.replace(/\/$/, '') === `/projects/${projectId}/settings`
+  const botForm = pathname.startsWith('/bots/') && pathname !== '/bots/'
+  const newBot = pathname.replace(/\/$/, '') === '/bots/new'
   const title = pathname.startsWith('/settings') ? '설정' : pathname === '/search' ? '검색'
     : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
   const target = () => { const id = selectedId() ?? openIssue?.id; return issues.some(issue => issue.id === id) ? id : undefined }
@@ -104,11 +109,11 @@ export function App() {
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
       <Link className="wordmark" to="/"><Mark />my-ticket</Link>
       <nav aria-label="메뉴" className="side-links">
-        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: true }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="side-count" data-hot="">{count}</span>}{to === '/bots' && working > 0 && <span className="side-count">{working}</span>}</Link>)}
+        {tabs.filter(tab => tab.to !== '/projects').map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to !== '/bots' }}><Icon />{to === '/issues' ? '내 이슈' : label}{to === '/' && count > 0 && <span className="side-count" data-hot="">{count}</span>}{to === '/bots' && working > 0 && <span className="side-count">{working}</span>}</Link>)}
         <Link to="/search"><Search />검색<kbd className="kbd ml-auto">/</kbd></Link>
       </nav>
       <div className="side-projects">
-        <div><Link to="/projects">프로젝트</Link><Button render={<Link to="/settings/projects" search={{ new: true }} />} nativeButton={false} size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button></div>
+        <div><Link to="/projects">프로젝트</Link><NewProject to="/projects/$projectId/settings" trigger={<Button size="icon" variant="ghost" aria-label="프로젝트 만들기"><Plus /></Button>} /></div>
         <nav className="side-links" aria-label="프로젝트">
           {projects.filter(item => item.archived_at == null).map(item => <Link key={item.id} to="/projects/$projectId" params={{ projectId: item.id }}><ProjectName project={item} /><span className="issue-key">{item.key}</span><span className="side-count">{projectTotals.get(item.id) ?? 0}</span></Link>)}
         </nav>
@@ -120,11 +125,13 @@ export function App() {
         {!phone && <ProfileSwitcher phone={false} />}
       </div>
     </aside>
-    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || undefined}>
+    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || projectForm || botForm || undefined}>
       <header className="app-header">
+        {projectForm && <Button render={<Link to="/projects/$projectId" params={{ projectId }} />} nativeButton={false} size="icon-lg" variant="ghost" className="md:hidden" aria-label="프로젝트"><ChevronLeft /></Button>}
+        {botForm && <Button render={<Link to="/bots" />} nativeButton={false} size="icon-lg" variant="ghost" className="md:hidden" aria-label="봇"><ChevronLeft /></Button>}
         <h1>{project ? <><ProjectName project={project} /><span className="issue-key">{project.key}</span></>
           : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></>
-          : pathname.startsWith('/settings/') ? <><span className="hidden md:inline">설정</span><span className="truncate md:hidden">{settingsTitle(pathname, projects)}</span></> : title}
+          : pathname.startsWith('/settings/') ? <><span className="hidden md:inline">설정</span><span className="truncate md:hidden">{settingsTitle(pathname, projects)}</span></> : projectForm ? '프로젝트 설정' : newBot ? '새 봇' : title}
           {pathname === '/' && count > 0 && <span className="font-mono text-[13px] text-brand md:hidden">{count}</span>}
         </h1>
         <div className="mobile-header-actions">

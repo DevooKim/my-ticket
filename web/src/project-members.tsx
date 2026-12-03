@@ -73,7 +73,7 @@ function AddMember({ project }: { project: Project }) {
 
 // The members card heads a project's settings (SPEC §10.2 "프로젝트 멤버"). The
 // owner adds, removes and hands over; a member may only leave.
-export function MembersGroup({ project }: { project: Project }) {
+export function MembersGroup({ project, list }: { project: Project; list: '/projects' | '/settings/projects' }) {
   const navigate = useNavigate()
   const actors = useRows('actors')
   const me = currentAccount() ?? ''
@@ -104,7 +104,7 @@ export function MembersGroup({ project }: { project: Project }) {
     </Confirm>
     <Confirm title="프로젝트에서 나갈까요?" confirmLabel="나가기" open={leaving} onOpenChange={setLeaving} onConfirm={() => {
       // The project leaves this device with the resync; the list is where to stand meanwhile.
-      void store.request('project.leave', { id: project.id }).then(ok => { if (ok) void navigate({ to: '/settings/projects' }) })
+      void store.request('project.leave', { id: project.id }).then(ok => { if (ok) void navigate({ to: list }) })
     }}>
       <p className="text-muted-foreground">내 봇의 실행은 취소되고, 나와 내 봇이 담당인 이슈는 담당자 없음이 됩니다.</p>
     </Confirm>
