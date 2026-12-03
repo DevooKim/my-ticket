@@ -86,6 +86,10 @@ type Auth struct {
 	streamCheck time.Duration
 }
 
+// SetStreamCheck changes how often open streams recheck their credential.
+// Call it before serving.
+func (a *Auth) SetStreamCheck(d time.Duration) { a.streamCheck = d }
+
 // New checks the session key and moves MT_PASSWORD_HASH into the first
 // account when it has no password yet (SPEC §6.4 step 11).
 func New(ctx context.Context, db *sql.DB, passwordHash, sessionKey string) (*Auth, error) {

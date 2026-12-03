@@ -41,16 +41,37 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {
-	files, err := fs.Sub(migrations, "migrations")
+	provider, err := newProvider(conn)
 	if err != nil {
-		return fmt.Errorf("open embedded migrations: %w", err)
-	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, conn, files)
-	if err != nil {
-		return fmt.Errorf("create SQLite migration provider: %w", err)
+		return err
 	}
 	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply SQLite migrations: %w", err)
+	}
+	return nil
+}
+
+func newProvider(conn *sql.DB) (*goose.Provider, error) {
+	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("open embedded migrations: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, conn, files)
+	if err != nil {
+		return nil, fmt.Errorf("create SQLite migration provider: %w", err)
+	}
+	return provider, nil
+}
+
+// MigrateTo applies the migrations up to version and no further. Tests use it
+// to build a database as an older release left it.
+func MigrateTo(ctx context.Context, conn *sql.DB, version int64) error {
+	provider, err := newProvider(conn)
+	if err != nil {
+		return err
+	}
+	if _, err := provider.UpTo(ctx, version); err != nil {
+		return fmt.Errorf("apply SQLite migrations up to %d: %w", version, err)
 	}
 	return nil
 }
