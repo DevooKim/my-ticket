@@ -47,17 +47,22 @@ func (m *mutation) reviewingRun(issue string) (key, run string, err error) {
 
 // queueNews leaves text for a run's terminal.
 func (m *mutation) queueNews(run, text string) error {
+	_, err := m.queueNewsID(run, text)
+	return err
+}
+
+func (m *mutation) queueNewsID(run, text string) (string, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return fmt.Errorf("generate news ID: %w", err)
+		return "", fmt.Errorf("generate news ID: %w", err)
 	}
 	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_news (id, run_id, body, created_at) VALUES (?, ?, ?, ?)`,
 		id.String(), run, text, m.now); err != nil {
-		return fmt.Errorf("queue news: %w", err)
+		return "", fmt.Errorf("queue news: %w", err)
 	}
 	// Committed bookkeeping must wake the hub even without a synced change.
 	m.eventWritten = true
-	return nil
+	return id.String(), nil
 }
 
 // childNews tells a sub-issue's reviewer bot what an inbox item would have

@@ -241,6 +241,13 @@ type RunNudge struct {
 	SentAt string
 }
 
+type RunStall struct {
+	RunID   string
+	Report  string
+	NewsID  string
+	AskedAt sql.NullString
+}
+
 type Runner struct {
 	ID         string
 	Name       string

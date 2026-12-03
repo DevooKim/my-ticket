@@ -230,23 +230,28 @@ func (s *Service) AgentAsk(ctx context.Context, run, body string) error {
 		if state != "running" && state != "waiting" {
 			return rejected("run is not running")
 		}
-		if state == "running" {
-			if err := m.changeRunState(run, "waiting"); err != nil {
-				return err
-			}
-		}
-		event, err := m.appendRunEventID(run, "question", body)
-		if err != nil {
-			return err
-		}
-		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_asks (event_id, run_id) VALUES (?, ?)`, event, run); err != nil {
-			return fmt.Errorf("record ask: %w", err)
-		}
-		if err := m.openNotice("question", run, body, false, true); err != nil {
+		if err := m.ask(run, state, body); err != nil {
 			return err
 		}
 		return m.promote()
 	})
+}
+
+// ask parks a running or waiting run on a question for its reviewer.
+func (m *mutation) ask(run, state, body string) error {
+	if state == "running" {
+		if err := m.changeRunState(run, "waiting"); err != nil {
+			return err
+		}
+	}
+	event, err := m.appendRunEventID(run, "question", body)
+	if err != nil {
+		return err
+	}
+	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO run_asks (event_id, run_id) VALUES (?, ?)`, event, run); err != nil {
+		return fmt.Errorf("record ask: %w", err)
+	}
+	return m.openNotice("question", run, body, false, true)
 }
 
 // AgentDone ends the agent's part (`mt done`). The CLI has already refused

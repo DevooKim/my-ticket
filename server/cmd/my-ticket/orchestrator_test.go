@@ -12,6 +12,7 @@ import (
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/mutate"
 )
 
 const orchestratorBot = "01938240-6c00-7000-8000-000000000003"
@@ -419,4 +420,60 @@ func TestRetriedOrchestratorHearsWhereSubIssuesStand(t *testing.T) {
 			t.Fatalf("retried orchestrator's first message lacks %q:\n%s", want, first)
 		}
 	}
+}
+
+// Sub-issues nobody runs send no news. The orchestrator hears which ones
+// they are when it waits on them; if it stops again on the same picture,
+// the person gets a question in the inbox.
+func TestOrchestratorHearsThatSubIssuesCannotRun(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	address, token := orch.Terminal.String, f.runToken(orch.ID)
+	f.subIssue(token, map[string]any{"title": "디자인 검토", "assignee_id": mutate.SeedActorID})
+	unassigned := f.subIssue(token, map[string]any{"title": "목록 화면"})
+
+	f.endTurn(address)
+	news := f.heard(address, "하위 이슈가 스스로 진행되지 않는다.")
+	for _, want := range []string{"\n- TEST-2 담당자가 사람\n", "\n- TEST-3 담당자 없음\n", "`mt issue update KEY --assign 봇 --status todo`", "`mt ask`"} {
+		if !strings.Contains(news, want) {
+			t.Fatalf("stall news lacks %q:\n%s", want, news)
+		}
+	}
+	f.waitState(parent, "running")
+	if got := f.notices(parent); len(got) != 0 {
+		t.Fatalf("the person was asked before the orchestrator: %+v", got)
+	}
+
+	// It stops again without changing anything: the person is asked.
+	f.endTurn(address)
+	f.waitState(parent, "waiting")
+	want := []notice{{Type: "question", Body: "진행할 수 없는 하위 이슈:\n- TEST-2 담당자가 사람\n- TEST-3 담당자 없음"}}
+	if got := f.notices(parent); !slices.Equal(got, want) {
+		t.Fatalf("parent notices %+v", got)
+	}
+	f.mutate("run.answer", map[string]any{"id": orch.ID, "body": "TEST-2는 내가 한다"})
+	f.heard(address, brief.Answer("TEST-2는 내가 한다"))
+	f.waitState(parent, "running")
+	f.endTurn(address)
+	f.waitState(parent, "waiting_children")
+	time.Sleep(200 * time.Millisecond)
+	if got := f.run(parent).State; got != "waiting_children" {
+		t.Fatalf("orchestrator %s after the person heard of it", got)
+	}
+
+	// Once a sub-issue moves again, a later stall is news again.
+	f.mutate("issue.update", map[string]any{"id": unassigned, "patch": map[string]any{"assignee_id": seedBot, "status": "todo"}})
+	child := f.waitState(unassigned, "running")
+	f.call(http.MethodPost, "/api/agent/fail", f.runToken(child.ID), map[string]string{"body": "빌드 깨짐"}, nil, http.StatusNoContent)
+	f.heard(address, "하위 이슈 TEST-3 실패: 빌드 깨짐")
+	f.waitState(parent, "running")
+	f.endTurn(address)
+	eventually(t, func() bool {
+		return slices.ContainsFunc(f.terminal(address).Delivered, func(s string) bool {
+			return strings.Contains(s, "이대로는 소식이 오지 않는다.\n- TEST-2 담당자가 사람\n- TEST-3 실패: ")
+		})
+	}, func() string { return fmt.Sprintf("no second stall news: %q", f.terminal(address).Delivered) })
 }

@@ -167,6 +167,20 @@ func NewsReassigned(key, bot string) string {
 	return "하위 이슈 " + key + ": 사람이 담당을 " + bot + "(으)로 바꿨다. 새 실행이 시작되고 끝나면 소식이 온다."
 }
 
+// NewsStalled tells the bot that none of its open sub-issues moves by
+// itself, so no news will come: lines say why, one sub-issue each.
+func NewsStalled(lines []string) string {
+	return "하위 이슈가 스스로 진행되지 않는다. 이대로는 소식이 오지 않는다.\n" + strings.Join(lines, "\n") +
+		"\n처리할 수 있으면 처리한다. 봇에게 맡기려면 `mt issue update KEY --assign 봇 --status todo`." +
+		" 사람이 할 일이면 `mt ask`로 알린다. 그대로 턴을 끝내면 사람에게 질문으로 올라간다."
+}
+
+// Stalled is the question the person gets when the bot stopped again
+// without changing anything about the sub-issues it was told of.
+func Stalled(lines []string) string {
+	return "진행할 수 없는 하위 이슈:\n" + strings.Join(lines, "\n")
+}
+
 // NewsAllDone wakes the bot once its last open sub-issue is closed.
 const NewsAllDone = "하위 이슈가 모두 끝났다. 전체를 점검하고 `mt done --summary`를 부른다."
 
@@ -516,6 +530,8 @@ mt answer KEY "답"
   하위 이슈 KEY 질문: 질문          mt answer로 답한다. 모르면 mt ask로 사람에게 묻는다
   하위 이슈 KEY 실패: 이유          닫고 새 하위 이슈를 만들거나 mt ask로 묻는다
   하위 이슈가 모두 끝났다.          전체를 점검하고 mt done --summary
+  하위 이슈가 스스로 진행되지 않는다. 적힌 하위 이슈를 처리하거나 mt ask로 사람에게 알린다.
+                                    그대로 턴을 끝내면 사람에게 질문으로 올라간다
 
 하위 브랜치의 변경은 이 워크트리에서 git diff HEAD...mt/<하위 이슈 키 소문자>로 본다.
 코드를 직접 고치지 않는다. 하위 이슈가 모두 완료되기 전에는 mt done이 거절된다.
