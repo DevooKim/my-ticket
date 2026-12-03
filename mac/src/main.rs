@@ -207,6 +207,19 @@ fn open_quick(cx: &mut App, model: &gpui::Entity<Model>) {
     if model.read(cx).needs_login {
         return;
     }
+    // Pressing the hotkey again brings the open one forward instead of a second window.
+    let open = cx
+        .windows()
+        .into_iter()
+        .find_map(|w| w.downcast::<QuickEntry>());
+    if let Some(handle) = open {
+        if handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
+            return;
+        }
+    }
     let bounds = Bounds::centered(None, size(px(560.), px(320.)), cx);
     let model = model.clone();
     let result = cx.open_window(
