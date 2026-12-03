@@ -762,7 +762,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 
   프로필 이름은 영문 소문자, 숫자, `-`. 맨 위에 `url`, `token`만 있던 옛 모양은 프로필 `default`로 읽는다. 파일을 고쳐 쓰지 않아도 동작하고, `mt`가 파일을 쓸 때(`login`, `profile use|dir|remove`) 새 모양으로 옮긴다. 옛 맨 위 `url`, `token`과 `[profiles.default]`가 같이 있으면 `[profiles.default]`가 이긴다. 모르는 값(맨 위 줄, 표, 표 안의 줄)은 지우지 않는다. 파일 권한은 0600이고 임시 파일에 써서 이름을 바꾼다. 읽을 수 없는 파일에 써야 하면 `config.toml.bak`으로 옮겨 두고 새로 쓴다.
 - `mt login [--profile NAME] --url … --token …`: 그 프로필을 저장한다. `--profile`이 없으면 기본 프로필(없으면 `default`)에 저장한다. 첫 프로필은 기본이 된다.
-- `mt profile list [--json]`: 이름, 서버 주소(호스트와 포트), 기본 표시, 폴더 규칙. 토큰은 나오지 않는다. `--json`의 행은 `name`, `host`, `default`, `dirs`이고, 계정 아이디(`account`)는 서버가 알려 줄 수 있게 되면 더한다(`GET /api/me`, §13.1).
+- `mt profile list [--offline] [--json]`: 이름, 서버 주소(호스트와 포트), 계정 아이디(`GET /api/me`, §13.1. 글에는 `@아이디`, `--json`에는 `account`), 기본 표시, 폴더 규칙. 토큰은 나오지 않는다. 프로필마다 2초 안에 답이 없거나 인증이 안 되거나 아이디가 없으면 그 칸을 비우고 나머지는 그대로 보인다. `--offline`이면 서버에 묻지 않는다. `--json`의 행은 `name`, `host`, `account`, `default`, `dirs`다.
 - `mt profile use NAME`: 기본 프로필을 바꾼다.
 - `mt profile dir PATH NAME`: 폴더 규칙을 더한다(같은 폴더면 바꾼다). `mt profile dir PATH --remove`로 지운다. 경로는 `~`를 풀고 링크를 푼 절대 경로로 저장하고 비교한다. 비교는 경로 경계로 한다(`~/Dev/work-other`는 `~/Dev/work` 규칙 밖이다).
 - `mt profile remove NAME`: 프로필과 그 폴더 규칙을 지운다. 기본 프로필이면 거절한다.
@@ -770,7 +770,8 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 - 고르는 순서: ① 실행의 워크트리 안이면 그 실행의 토큰(`--profile`을 줘도, 없는 이름이어도 같다) → ② `--profile` → ③ `MT_PROFILE` → ④ 폴더 규칙(현재 폴더가 규칙의 경로 아래면 그 프로필, 여럿이면 가장 긴 경로) → ⑤ 기본 프로필. 없는 이름이면 고를 수 있는 이름을 알려 주며 실패한다("없는 프로필: nope. 고를 수 있는 이름: personal, work").
 - **폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓴다.** 프로젝트의 저장소 경로(프로젝트 설정)나 봇이 일하는 폴더와는 상관없다. 없어도 된다. 도움말, 설명서, README에 이 말을 적는다.
 - 에이전트 스킬: `mt skill`(실행 밖)은 프로필이 둘 이상이면 맨 위에 `프로필: work (폴더 규칙 ~/Dev/work)`처럼 지금 프로필과 고른 이유(`--profile`, `MT_PROFILE`, `폴더 규칙 <경로>`, `기본`)를 적는다. 하나뿐이거나 설정이 없으면 그 줄이 없다. 설명서는 사용자가 "업무용에"처럼 프로필을 말하면 `--profile`을 쓰고, 말이 없으면 고르지 않으며(폴더 규칙과 기본을 따른다), 프로필 목록은 `mt profile list`이고, `mt profile use|dir|remove`와 `mt login`은 에이전트가 하지 않는다고 알린다.
-- `mt runner …`의 `--profile`은 러너 설정과 상태 폴더를 고르는 이름이다(§8.4). 전역 `--profile`처럼 서버를 고르지 않고, `MT_PROFILE`과 폴더 규칙은 보지 않는다. `mt runner register --profile NAME`이 토큰을 만들 때만 `mt` 프로필 `NAME`의 로그인을 쓰고, `--profile`이 없으면 기본 프로필의 로그인을 쓴다.
+- `mt runner …`의 `--profile`은 러너 설정과 상태 폴더를 고르는 이름이다(§8.4). 전역 `--profile`처럼 서버를 고르지 않고, `MT_PROFILE`과 폴더 규칙은 보지 않는다. `mt runner register --profile NAME`이 토큰을 만들 때만 `mt` 프로필 `NAME`의 로그인을 쓰고, `--profile`이 없으면 기본 프로필의 로그인을 쓴다. `mt project repo set|remove`는 `--runner`가 없으면 고른 `mt` 프로필과 같은 이름의 러너 설정(`runners/NAME.toml`)을 먼저 보고, 없으면 `runner.toml`을 본다.
+- 프로필이 둘 이상일 때 인증에 실패하면 어느 프로필인지와 `mt login --profile NAME`을 함께 알린다(`authentication failed (profile NAME); run mt login --profile NAME`). 하나뿐이면 `authentication failed; run mt login`이다.
 
 **첫 메시지**(러너가 조립한다): 이슈 번호와 제목, 설명, 댓글, 부모 이슈 요약, 봇의 `instructions`, 어디까지 할지(§8.6), 그리고 고정 규칙.
 

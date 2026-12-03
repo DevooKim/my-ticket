@@ -16,7 +16,7 @@ mt project list
 ```
 
 - 첫 줄이 `command not found`면 멈춘다. 사용자에게 `mt`가 설치돼 있지 않다고 알린다.
-- 둘째 줄이 `not logged in; run mt login`이나 `authentication failed; run mt login`이면 멈춘다. 사용자에게 `mt login`을 해 달라고 알린다.
+- 둘째 줄이 `not logged in; run mt login`이거나 `authentication failed`로 시작하면 멈춘다. 안내된 `mt login` 명령(프로필이 여럿이면 `mt login --profile 이름`)을 사용자에게 알린다.
   설정은 `~/.config/my-ticket/config.toml`이다. 이 파일을 읽거나 고치지 않고, 토큰을 대신 만들거나 찾지 않는다.
 - 연결이 안 되면(`contact server`) 메시지를 그대로 알리고 멈춘다.
 
@@ -26,7 +26,7 @@ mt project list
 
 - 사용자가 "업무용에", "개인용에"처럼 프로필을 말하면 모든 명령에 `--profile 이름`을 붙인다. `mt issue create --profile work --project WEB --title "…"`
 - 말이 없으면 고르지 않는다. `--profile`을 붙이지 않고 폴더 규칙과 기본을 따른다.
-- 프로필 이름은 `mt profile list`로 본다. 이름, 서버 주소, 기본 표시, 폴더 규칙이 나온다(`--json` 가능). 토큰은 나오지 않는다.
+- 프로필 이름은 `mt profile list`로 본다. 이름, 서버 주소, 계정 아이디(서버에 닿으면 `@아이디`), 기본 표시, 폴더 규칙이 나온다(`--json`, `--offline` 가능). 토큰은 나오지 않는다.
 - 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓴다. 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다.
 - 없는 이름을 쓰면 고를 수 있는 이름과 함께 실패한다. 이름을 짐작해 바꿔 쓰지 않고 사용자에게 묻는다.
 
