@@ -118,7 +118,7 @@ export function Picker({ label, choices, selected, onSelect, trigger, className 
       {results.map(choice => <button type="button" key={choice.id} aria-pressed={isSelected(choice.id)} onClick={() => {
         onSelect(choice.id)
         if (!multiple) setVisible(false)
-      }}>{choice.content ?? choice.label}{isSelected(choice.id) && <Check className="ml-auto" />}</button>)}
+      }}>{choice.content ?? choice.label}<span className="picker-check">{isSelected(choice.id) && <Check />}</span></button>)}
       {!results.length && <p className="p-2 text-muted-foreground">검색 결과 없음</p>}
     </div>
     {footer}

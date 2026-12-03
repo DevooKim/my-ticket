@@ -83,7 +83,7 @@ export function App() {
         <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
       </div>
     </aside>
-    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`}>
+    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || undefined}>
       <header className="app-header">
         <h1>{project ? <><ProjectName project={project} /><span className="issue-key">{project.key}</span></>
           : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></>

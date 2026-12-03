@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { Radio } from '@base-ui/react/radio'
+import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { ChevronRight, Plus, TriangleAlert } from 'lucide-react'
 import { api } from './api'
@@ -245,12 +247,12 @@ function FinishGroup({ project }: { project: Project }) {
     setBusy(false)
   }
   return <Group title="완료 시" dirty={Object.keys(patch).length > 0} busy={busy} onSave={save}>
-    <div role="radiogroup" aria-label="완료 시">
+    <RadioGroup aria-label="완료 시" value={finish} onValueChange={setFinish}>
       {finishChoices.map(([value, note]) => <label key={value} className="set-row set-pick">
-        <input type="radio" name="finish" value={value} checked={finish === value} onChange={() => setFinish(value)} />
+        <Radio.Root value={value} className="radio"><Radio.Indicator className="radio-dot" /></Radio.Root>
         <span className="set-grow"><span>{finishText.get(value)}</span><span className="set-sub">{note}</span></span>
       </label>)}
-    </div>
+    </RadioGroup>
     {(showTest || showDeploy) && <div className="set-fields set-divide">
       {showTest && <label className="set-field">테스트 명령<input className="field path-field" value={testCmd} onChange={event => setTestCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}
       {showDeploy && <label className="set-field">배포 명령<input className="field path-field" value={deployCmd} onChange={event => setDeployCmd(event.target.value)} autoComplete="off" spellCheck={false} /></label>}

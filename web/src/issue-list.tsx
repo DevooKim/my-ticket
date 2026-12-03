@@ -145,6 +145,8 @@ export function IssueList({ projectId }: { projectId?: string }) {
     }
     return texts
   }, [blockers, issues, projectMap])
+  // An archived project drops out of the filter once none of its issues are left to look for.
+  const listedProjects = useMemo(() => projects.filter(project => project.archived_at == null || issues.some(issue => issue.project_id === project.id)), [issues, projects])
   const sorted = useMemo(() => [...issues].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)), [issues])
   const filtered = useMemo(() => sorted.filter(issue => (!projectId || issue.project_id === projectId)
     && matchesFilters(issue, filters, labelLinks.get(issue.id))), [filters, labelLinks, projectId, sorted])
@@ -171,7 +173,7 @@ export function IssueList({ projectId }: { projectId?: string }) {
       </div>}
       <Sheet title="필터" trigger={<Button variant="outline" className="mobile-control"><ListFilter />필터{Object.values(filters).filter(id => id !== '*').length || ''}</Button>}>
         <div className="flex flex-wrap items-center gap-2 py-2">
-          {!projectId && control('project', '프로젝트', projectChoices(projects), <Folder />)}
+          {!projectId && control('project', '프로젝트', projectChoices(listedProjects), <Folder />)}
           {control('actor', '담당자', actorOptions, <CircleUserRound />)}
           {control('label', '라벨', [unlabelled, ...labelOptions], <Tag />)}
           {control('priority', '우선순위', priorityChoices, <Signal />)}
