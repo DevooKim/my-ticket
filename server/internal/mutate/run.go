@@ -141,6 +141,11 @@ func (m *mutation) changeRunState(id, state string) error {
 		if err := m.cancelChildren(run.IssueID); err != nil {
 			return err
 		}
+		if !m.reworking {
+			if err := m.holdChildren(run.IssueID); err != nil {
+				return err
+			}
+		}
 	}
 	if issueStatus != "" {
 		m.actor = run.BotID

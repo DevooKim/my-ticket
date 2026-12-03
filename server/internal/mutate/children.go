@@ -177,6 +177,24 @@ func (m *mutation) cancelChildren(issue string) error {
 	return nil
 }
 
+// holdChildren moves an issue's sub-issues that wait to start (`todo`) to
+// the backlog when the issue's run is canceled (SPEC §9). Without that run
+// nobody reviews them, yet they would start on the next edit or once their
+// blocker is done. A person moves them back to start them.
+func (m *mutation) holdChildren(issue string) error {
+	ids, err := m.ids(`SELECT id FROM issues WHERE parent_id = ? AND deleted_at IS NULL AND status = 'todo'
+		ORDER BY number, id`, issue)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := m.patchIssue(id, map[string]any{"status": "backlog"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // News is a line waiting to be typed into a run's terminal.
 type News struct {
 	ID   string

@@ -215,6 +215,38 @@ func TestCancelingTheOrchestratorCancelsItsChildren(t *testing.T) {
 	f.waitState(child, "canceled")
 }
 
+// Sub-issues that had not started stay put once their parent's run is
+// canceled: they go back to the backlog, and editing them starts nothing.
+func TestCancelingTheOrchestratorHoldsSubIssuesThatHadNotStarted(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.mutate("setting.set", map[string]any{"key": "max_running", "value": 1})
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	parent := f.assign(orchestratorBot)
+	orch := f.waitState(parent, "running")
+	token := f.runToken(orch.ID)
+	queued := f.subIssue(token, map[string]any{"title": "목록 API", "assignee_id": "claude-opus"})
+	blocked := f.subIssue(token, map[string]any{"title": "목록 화면", "assignee_id": "claude-opus", "blocked_by": []string{"TEST-2"}})
+	if got := f.run(queued).State; got != "queued" {
+		t.Fatalf("first child %s while the orchestrator works", got)
+	}
+
+	f.mutate("run.cancel", map[string]any{"id": orch.ID})
+	f.waitState(parent, "canceled")
+	f.waitState(queued, "canceled")
+	for _, child := range []string{queued, blocked} {
+		if got := f.issueStatus(child); got != "backlog" {
+			t.Fatalf("child %s after the parent's cancel", got)
+		}
+		f.mutate("issue.update", map[string]any{"id": child, "patch": map[string]any{"title": "고친 제목"}})
+	}
+	f.mutate("issue.update", map[string]any{"id": queued, "patch": map[string]any{"status": "done"}})
+	time.Sleep(200 * time.Millisecond)
+	if a, b := f.countRuns(queued), f.countRuns(blocked); a != 1 || b != 0 {
+		t.Fatalf("runs after edits: %d, %d", a, b)
+	}
+}
+
 // The runner reports an idle agent twice per idle stretch. When news
 // resumes the orchestrator between the two, the second report is stale and
 // must not send the run back to waiting_children.

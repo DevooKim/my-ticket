@@ -134,6 +134,9 @@ type mutation struct {
 	// skipSlots lets a run whose agent is already working leave waiting
 	// without a free run slot.
 	skipSlots bool
+	// reworking cancels a run only for its next attempt to take over, so
+	// its sub-issues stay as they are.
+	reworking bool
 }
 
 func (m *mutation) record(entity, id, op string) error {

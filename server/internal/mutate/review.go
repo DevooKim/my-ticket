@@ -209,7 +209,10 @@ func (m *mutation) review(action string, args object) error {
 	}
 	// The next attempt takes over the live terminal (or starts a new one
 	// with the summary and the feedback), on the same branch and worktree.
-	if err := m.changeRunState(run.ID, "canceled"); err != nil {
+	m.reworking = true
+	err = m.changeRunState(run.ID, "canceled")
+	m.reworking = false
+	if err != nil {
 		return err
 	}
 	if issue.Status != "in_progress" {
