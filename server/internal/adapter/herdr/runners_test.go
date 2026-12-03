@@ -2,6 +2,8 @@ package herdr
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -134,4 +136,88 @@ func TestAdoptLabelsTheRunner(t *testing.T) {
 	if got := hc.calls()[1]; !slices.Equal(got, []string{"label", "--json", "--", "t42", "run=" + job.Run, "runner=r1"}) {
 		t.Fatalf("label call %q", got)
 	}
+}
+
+// hc tags a text with the calling terminal's address, and an agent reads a
+// tagged text as another agent's report. The core is still found by the rest.
+func TestCallsDropOnlyTheSenderIdentity(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "hc")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HC_TERMINAL_ID", "t3")
+	t.Setenv("HC_TERMINAL_SOCKET", "/run/terminal.sock")
+	t.Setenv("HC_SESSION", "mine")
+	a := New(nil, nil)
+	a.HC = script
+	out, err := a.call(t.Context(), "send")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := string(out)
+	if strings.Contains(env, "HC_TERMINAL_ID") {
+		t.Fatalf("sender identity passed on:\n%s", env)
+	}
+	for _, want := range []string{"HC_TERMINAL_SOCKET=/run/terminal.sock", "HC_SESSION=mine"} {
+		if !strings.Contains(env, want) {
+			t.Fatalf("lost %s:\n%s", want, env)
+		}
+	}
+}
+
+func TestEvictClosesLiveTerminalsOfTheRun(t *testing.T) {
+	ls := []string{"ls", "--json", "--label", "app=my-ticket", "--label", "issue=MY-7", "--label", "run=r1"}
+	t.Run("a live terminal is cancelled and removed", func(t *testing.T) {
+		f, a := newFake(t)
+		// A live terminal's status is a word in hc ls, unlike in hc get.
+		f.set("ls.1.out", `{"terminals":[{"address":"t9","state":"live","status":"working","turn":3}]}`)
+		f.set("ls.2.out", `{"terminals":[{"address":"t9","state":"finished"}]}`)
+		f.set("get.out", `{"address":"t9","state":"live","status":{"state":"working"}}`)
+		if err := a.Evict(t.Context(), "MY-7", "r1"); err != nil {
+			t.Fatal(err)
+		}
+		want := [][]string{
+			ls,
+			{"get", "--json", "--", "t9"}, {"interrupt", "--json", "--timeout", "3", "--", "t9"}, {"kill", "--json", "--", "t9"},
+			{"ls", "--all", "--json", "--label", "app=my-ticket", "--label", "issue=MY-7", "--label", "run=r1"},
+			{"rm", "--json", "--", "t9"},
+		}
+		if got := f.calls(); !slices.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("calls %q", got)
+		}
+	})
+	t.Run("nothing live leaves the machine alone", func(t *testing.T) {
+		f, a := newFake(t)
+		f.set("ls.out", `{"terminals":[]}`)
+		if err := a.Evict(t.Context(), "MY-7", "r1"); err != nil || !slices.EqualFunc(f.calls(), [][]string{ls}, slices.Equal) {
+			t.Fatalf("evict: %v %q", err, f.calls())
+		}
+	})
+	t.Run("only this runner's terminal", func(t *testing.T) {
+		f, a := newFake(t)
+		a.Runner, a.Profile = "r2", "work"
+		f.set("ls.1.out", `{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}`)
+		f.set("ls.2.out", `{"terminals":[{"address":"t9","state":"live"}]}`)
+		f.set("ls.3.out", `{"terminals":[]}`)
+		f.set("ls.4.out", `{"terminals":[]}`)
+		f.set("get.out", `{"address":"t9","state":"live","status":{"state":"working"}}`)
+		if err := a.Evict(t.Context(), "MY-7", "r1"); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range f.calls() {
+			if call[0] == "kill" && call[len(call)-1] != "t9" {
+				t.Fatalf("killed another runner's terminal: %q", call)
+			}
+		}
+	})
+	t.Run("a terminal that will not end is an error", func(t *testing.T) {
+		f, a := newFake(t)
+		f.set("ls.out", `{"terminals":[{"address":"t9","state":"live"}]}`)
+		f.set("get.out", `{"address":"t9","state":"live"}`)
+		f.set("kill.err", `{"error":{"kind":"busy","message":"core busy"}}`)
+		f.set("kill.code", "1")
+		if err := a.Evict(t.Context(), "MY-7", "r1"); err == nil || !strings.Contains(err.Error(), "core busy") {
+			t.Fatalf("error %v", err)
+		}
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -109,6 +110,7 @@ func (a *Adapter) call(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.bin(), args...)
+	cmd.Env = senderless(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -116,6 +118,16 @@ func (a *Adapter) call(ctx context.Context, args ...string) ([]byte, error) {
 		return out, describe(args[0], err, stderr.Bytes())
 	}
 	return out, nil
+}
+
+// senderless drops the variable that names the calling terminal. hc tags a
+// sent text with it (<hc from=…>), and an agent treats a tagged text as a
+// report from another agent rather than as its instructions. The rest of
+// HC_* stays: it is how hc finds the core (SPEC §8.5).
+func senderless(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, "HC_TERMINAL_ID=")
+	})
 }
 
 func describe(command string, err error, stderr []byte) error {
@@ -224,6 +236,36 @@ func (a *Adapter) Adopt(ctx context.Context, terminal, run string) error {
 	}
 	_, err = a.call(ctx, append([]string{"label", "--json", "--", terminal}, labels...)...)
 	return err
+}
+
+// Evict closes the live terminals this runner started for the run, so a
+// start after a crash between hc run and saving the address does not meet its
+// own name (hc names are unique among live terminals). A run's new token
+// replaces the old one, so the old agent is not adopted.
+func (a *Adapter) Evict(ctx context.Context, issue, run string) error {
+	args := []string{"ls", "--json", "--label", "app=my-ticket", "--label", "issue=" + issue, "--label", "run=" + run}
+	live, err := a.list(ctx, args...)
+	if err != nil {
+		return err
+	}
+	if a.Runner != "" && len(live) > 0 {
+		if live, err = a.own(ctx, args, live); err != nil {
+			return err
+		}
+	}
+	var failed []error
+	for _, t := range live {
+		if t.Address == "" || t.State != "live" {
+			continue
+		}
+		if err := a.Cancel(ctx, t.Address); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if len(failed) == 0 && len(live) > 0 {
+		failed = append(failed, a.Remove(ctx, issue, run))
+	}
+	return errors.Join(failed...)
 }
 
 // Deliver pastes text into the terminal and submits it. hc refuses while
@@ -340,13 +382,22 @@ func (a *Adapter) list(ctx context.Context, args ...string) ([]terminalInfo, err
 	if err != nil {
 		return nil, err
 	}
+	// hc ls reports status as a plain word where hc get reports an object.
 	var list struct {
-		Terminals []terminalInfo `json:"terminals"`
+		Terminals []struct {
+			Address string            `json:"address"`
+			State   string            `json:"state"`
+			Labels  map[string]string `json:"labels"`
+		} `json:"terminals"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, fmt.Errorf("hc ls: unexpected output %q", clip(string(out), 200))
 	}
-	return list.Terminals, nil
+	terminals := make([]terminalInfo, len(list.Terminals))
+	for i, t := range list.Terminals {
+		terminals[i] = terminalInfo{Address: t.Address, State: t.State, Labels: t.Labels}
+	}
+	return terminals, nil
 }
 
 // own keeps this runner's terminals of all, which `hc ls args` listed. hc

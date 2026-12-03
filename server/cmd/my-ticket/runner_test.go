@@ -508,6 +508,46 @@ func TestRunnerRestartKeepsRunStates(t *testing.T) {
 	}
 }
 
+// A runner that dies after the tool opened the terminal and before the
+// address was saved leaves an agent whose token the server revokes. The
+// restarted run must close it first: its name is still taken.
+func TestRunnerRestartClosesTerminalLeftBeforeItsAddressWasSaved(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	repo := gitRepo(t)
+	f.setRepo(repo)
+	finished := make(chan finishCall, 1)
+	f.tool.CrashAfterStart(true)
+	stop := f.startRunner([]string{"claude"}, finished)
+	issue := f.assign(seedBot)
+	eventually(t, func() bool { return len(f.tool.Terminals()) == 1 }, func() string { return "terminal not started" })
+	crashed := f.run(issue)
+	if crashed.State != "starting" || crashed.Terminal.Valid {
+		t.Fatalf("run before the crash: %+v", crashed)
+	}
+	orphan := f.tool.Terminals()[0].Address
+	stop()
+	// A real crash runs no cleanup, so the run file stays with no address.
+	if err := f.state.Save(runner.RunFile{
+		Run: crashed.ID, Issue: "TEST-1", URL: f.server.URL, Token: "revoked", Repo: repo,
+		Worktree: f.state.Worktree("TEST-1"), Branch: crashed.Branch.String, BaseBranch: crashed.BaseBranch.String,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.tool.CrashAfterStart(false)
+	f.startRunner([]string{"claude"}, finished)
+	run := f.waitState(issue, "running")
+	if run.ID != crashed.ID || !run.Terminal.Valid || run.Terminal.String == orphan {
+		t.Fatalf("run after restart: %+v, orphan %s", run, orphan)
+	}
+	if old := f.terminal(orphan); old.Alive || !old.Removed {
+		t.Fatalf("orphan terminal left: %+v", old)
+	}
+	if now := f.terminal(run.Terminal.String); !now.Alive || now.Job.Run != run.ID {
+		t.Fatalf("new terminal: %+v", now)
+	}
+}
+
 func TestRunnerFailsRunsItCannotStart(t *testing.T) {
 	notGit := t.TempDir()
 	tests := []struct {

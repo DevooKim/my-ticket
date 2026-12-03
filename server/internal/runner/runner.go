@@ -396,6 +396,12 @@ func (s *session) start(job Job, token string) {
 		fail("상태 파일 쓰기 실패: " + err.Error())
 		return
 	}
+	// A runner that died after the tool started the terminal and before its
+	// address was saved leaves an agent with a revoked token under this name.
+	if err := r.Adapter.Evict(s.ctx, job.Issue, job.Run); err != nil {
+		fail("남은 터미널 닫기 실패: " + err.Error())
+		return
+	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
 		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort,
 		Attempt: job.Attempt, Worktree: worktree, Message: FirstMessage(job),

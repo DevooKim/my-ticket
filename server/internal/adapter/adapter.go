@@ -70,6 +70,10 @@ type Adapter interface {
 	SendInput(ctx context.Context, run, terminal string, input TerminalInput) (string, error)
 	// Cancel stops the agent and closes its terminal.
 	Cancel(ctx context.Context, terminal string) error
+	// Evict closes the live terminals this runner started for run, which a
+	// runner that died before saving the address left behind. Nothing live is
+	// not an error.
+	Evict(ctx context.Context, issue, run string) error
 	// Adopt hands a live terminal to another run of the same issue (a
 	// rework), so Watch(run) follows it. It fails if the terminal is gone.
 	Adopt(ctx context.Context, terminal, run string) error

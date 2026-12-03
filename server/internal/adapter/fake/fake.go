@@ -30,6 +30,17 @@ type Adapter struct {
 	// that refuses input or a tool that does not answer.
 	deliverErr error
 	cancelErr  error
+	// crash makes Start open the terminal and then wait for ctx to end, as a
+	// runner that dies before it saves the address.
+	crash bool
+}
+
+// CrashAfterStart makes Start leave its terminal open and fail once ctx
+// ends, until it is called with false.
+func (a *Adapter) CrashAfterStart(on bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.crash = on
 }
 
 // FailDeliver makes Deliver fail with err until it is called with nil.
@@ -50,14 +61,27 @@ func New() *Adapter { return &Adapter{terminals: map[string]*terminal{}} }
 
 var _ adapter.Adapter = (*Adapter)(nil)
 
-func (a *Adapter) Start(_ context.Context, job adapter.Job) (string, error) {
+func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.StartErr != nil {
+		a.mu.Unlock()
 		return "", a.StartErr
+	}
+	// Like hc, a name is taken while a terminal under it lives.
+	for _, t := range a.terminals {
+		if t.alive && t.job.Issue == job.Issue {
+			a.mu.Unlock()
+			return "", fmt.Errorf("name mt-%s is taken", job.Issue)
+		}
 	}
 	address := fmt.Sprintf("fake/%s/%d", job.Run, len(a.terminals)+1)
 	a.terminals[address] = &terminal{job: job, alive: true, events: make(chan adapter.Event, 16), done: make(chan struct{})}
+	crash := a.crash
+	a.mu.Unlock()
+	if crash {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	return address, nil
 }
 
@@ -121,6 +145,20 @@ func (a *Adapter) Cancel(_ context.Context, address string) error {
 		return err
 	}
 	a.Exit(address)
+	return nil
+}
+
+// Evict ends and removes the live terminals of a run.
+func (a *Adapter) Evict(_ context.Context, issue, run string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, t := range a.terminals {
+		if t.job.Issue == issue && t.job.Run == run && t.alive {
+			t.alive = false
+			close(t.done)
+			t.removed = true
+		}
+	}
 	return nil
 }
 
