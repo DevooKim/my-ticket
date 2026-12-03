@@ -200,6 +200,15 @@ select.field option { background: var(--background); }
   .set-menu-item { min-height: 44px; }
   .set-name, .set-inline { min-height: 36px; }
   .set-callout .secret-row { flex-basis: calc(100% - 32px); }
+  /* The floating tab bar covers the bottom 72px. A form's save sticks just above it, so a long form never leaves it behind the bar.
+     The band repeats the card's own color (panel over page) because the card is see-through and the fields would show behind it.
+     Flex, not grid: a sticky item can only move inside its own grid row. */
+  .set-card:has(> .set-card-foot), .bot-form { display: flex; flex-direction: column; }
+  .bot-form { overflow: clip; }
+  .set-card-foot, .bot-actions { position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 1; border-top: 1px solid var(--hair); background: linear-gradient(var(--panel), var(--panel)), var(--background); }
+  .set-card-foot { padding-bottom: 12px; }
+  .set-fields + .set-card-foot { padding-top: 12px; }
+  .bot-actions { margin: 0 -16px -16px; padding: 12px 16px; }
 }
 
 @media (min-width: 1024px) {
