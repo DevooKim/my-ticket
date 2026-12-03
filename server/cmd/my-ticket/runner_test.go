@@ -512,7 +512,7 @@ func TestRunnerRestartKeepsRunStates(t *testing.T) {
 // opened a terminal and before the address was saved leaves: a live terminal,
 // a starting run, and a run file with no address. It returns the run and the
 // orphan's address, with the runner stopped.
-func (f *runnerFixture) crashBeforeSavingAddress(repo string, finished chan<- finishCall) (db.Run, string, string) {
+func (f *runnerFixture) crashBeforeSavingAddress(finished chan<- finishCall) (db.Run, string, string) {
 	f.t.Helper()
 	f.tool.CrashAfterStart(true)
 	stop := f.startRunner([]string{"claude"}, finished)
@@ -524,12 +524,12 @@ func (f *runnerFixture) crashBeforeSavingAddress(repo string, finished chan<- fi
 	}
 	orphan := f.tool.Terminals()[0].Address
 	stop()
-	// A real crash runs no cleanup, so the run file stays with no address.
-	if err := f.state.Save(runner.RunFile{
-		Run: crashed.ID, Issue: "TEST-1", URL: f.server.URL, Token: "revoked", Repo: repo,
-		Worktree: f.state.Worktree("TEST-1"), Branch: crashed.Branch.String, BaseBranch: crashed.BaseBranch.String,
-	}); err != nil {
-		f.t.Fatal(err)
+	file, err := f.state.Load(crashed.ID)
+	if err != nil || file.Terminal != "" {
+		f.t.Fatalf("expected a run file without an address after shutdown: terminal=%q, err=%v", file.Terminal, err)
+	}
+	if run := f.run(issue); run.State != "starting" {
+		f.t.Fatalf("run after shutdown: %+v", run)
 	}
 	f.tool.CrashAfterStart(false)
 	return crashed, issue, orphan
@@ -541,7 +541,7 @@ func TestRunnerRestartClosesTerminalLeftBeforeItsAddressWasSaved(t *testing.T) {
 	repo := gitRepo(t)
 	f.setRepo(repo)
 	finished := make(chan finishCall, 1)
-	crashed, issue, orphan := f.crashBeforeSavingAddress(repo, finished)
+	crashed, issue, orphan := f.crashBeforeSavingAddress(finished)
 
 	f.startRunner([]string{"claude"}, finished)
 	run := f.waitState(issue, "running")
@@ -563,7 +563,7 @@ func TestRunnerCancelClosesTerminalLeftBeforeItsAddressWasSaved(t *testing.T) {
 	repo := gitRepo(t)
 	f.setRepo(repo)
 	finished := make(chan finishCall, 1)
-	crashed, issue, orphan := f.crashBeforeSavingAddress(repo, finished)
+	crashed, issue, orphan := f.crashBeforeSavingAddress(finished)
 	f.mutate("run.cancel", map[string]any{"id": crashed.ID})
 
 	f.startRunner([]string{"claude"}, finished)

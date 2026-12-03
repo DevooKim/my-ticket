@@ -359,6 +359,10 @@ func (s *session) handle(msg Message) {
 func (s *session) start(job Job, token string) {
 	r := s.r
 	fail := func(reason string) {
+		// A disconnected start is reconciled on hello, including terminals not yet saved.
+		if s.ctx.Err() != nil {
+			return
+		}
 		r.Log.Warn("run failed to start", "run", job.Run, "issue", job.Issue, "reason", reason)
 		if err := r.State.Remove(job.Run); err != nil {
 			r.Log.Warn("remove run file", "run", job.Run, "error", err)
