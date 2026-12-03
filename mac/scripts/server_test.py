@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the Mac app's server tests (mac/tests/server.rs) against a throwaway server.
 
-Starts bin/my-ticket on 127.0.0.1:18048 with a temporary database, signs in,
+Starts bin/my-ticket on 127.0.0.1:18048 (or MT_TEST_ADDR) with a temporary database, signs in,
 mints an API token for the person and makes a project, then runs
 `cargo test --test server` with MT_TEST_* set. Everything is removed afterwards.
 
@@ -19,7 +19,7 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ADDR = "127.0.0.1:18048"
+ADDR = os.environ.get("MT_TEST_ADDR", "127.0.0.1:18048")
 SERVER = f"http://{ADDR}"
 
 

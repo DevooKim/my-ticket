@@ -3,6 +3,7 @@
 
 mod app;
 mod input;
+mod platform;
 mod quick;
 mod shell;
 mod theme;
@@ -207,20 +208,25 @@ fn show_main(
 }
 
 /// The small window the global hotkey raises, over whatever app is in front.
+/// The window is a non-activating panel, and macOS lets the input method
+/// compose (Korean) only in the active app, so the app is activated too and
+/// the app that was in front is remembered to get the focus back on close.
 fn open_quick(cx: &mut App, model: &gpui::Entity<Model>) {
     if model.read(cx).needs_login {
         return;
     }
+    let previous = platform::Previous::frontmost();
     // Pressing the hotkey again brings the open one forward instead of a second window.
     let open = cx
         .windows()
         .into_iter()
         .find_map(|w| w.downcast::<QuickEntry>());
     if let Some(handle) = open {
-        if handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-        {
+        let raised = handle.update(cx, |quick, window, cx| {
+            quick.raise(previous.clone(), window, cx);
+        });
+        if raised.is_ok() {
+            cx.activate(true);
             return;
         }
     }
@@ -236,10 +242,15 @@ fn open_quick(cx: &mut App, model: &gpui::Entity<Model>) {
             focus: true,
             ..Default::default()
         },
-        move |window, cx| cx.new(|cx| QuickEntry::new(model, window, cx)),
+        move |window, cx| cx.new(|cx| QuickEntry::new(model, previous, window, cx)),
     );
     match result {
-        Ok(_) => eprintln!("[mt] quick entry opened at={}", mtcore::time::now_ms()),
+        Ok(handle) => {
+            cx.activate(true);
+            // Activation lands on the next turn of the event loop; make the panel key after it.
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            eprintln!("[mt] quick entry opened at={}", mtcore::time::now_ms());
+        }
         Err(err) => eprintln!("[mt] quick entry failed: {err}"),
     }
 }
@@ -320,9 +331,11 @@ fn force_draw(cx: &mut App, main: &Rc<RefCell<Option<WindowHandle<Root>>>>) {
 }
 
 /// Test hooks, all off unless set:
-/// - `MT_DEBUG_QUICK=<title>`: once synced, opens the quick entry as the hotkey
-///   does and feeds the title through the window's input handler, one
-///   composed character at a time, then presses Enter in the app (no system keys).
+/// - `MT_DEBUG_QUICK=<title>`: once synced, steps the app out of the front,
+///   opens the quick entry as the hotkey does, logs whether the app is active
+///   and the panel key, tries the editing keys, then feeds the title through
+///   the window's input handler, one composed character at a time, and presses
+///   Enter in the app (no system keys).
 /// - `MT_DEBUG_EXIT_SECS=<n>`: quits after n seconds, as Cmd+Q does.
 /// - `MT_DEBUG_QUIT_FILE=<path>`: quits as Cmd+Q does once the file exists.
 /// - `MT_DEBUG_SIGN_IN="<server> <token>"`: fills the first-run screen and signs in
@@ -362,18 +375,69 @@ fn debug_hooks(cx: &mut App, model: &gpui::Entity<Model>, tx: async_channel::Sen
                 break;
             }
         }
-        let _ = tx.send(AppEvent::Hotkey).await;
+        // As if another app were in front when the hotkey is pressed.
+        let _ = cx.update(|_| platform::deactivate());
         cx.background_executor()
             .timer(Duration::from_millis(500))
             .await;
+        eprintln!(
+            "[mt] quick entry before active={} frontmost={:?} self={}",
+            platform::is_active(),
+            platform::frontmost_pid(),
+            std::process::id()
+        );
+        let _ = tx.send(AppEvent::Hotkey).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(800))
+            .await;
         let _ = cx.update(|cx| {
             for window in cx.windows() {
-                let Some(handle) = window.downcast::<QuickEntry>() else {
-                    continue;
-                };
-                let _ = handle.update(cx, |quick, window, cx| quick.debug_type(&title, window, cx));
+                if let Some(handle) = window.downcast::<QuickEntry>() {
+                    debug_keys(cx, handle);
+                    let _ =
+                        handle.update(cx, |quick, window, cx| quick.debug_type(&title, window, cx));
+                }
             }
         });
+        cx.background_executor()
+            .timer(Duration::from_millis(800))
+            .await;
+        eprintln!(
+            "[mt] quick entry after close active={} frontmost={:?}",
+            platform::is_active(),
+            platform::frontmost_pid()
+        );
     })
     .detach();
+}
+
+/// Logs the quick entry's state, then runs editing keys through the keymap
+/// (outside the panel's own update: a key may notify it) and logs the title
+/// after each one.
+fn debug_keys(cx: &mut App, handle: WindowHandle<QuickEntry>) {
+    let state = handle.update(cx, |quick, window, cx| quick.debug_state(window, cx));
+    eprintln!("[mt] quick entry shown {}", state.unwrap_or_default());
+    let Ok(title) = handle.update(cx, |quick, _, _| quick.debug_title()) else {
+        return;
+    };
+    title.update(cx, |input, cx| input.set_text("목록 이미지", cx));
+    let mut keys = Vec::new();
+    for key in [
+        "alt-backspace",
+        "cmd-z",
+        "alt-left",
+        "cmd-backspace",
+        "cmd-z",
+        "ctrl-e",
+        "alt-shift-left",
+        "backspace",
+    ] {
+        if let Ok(keystroke) = gpui::Keystroke::parse(key) {
+            let _ = cx.update_window(handle.into(), |_, window, cx| {
+                window.dispatch_keystroke(keystroke, cx)
+            });
+        }
+        keys.push(format!("{key}={:?}", title.read(cx).text()));
+    }
+    eprintln!("[mt] quick entry keys {}", keys.join(" "));
 }

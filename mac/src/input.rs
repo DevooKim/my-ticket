@@ -21,13 +21,25 @@ actions!(
     [
         Backspace,
         Delete,
+        DeleteWordBack,
+        DeleteWordForward,
+        DeleteToStart,
+        DeleteToEnd,
         Left,
         Right,
-        SelectLeft,
-        SelectRight,
-        SelectAll,
+        WordLeft,
+        WordRight,
         Home,
         End,
+        SelectLeft,
+        SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectToStart,
+        SelectToEnd,
+        SelectAll,
+        Undo,
+        Redo,
         Paste,
         Cut,
         Copy,
@@ -36,23 +48,56 @@ actions!(
     ]
 );
 
+/// The editing keys of a macOS text field (NSStandardKeyBindingResponding).
+/// GPUI hands us the keystroke, not the selector macOS picked for it, so each
+/// one is bound here. Home/End move the caret as most single-line fields do.
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("TextInput");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
+        KeyBinding::new("shift-backspace", Backspace, ctx),
+        KeyBinding::new("ctrl-h", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
+        KeyBinding::new("ctrl-d", Delete, ctx),
+        KeyBinding::new("alt-backspace", DeleteWordBack, ctx),
+        KeyBinding::new("alt-delete", DeleteWordForward, ctx),
+        KeyBinding::new("cmd-backspace", DeleteToStart, ctx),
+        KeyBinding::new("cmd-delete", DeleteToEnd, ctx),
+        KeyBinding::new("ctrl-k", DeleteToEnd, ctx),
         KeyBinding::new("left", Left, ctx),
+        KeyBinding::new("ctrl-b", Left, ctx),
         KeyBinding::new("right", Right, ctx),
+        KeyBinding::new("ctrl-f", Right, ctx),
+        KeyBinding::new("alt-left", WordLeft, ctx),
+        KeyBinding::new("alt-right", WordRight, ctx),
+        KeyBinding::new("home", Home, ctx),
+        KeyBinding::new("cmd-left", Home, ctx),
+        KeyBinding::new("ctrl-a", Home, ctx),
+        KeyBinding::new("up", Home, ctx),
+        KeyBinding::new("cmd-up", Home, ctx),
+        KeyBinding::new("end", End, ctx),
+        KeyBinding::new("cmd-right", End, ctx),
+        KeyBinding::new("ctrl-e", End, ctx),
+        KeyBinding::new("down", End, ctx),
+        KeyBinding::new("cmd-down", End, ctx),
         KeyBinding::new("shift-left", SelectLeft, ctx),
         KeyBinding::new("shift-right", SelectRight, ctx),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, ctx),
+        KeyBinding::new("alt-shift-right", SelectWordRight, ctx),
+        KeyBinding::new("shift-home", SelectToStart, ctx),
+        KeyBinding::new("cmd-shift-left", SelectToStart, ctx),
+        KeyBinding::new("shift-up", SelectToStart, ctx),
+        KeyBinding::new("cmd-shift-up", SelectToStart, ctx),
+        KeyBinding::new("shift-end", SelectToEnd, ctx),
+        KeyBinding::new("cmd-shift-right", SelectToEnd, ctx),
+        KeyBinding::new("shift-down", SelectToEnd, ctx),
+        KeyBinding::new("cmd-shift-down", SelectToEnd, ctx),
         KeyBinding::new("cmd-a", SelectAll, ctx),
+        KeyBinding::new("cmd-z", Undo, ctx),
+        KeyBinding::new("cmd-shift-z", Redo, ctx),
         KeyBinding::new("cmd-v", Paste, ctx),
         KeyBinding::new("cmd-c", Copy, ctx),
         KeyBinding::new("cmd-x", Cut, ctx),
-        KeyBinding::new("home", Home, ctx),
-        KeyBinding::new("cmd-left", Home, ctx),
-        KeyBinding::new("end", End, ctx),
-        KeyBinding::new("cmd-right", End, ctx),
         KeyBinding::new("enter", Submit, ctx),
         KeyBinding::new("escape", Cancel, ctx),
     ]);
@@ -122,55 +167,25 @@ impl TextInput {
         cx.notify();
     }
 
-    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.backspace();
-        self.changed(cx);
+    /// Runs one editing key on the editor.
+    fn key(&mut self, cx: &mut Context<Self>, run: impl FnOnce(&mut Editor)) {
+        let before = self.editor.text().to_string();
+        let was_marked = self.editor.marked().is_some();
+        run(&mut self.editor);
+        if was_marked && self.editor.marked().is_none() {
+            // Later, outside this update: the input method may call back into the field.
+            cx.spawn(async |_, _| crate::platform::discard_marked_text())
+                .detach();
+        }
+        if self.editor.text() != before {
+            self.changed(cx);
+        } else {
+            cx.notify();
+        }
     }
-
-    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.delete();
-        self.changed(cx);
-    }
-
-    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.left();
-        cx.notify();
-    }
-
-    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.right();
-        cx.notify();
-    }
-
-    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.select_left();
-        cx.notify();
-    }
-
-    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.select_right();
-        cx.notify();
-    }
-
-    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.select_all();
-        cx.notify();
-    }
-
-    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.home();
-        cx.notify();
-    }
-
-    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.editor.end();
-        cx.notify();
-    }
-
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.editor.insert(&text.replace(['\r', '\n'], " "));
-            self.changed(cx);
+            self.key(cx, |e| e.insert(&text.replace(['\r', '\n'], " ")));
         }
     }
 
@@ -185,14 +200,15 @@ impl TextInput {
         let selected = self.editor.selected_text().to_string();
         if !selected.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
-            self.editor.insert("");
-            self.changed(cx);
+            self.key(cx, |e| e.insert(""));
         }
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         // Enter may reach here before the input method commits the syllable; it counts.
-        self.editor.unmark();
+        self.key(cx, |e| {
+            e.unmark();
+        });
         cx.emit(InputEvent::Submit(self.editor.committed()));
     }
 
@@ -242,6 +258,47 @@ impl TextInput {
             cx.notify();
         }
     }
+}
+
+/// One handler per editing action, each calling the editor method of the same idea.
+macro_rules! keys {
+    ($($name:ident: $action:ident => $method:ident;)*) => {
+        impl TextInput {
+            $(fn $name(&mut self, _: &$action, _: &mut Window, cx: &mut Context<Self>) {
+                self.key(cx, |e| {
+                    e.$method();
+                });
+            })*
+        }
+
+        fn on_keys(div: gpui::Div, cx: &mut Context<TextInput>) -> gpui::Div {
+            div$(.on_action(cx.listener(TextInput::$name)))*
+        }
+    };
+}
+
+keys! {
+    backspace: Backspace => backspace;
+    delete: Delete => delete;
+    delete_word_back: DeleteWordBack => delete_word_back;
+    delete_word_forward: DeleteWordForward => delete_word_forward;
+    delete_to_start: DeleteToStart => delete_to_start;
+    delete_to_end: DeleteToEnd => delete_to_end;
+    left: Left => left;
+    right: Right => right;
+    word_left: WordLeft => word_left;
+    word_right: WordRight => word_right;
+    home: Home => home;
+    end: End => end;
+    select_left: SelectLeft => select_left;
+    select_right: SelectRight => select_right;
+    select_word_left: SelectWordLeft => select_word_left;
+    select_word_right: SelectWordRight => select_word_right;
+    select_to_start: SelectToStart => select_to_start;
+    select_to_end: SelectToEnd => select_to_end;
+    select_all: SelectAll => select_all;
+    undo: Undo => undo;
+    redo: Redo => redo;
 }
 
 impl EntityInputHandler for TextInput {
@@ -336,22 +393,13 @@ impl Focusable for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        on_keys(div(), cx)
             .flex()
             .flex_1()
             .min_w_0()
             .key_context("TextInput")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))

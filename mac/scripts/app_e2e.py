@@ -14,6 +14,7 @@ and no notification is posted (MT_NO_NOTIFY).
 
 import json
 import os
+import plistlib
 import re
 import shutil
 import sqlite3
@@ -74,6 +75,13 @@ def quit_app(tmp, proc):
         proc.wait(20)
     finally:
         os.remove(quit_file)
+
+
+def screen_locked():
+    """macOS lets no app come forward while the login window is in front."""
+    out = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True).stdout
+    root = plistlib.loads(out)
+    return bool((root[0] if isinstance(root, list) else root).get("IOConsoleLocked"))
 
 
 def alive(pid):
@@ -171,6 +179,22 @@ def main():
         created, took = wait("quick entry issue on the server",
                              lambda: next((i for i in rows(cookie)["issues"] if i["title"] == "목록 이미지 늦게 뜸"), None))
         report.append(f"quick entry typed {log_has(log, r'quick entry typed (.*)').group(1)} -> {created['title']} numbered {created['number']}")
+        # The hotkey with another app in front: the app comes forward, the panel is key,
+        # the title has the focus, and closing gives the focus back (MY-75).
+        before = log_has(log, r"quick entry before active=(\w+) frontmost=(.*) self=(\d+)")
+        after = wait("quick entry closed", lambda: log_has(log, r"quick entry after close active=(\w+) frontmost=(.*)"))[0]
+        shown = wait("quick entry state", lambda: log_has(log, r"quick entry shown active=(\w+) key=(\w+) focused=(\w+)"))[0]
+        assert shown.group(3) == "true", shown.group(0)
+        if screen_locked():
+            report.append("screen locked: activation and key window not checked (loginwindow is in front)")
+        else:
+            assert shown.groups() == ("true", "true", "true"), shown.group(0)
+            assert after.group(1) == "false" and after.group(2) == before.group(2), (before.group(0), after.group(0))
+        keys = log_has(log, r"quick entry keys (.*)").group(1)
+        assert keys == ('alt-backspace="목록 " cmd-z="목록 이미지" alt-left="목록 이미지" cmd-backspace="이미지" '
+                        'cmd-z="목록 이미지" ctrl-e="목록 이미지" alt-shift-left="목록 이미지" backspace="목록 "'), keys
+        report.append(f"hotkey over another app: {before.group(0)} -> {shown.group(0)}; {after.group(0)}")
+        report.append(f"editing keys in the quick entry: {keys}")
         wait("second run running", lambda: any(r["issue_id"] == second and r["state"] == "running" for r in rows(cookie)["runs"]))
         time.sleep(1.5)
         server_rows = rows(cookie)

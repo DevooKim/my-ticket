@@ -7,6 +7,7 @@ use mtcore::view::{self, req};
 
 use crate::app::Model;
 use crate::input::{field, InputEvent, TextInput};
+use crate::platform::Previous;
 use crate::theme::{self, c, ca};
 use crate::widgets::{badge, button, disabled, project_dot, status_mark, Tone};
 
@@ -25,14 +26,21 @@ pub struct QuickEntry {
     status: String,
     picker: Option<Picker>,
     focus: FocusHandle,
+    /// The app that was in front when the hotkey was pressed.
+    previous: Option<Previous>,
 }
 
 impl QuickEntry {
-    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: Entity<Model>,
+        previous: Option<Previous>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let title = cx.new(|cx| TextInput::new("제목", cx));
         cx.subscribe_in(&title, window, |this, _, event, window, cx| match event {
             InputEvent::Submit(text) => this.submit(text.clone(), window, cx),
-            InputEvent::Cancel => window.remove_window(),
+            InputEvent::Cancel => this.close(window),
             InputEvent::Changed => {}
         })
         .detach();
@@ -46,6 +54,35 @@ impl QuickEntry {
             status: "backlog".into(),
             picker: None,
             focus: cx.focus_handle(),
+            previous,
+        }
+    }
+
+    /// The hotkey again while open: forward, key, the title focused. The app
+    /// remembered first stays, since this one may be my-ticket itself by now.
+    pub fn raise(
+        &mut self,
+        previous: Option<Previous>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.previous.is_none() {
+            self.previous = previous;
+        }
+        window.activate_window();
+        self.title.read(cx).focus(window);
+    }
+
+    /// Esc, or the issue stored: the panel goes and the app that was in front
+    /// gets the focus back.
+    fn close(&mut self, window: &mut Window) {
+        window.remove_window();
+        if let Some(previous) = self.previous.take() {
+            let back = previous.activate();
+            eprintln!(
+                "[mt] quick entry returned to pid={} ok={back}",
+                previous.pid()
+            );
         }
     }
 
@@ -69,17 +106,32 @@ impl QuickEntry {
         // The window closes only once the device store has the issue.
         if self.model.update(cx, |m, cx| m.request(request, cx)) {
             eprintln!("[mt] quick entry created at={}", mtcore::time::now_ms());
-            window.remove_window();
+            self.close(window);
         }
     }
 }
 
 impl QuickEntry {
-    /// Test hook (`MT_DEBUG_QUICK`): types the title through the input handler
-    /// the way the Korean input method calls it, then presses Enter in the app.
+    /// Test hooks (`MT_DEBUG_QUICK`).
+    pub fn debug_state(&self, window: &Window, cx: &gpui::App) -> String {
+        format!(
+            "active={} key={} focused={}",
+            crate::platform::is_active(),
+            window.is_window_active(),
+            self.title.read(cx).focus_handle(cx).is_focused(window)
+        )
+    }
+
+    pub fn debug_title(&self) -> Entity<TextInput> {
+        self.title.clone()
+    }
+
+    /// Types the title through the input handler the way the Korean input
+    /// method calls it, then presses Enter in the app.
     pub fn debug_type(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         use gpui::EntityInputHandler;
         self.title.update(cx, |input, cx| {
+            input.clear(cx);
             for ch in title.chars() {
                 for stage in mtcore::edit::hangul_stages(ch) {
                     let len = stage.encode_utf16().count();
