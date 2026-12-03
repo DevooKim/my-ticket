@@ -506,7 +506,8 @@ mt bot list
 mt issue create --project 키 --parent KEY --assign 봇 --status todo --title "제목" --desc "작업 지시서"
     [--model m] [--effort e] [--blocked-by KEY,KEY]
   하위 이슈를 만든다. 만든 봇이 그 하위 이슈의 확인자다. 설명이 작업 지시서다.
-  --model, --effort는 모델이나 effort를 비워 둔 봇에게만 쓴다. 일의 크기에 맞춰 정한다.
+  --model은 모델을 비워 둔 봇에게만, --effort는 effort를 비워 둔 봇에게만 쓴다(mt bot list에서 -인 값).
+  봇에 정해진 값을 넘기면 거절된다. 일의 크기에 맞춰 정한다.
   --blocked-by를 건 하위 이슈는 앞의 것이 완료된 뒤에 시작한다.
   하위 이슈의 하위 이슈는 만들 수 없다.
 

@@ -525,7 +525,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 오케스트레이터도 봇이다. 역할이 `orchestrator`이고, 같은 `mt` 명령으로 보드를 다룬다. 분배 과정은 전부 이슈로 남는다.
 
 1. 상위 이슈에 `orchestrator`를 할당하고 '할 일'로 옮긴다.
-2. 오케스트레이터가 이슈를 읽고 하위 이슈를 만든다(`mt issue create --parent … --assign claude-opus --status todo`). 맡길 상대는 등록된 봇 가운데서 고른다. 모델이나 effort를 비워 둔 봇에게 맡길 때는 일의 크기에 맞춰 `--model`, `--effort`를 정한다. 순서가 필요하면 `--blocked-by`를 건다. 하위 이슈의 설명이 작업 지시서다.
+2. 오케스트레이터가 이슈를 읽고 하위 이슈를 만든다(`mt issue create --parent … --assign claude-opus --status todo`). 맡길 상대는 등록된 봇 가운데서 고른다. 모델이나 effort를 비워 둔 봇에게 맡길 때는 일의 크기에 맞춰 정한다. `--model`은 모델을 비워 둔 봇에게만, `--effort`는 effort를 비워 둔 봇에게만 쓴다. 봇에 정해진 값을 넘기면 서버가 거절한다. 순서가 필요하면 `--blocked-by`를 건다. 하위 이슈의 설명이 작업 지시서다.
 3. 오케스트레이터가 턴을 끝내면 실행은 `waiting_children`이 된다.
 4. 하위 이슈는 §8.2 규칙대로 시작한다. 각자의 브랜치는 상위 이슈의 브랜치(`mt/lib-16`)에서 갈라진다.
 5. 하위 이슈가 `mt done`을 부르면 `in_review`가 되고, 확인자가 오케스트레이터이므로 서버가 그 소식을 오케스트레이터 터미널로 전달한다. 실패와 질문도 전달한다.

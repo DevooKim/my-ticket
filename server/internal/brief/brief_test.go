@@ -140,3 +140,20 @@ func TestNews(t *testing.T) {
 		t.Errorf("failure news %q", got)
 	}
 }
+
+// A real orchestrator read "model or effort left empty" as "either one" and
+// passed --model to a bot with a fixed model, which the server rejects.
+func TestSkillTiesEachOverrideToItsEmptyField(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want bool
+	}{
+		{"--model은 모델을 비워 둔 봇에게만", true},
+		{"--effort는 effort를 비워 둔 봇에게만", true},
+		{"--model, --effort는 모델이나 effort를 비워 둔 봇에게만", false},
+	} {
+		if strings.Contains(Skill, tt.text) != tt.want {
+			t.Errorf("skill has %q = %v, want %v", tt.text, !tt.want, tt.want)
+		}
+	}
+}
