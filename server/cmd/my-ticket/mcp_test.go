@@ -340,7 +340,11 @@ func TestMCPToolsActAsThePerson(t *testing.T) {
 	if text, isErr = callTool(t, s, "list_projects", nil); isErr || !strings.Contains(text, `"key":"LIB"`) {
 		t.Fatalf("projects: %s", text)
 	}
-	if text, isErr = callTool(t, s, "list_bots", nil); isErr || !strings.Contains(text, `"name":"claude-opus"`) {
+	// The first runner takes the seed bots; list_bots names it.
+	if status, out := f.api(http.MethodPost, "/api/runners", f.full, `{"name":"mac"}`); status != http.StatusCreated {
+		t.Fatalf("create runner: %d %s", status, out)
+	}
+	if text, isErr = callTool(t, s, "list_bots", nil); isErr || !strings.Contains(text, `"name":"claude-opus"`) || !strings.Contains(text, `"runner":"mac"`) {
 		t.Fatalf("bots: %s", text)
 	}
 	if text, isErr = callTool(t, s, "list_inbox", nil); isErr || text != "[]" {

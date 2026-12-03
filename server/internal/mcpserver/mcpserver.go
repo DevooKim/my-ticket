@@ -212,7 +212,7 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			return text(out)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_bots", Description: "List bots that issues can be assigned to. A bot whose model or effort is empty takes them from save_issue.", Annotations: readOnly()},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_bots", Description: "List bots that issues can be assigned to. Each bot runs on one runner (machine). A bot whose model or effort is empty takes them from save_issue. A sub-issue's bot must be on the parent issue's bot's runner.", Annotations: readOnly()},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			snap, err := t.bootstrap(ctx, req)
 			if err != nil {
@@ -222,6 +222,10 @@ func (t tools) addRead(s *mcp.Server) {
 			for _, a := range live(snap.Actors) {
 				names[a["id"]] = a["name"]
 			}
+			runners := map[any]any{}
+			for _, r := range live(snap.Runners) {
+				runners[r["id"]] = r["name"]
+			}
 			out := []map[string]any{}
 			for _, b := range live(snap.Bots) {
 				name, ok := names[b["actor_id"]]
@@ -230,6 +234,7 @@ func (t tools) addRead(s *mcp.Server) {
 				}
 				row := pick(b, "ade", "model", "effort", "role", "scope", "enabled")
 				row["name"] = name
+				row["runner"] = runners[b["runner_id"]]
 				out = append(out, row)
 			}
 			return text(out)
@@ -358,6 +363,7 @@ type snapshot struct {
 	Projects []map[string]any `json:"projects"`
 	Actors   []map[string]any `json:"actors"`
 	Bots     []map[string]any `json:"bots"`
+	Runners  []map[string]any `json:"runners"`
 	Issues   []map[string]any `json:"issues"`
 	Notices  []map[string]any `json:"notices"`
 }

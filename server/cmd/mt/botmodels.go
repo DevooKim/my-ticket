@@ -12,23 +12,33 @@ import (
 
 // offerChoices adds what each bot's ADE can run to the rows of `mt bot list`:
 // available_models for a bot that leaves its model open, available_efforts for
-// one that leaves its effort open. The lists are what the runners found on
-// their machines, so an orchestrator picks from models that exist. Nothing is
-// added for an ADE no runner has reported on, and `models_error` says so when
-// every runner that looked failed.
+// one that leaves its effort open. The lists are what the bot's runner found
+// on its machine (every runner's, for a bot that has none yet), so an
+// orchestrator picks from models that exist. Nothing is added for an ADE no
+// runner has reported on, and `models_error` says so when every runner that
+// looked failed. `runner` names the bot's runner.
 func offerChoices(bots, runners []map[string]any) {
-	var catalogs []ade.Catalog
+	byRunner := map[any][]ade.Catalog{}
+	var all []ade.Catalog
+	names := map[any]any{}
 	for _, runner := range runners {
 		if runner["deleted_at"] != nil {
 			continue
 		}
+		names[runner["id"]] = runner["name"]
 		text, _ := runner["models"].(string)
 		var list []ade.Catalog
 		if json.Unmarshal([]byte(text), &list) == nil {
-			catalogs = append(catalogs, list...)
+			byRunner[runner["id"]] = list
+			all = append(all, list...)
 		}
 	}
 	for _, bot := range bots {
+		catalogs := all
+		if id := bot["runner_id"]; id != nil {
+			catalogs = byRunner[id]
+			bot["runner"] = names[id]
+		}
 		name, _ := bot["ade"].(string)
 		var models, efforts []string
 		var failure string

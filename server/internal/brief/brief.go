@@ -500,7 +500,9 @@ mt skill
 ## 하위 이슈를 확인하는 봇 (오케스트레이터)
 
 mt bot list
-  맡길 수 있는 봇과 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위, 켜짐 여부(enabled).
+  맡길 수 있는 봇과 각 봇의 ADE, 모델, effort, 자율 여부, 역할, 범위, 러너, 켜짐 여부(enabled).
+  하위 브랜치는 이 기기의 저장소에서 머지되므로 이 실행과 같은 러너의 봇만 보인다.
+  다른 러너의 봇에게 맡기면 서버가 거절한다(sub-issue bot runs on another runner).
   꺼진 봇(enabled: false)에는 맡기지 않는다.
   모델이나 effort를 비워 둔 봇은 러너가 감지한 고를 수 있는 값(models, efforts)도 보여 준다. --model, --effort는 그 목록에서 고른다.
 

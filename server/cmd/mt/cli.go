@@ -320,10 +320,12 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	// Inside a run's worktree the bot acts as itself (SPEC §8.7): what it
 	// creates is the bot's, and it reviews the sub-issues it makes.
 	var cfg config
+	var inRun string
 	file, findErr := c.findRun()
 	switch {
 	case findErr == nil:
 		cfg = config{URL: file.URL, Token: file.Token}
+		inRun = file.Run
 	case inRunWorktree():
 		return errRunGone
 	default:
@@ -452,14 +454,22 @@ func (c *cli) run(ctx context.Context, args []string) error {
 				Bots    []map[string]any `json:"bots"`
 				Actors  []map[string]any `json:"actors"`
 				Runners []map[string]any `json:"runners"`
+				Runs    []map[string]any `json:"runs"`
 			} `json:"rows"`
 		}
 		if err = json.Unmarshal(data, &s); err != nil {
 			return fmt.Errorf("read bots: %w", err)
 		}
+		// An orchestrator may hand sub-issues only to bots on its own runner (SPEC §9).
+		var only any
+		for _, r := range s.Rows.Runs {
+			if inRun != "" && r["id"] == inRun {
+				only = r["runner_id"]
+			}
+		}
 		bots := []map[string]any{}
 		for _, b := range s.Rows.Bots {
-			if b["deleted_at"] != nil {
+			if b["deleted_at"] != nil || only != nil && b["runner_id"] != only {
 				continue
 			}
 			for _, a := range s.Rows.Actors {
@@ -507,7 +517,7 @@ func (c *cli) printHuman(data []byte) error {
 			fmt.Fprintf(c.out, "%v  %v  [%v]\n", key, row["title"], row["status"])
 		} else if name, ok := row["name"]; ok {
 			autonomous := row["model"] == nil || row["model"] == "" || row["effort"] == nil || row["effort"] == ""
-			fmt.Fprintf(c.out, "%v  ADE: %v  model: %s  effort: %s  autonomous: %t  role: %v  scope: %v  enabled: %t\n", name, row["ade"], dash(row["model"]), dash(row["effort"]), autonomous, row["role"], row["scope"], row["enabled"] != false)
+			fmt.Fprintf(c.out, "%v  ADE: %v  model: %s  effort: %s  autonomous: %t  role: %v  scope: %v  runner: %s  enabled: %t\n", name, row["ade"], dash(row["model"]), dash(row["effort"]), autonomous, row["role"], row["scope"], dash(row["runner"]), row["enabled"] != false)
 			printChoices(c.out, row)
 		} else if body, ok := row["body"]; ok {
 			fmt.Fprintln(c.out, body)
