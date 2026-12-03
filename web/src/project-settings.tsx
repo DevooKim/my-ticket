@@ -119,7 +119,8 @@ function RepoTrust({ repo }: { repo: Row }) {
     {pending
       ? <span className="text-muted-foreground" role="status">등록 중</span>
       : results?.map(item => <span key={item.ade} className={item.result === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>{trustText(item)}</span>)}
-    {!pending && <Button type="button" size="lg" variant="outline" onClick={() => { void store.request('project.repo.trust', { id: repo.id }) }}>신뢰 등록</Button>}
+    {/* A runner that never answers would otherwise leave no way to ask again. */}
+    <Button type="button" size="lg" variant="outline" onClick={() => { void store.request('project.repo.trust', { id: repo.id }) }}>신뢰 등록</Button>
   </div>
 }
 
