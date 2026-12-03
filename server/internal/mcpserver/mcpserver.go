@@ -216,9 +216,6 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			out := []map[string]any{}
 			for _, p := range live(snap.Projects) {
-				if !snap.member(p["id"]) {
-					continue
-				}
 				out = append(out, pick(p, "key", "name", "default_branch", "finish", "merge_via", "github_repo", "archived_at"))
 			}
 			return text(out)
@@ -229,12 +226,10 @@ func (t tools) addRead(s *mcp.Server) {
 			if err != nil {
 				return nil, nil, err
 			}
-			// Only the account's own bots can be assigned (SPEC §13.3).
+			// The bootstrap's bots are the account's own, the ones it can assign (SPEC §7.6, §13.3).
 			names := map[any]any{}
 			for _, a := range live(snap.Actors) {
-				if a["owner_id"] == snap.account {
-					names[a["id"]] = a["name"]
-				}
+				names[a["id"]] = a["name"]
 			}
 			runners := map[any]any{}
 			for _, r := range live(snap.Runners) {
@@ -269,7 +264,7 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			out := []map[string]any{}
 			for _, n := range live(snap.Notices) {
-				if n["resolved_at"] != nil || n["account_id"] != snap.account {
+				if n["resolved_at"] != nil {
 					continue
 				}
 				row := pick(n, "type", "body", "in_terminal", "created_at")
@@ -375,25 +370,14 @@ func (t tools) addWrite(s *mcp.Server) {
 
 type snapshot struct {
 	Projects []map[string]any `json:"projects"`
-	Members  []map[string]any `json:"project_members"`
 	Actors   []map[string]any `json:"actors"`
 	Bots     []map[string]any `json:"bots"`
 	Runners  []map[string]any `json:"runners"`
 	Issues   []map[string]any `json:"issues"`
 	Notices  []map[string]any `json:"notices"`
-	// account is the token's account; the tools keep to its rows (SPEC §18.2).
-	account any
 }
 
-// member reports whether the account is a member of the project.
-func (s snapshot) member(project any) bool {
-	for _, m := range live(s.Members) {
-		if m["project_id"] == project && m["actor_id"] == s.account {
-			return true
-		}
-	}
-	return false
-}
+// bootstrap reads the rows of the token's account (SPEC §7.6, §18.2).
 
 func (t tools) bootstrap(ctx context.Context, req *mcp.CallToolRequest) (snapshot, error) {
 	data, err := t.call(ctx, req, http.MethodGet, "/api/sync/bootstrap", nil)
@@ -406,18 +390,6 @@ func (t tools) bootstrap(ctx context.Context, req *mcp.CallToolRequest) (snapsho
 	if err := json.Unmarshal(data, &s); err != nil {
 		return snapshot{}, fmt.Errorf("read bootstrap: %w", err)
 	}
-	// The snapshot is not narrowed to the account yet, so the tools narrow it.
-	me, err := t.call(ctx, req, http.MethodGet, "/api/me", nil)
-	if err != nil {
-		return snapshot{}, err
-	}
-	var who struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(me, &who); err != nil || who.ID == "" {
-		return snapshot{}, fmt.Errorf("read account: %w", err)
-	}
-	s.Rows.account = who.ID
 	return s.Rows, nil
 }
 
