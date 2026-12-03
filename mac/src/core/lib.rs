@@ -3,6 +3,7 @@
 //! runner and secrets. Kept free of GPUI so it can be tested on its own.
 
 pub mod api;
+pub mod edit;
 pub mod engine;
 pub mod error;
 pub mod model;
