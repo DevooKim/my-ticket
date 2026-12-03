@@ -38,6 +38,18 @@ export function runnerConnected(runner: Row, now: number): boolean {
   return !Number.isNaN(seen) && now - seen <= runnerQuietMs
 }
 
+// The runner a run is on, or for a run no runner has taken yet, the runner its bot waits for (SPEC §8.2).
+export function runRunner(run: Row, bots: readonly Row[], runners: readonly Row[]): Row | undefined {
+  const id = run.runner_id ?? bots.find(bot => bot.actor_id === run.bot_id)?.runner_id
+  return runners.find(runner => runner.id === id)
+}
+
+// An open run whose runner went quiet. A queued one waits for that runner, not for a free slot.
+export function runnerAway(run: Row, runner: Row | undefined, now: number): boolean {
+  const state = String(run.state)
+  return runner !== undefined && (isWorkingRun(run) || state === 'waiting' || state === 'queued') && !runnerConnected(runner, now)
+}
+
 // A runner that never reported is waiting to be connected; only one that went quiet is disconnected (SPEC §10.6).
 export type RunnerState = 'connected' | 'waiting' | 'disconnected'
 export const runnerStateText: Readonly<Record<RunnerState, string>> = { connected: '연결됨', waiting: '연결 대기', disconnected: '연결 끊김' }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec, runSummary } from './runs'
+import { attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerAway, runnerConnected, runRunner, runSpec, runSummary } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -25,6 +25,21 @@ test('a runner is connected while its last sign of life is under 90 seconds old'
   expect(runnerConnected({ last_seen_at: '2026-12-03T09:58:29Z' }, now)).toBe(false)
   expect(runnerConnected({ last_seen_at: null }, now)).toBe(false)
   expect(runnerConnected({}, now)).toBe(false)
+})
+
+test('a run not taken yet waits on its bot\'s runner, and says so while that runner is away', () => {
+  const now = Date.parse('2026-12-03T10:00:00Z')
+  const mac = { id: 'r1', last_seen_at: '2026-12-03T09:59:50Z' }
+  const home = { id: 'r2', last_seen_at: '2026-12-03T09:00:00Z' }
+  const bots = [{ actor_id: 'b1', runner_id: 'r1' }, { actor_id: 'b2', runner_id: 'r2' }]
+  expect(runRunner({ bot_id: 'b2', runner_id: null }, bots, [mac, home])).toBe(home)
+  expect(runRunner({ bot_id: 'b2', runner_id: 'r1' }, bots, [mac, home])).toBe(mac)
+  expect(runnerAway({ state: 'queued' }, home, now)).toBe(true)
+  expect(runnerAway({ state: 'queued' }, mac, now)).toBe(false)
+  expect(runnerAway({ state: 'running' }, home, now)).toBe(true)
+  expect(runnerAway({ state: 'reviewing' }, home, now)).toBe(false)
+  expect(runnerAway({ state: 'failed' }, home, now)).toBe(false)
+  expect(runnerAway({ state: 'queued' }, undefined, now)).toBe(false)
 })
 
 test('reads the ADE list a runner reported', () => {

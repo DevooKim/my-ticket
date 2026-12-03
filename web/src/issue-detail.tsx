@@ -16,7 +16,7 @@ import { ReviewActions, RetryButton, RunNoticeActions, useInbox } from './inbox'
 import { inTerminal } from './notices'
 import { ciLabel, type InboxItem } from './notices'
 import { RunBlock, useNow } from './run-block'
-import { botBlank, formatDuration, latestRun } from './runs'
+import { botBlank, formatDuration, latestRun, runRunner } from './runs'
 import { store, useActivities, useComments, useIssueByRef, useIssueRuns, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, type Row } from './store/model'
 import { insertAt } from './attachments'
@@ -181,6 +181,7 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
   const name = (id: string) => String(actorMap.get(id)?.name ?? id)
   const runs = useIssueRuns(issue.id)
   const runners = useRows('runners')
+  const bots = useRows('bots')
   const latest = latestRun(runs)
   const inbox = useInbox()
   const issues = useIssues()
@@ -210,7 +211,7 @@ function Timeline({ issue, actors, stickyReview }: { issue: Issue; actors: reado
         const dialog = inbox.find(entry => entry.run?.id === item.run.id && inTerminal(entry))
         const actions = open ? !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} /> : stepIn(item.run)
         return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
-          runner={runners.find(runner => runner.id === item.run.runner_id)} actions={actions}
+          runner={runRunner(item.run, bots, runners)} actions={actions}
           terminalPrompt={dialog && <RunNoticeActions key={dialog.notice.id} item={dialog} />} /></li>
       }
       const actor = actorMap.get(String(item.activity.actor_id ?? '')) ?? human

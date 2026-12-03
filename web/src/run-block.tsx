@@ -6,7 +6,7 @@ import { Confirm } from './confirm'
 import { AskGlyph, BacklogGlyph, CanceledGlyph, DoneGlyph, FailGlyph, ReviewGlyph, TodoGlyph } from './glyphs'
 import { ActorName } from './issue-ui'
 import {
-  attachCommand, cancelEffects, clock, eventLabel, isOpenRun, isWorkingRun, runDuration, runnerConnected, runSpec, runStateLabel,
+  attachCommand, cancelEffects, clock, eventLabel, isOpenRun, runDuration, runnerAway, runSpec, runStateLabel,
 } from './runs'
 import { ciLabel, pullRequest } from './notices'
 import { store, useIssues, useRows, useRunLog } from './store/hooks'
@@ -143,7 +143,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
   const state = String(run.state)
   const duration = runDuration(run, now)
   const command = live ? attachCommand(run) : undefined
-  const away = runner !== undefined && (isWorkingRun(run) || state === 'waiting') && !runnerConnected(runner, now)
+  const away = runnerAway(run, runner, now)
   const summary = typeof run.error === 'string' && run.error ? run.error : typeof run.summary === 'string' ? run.summary : ''
   const spec = runSpec(run)
   const lines = open ? linesOf(run, log.events, runner) : []
