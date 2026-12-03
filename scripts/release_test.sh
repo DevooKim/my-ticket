@@ -7,6 +7,9 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TMP="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "${TMP}"' EXIT
 
+# `make release` runs this through `make check` with these set for the real release; the tests set their own.
+unset RELEASE_CHECK PUBLISH RELEASE_REMOTE
+
 # The user's git config (signing, hooks, templates) must not leak into the test repositories.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
