@@ -44,6 +44,37 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --profile work --url … --token …`으로 저장하고, `mt profile list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. 어느 프로필을 쓸지는 `--profile NAME`, `MT_PROFILE`, 폴더 규칙(`mt profile dir ~/Dev/work work`), 기본 프로필 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 프로필 없이 쓰던 설정 파일은 `default` 프로필로 읽는다.
 
+## 러너
+
+봇이 일하는 기기에서 `mt runner register --url … --token …`(또는 `mt login` 뒤 `mt runner register`)로 등록하고 `mt runner start`로 띄운다. `mt runner install`은 macOS에서 launchd 항목을, Linux에서 systemd 사용자 유닛을 만든다.
+
+**프로필별 러너.** 업무용과 개인용처럼 봇이 쓰는 계정까지 나누려면 한 기기에 프로필마다 러너를 하나씩 둔다. `mt runner register|start|status|install --profile work`는 따로 된 파일을 쓰고, `register --profile work`는 mt 프로필 `work`의 로그인으로 러너 토큰을 만든다. 프로필을 주지 않으면 예전과 같은 이름을 쓴다(`--profile default`도 같다).
+
+| | 프로필 없음 | `--profile work` |
+|---|---|---|
+| 설정 | `~/.config/my-ticket/runner.toml` | `~/.config/my-ticket/runner.work.toml` |
+| 상태 폴더(워크트리, 실행 파일, 로그) | `~/.local/state/my-ticket/` | `~/.local/state/my-ticket/profiles/work/` |
+| launchd | `my-ticket.runner` | `my-ticket.runner.work` |
+| systemd | `my-ticket-runner.service` | `my-ticket-runner-work.service` |
+
+`mt runner status`는 등록된 러너를 모두 보이고, `--profile`을 주면 그것만 보인다. 자동 시작 항목을 지우는 명령은 `mt runner install`이 출력한다. macOS는 `launchctl bootout gui/$(id -u)/my-ticket.runner.work && rm ~/Library/LaunchAgents/my-ticket.runner.work.plist`, Linux는 `systemctl --user disable --now my-ticket-runner-work.service` 뒤 유닛 파일을 지운다.
+
+**ADE 계정 `[env]`.** 러너 설정 끝에 `[env]` 표를 두면 그 러너의 에이전트, 모델 감지, 폴더 신뢰 등록, `git`과 `gh`, 테스트·배포 명령이 이 환경으로 돈다. 러너가 물려받은 환경보다 이 값이 이긴다.
+
+```toml
+[env]
+CLAUDE_CONFIG_DIR = "~/.claude-work"
+CODEX_HOME = "~/.codex-work"
+GH_CONFIG_DIR = "~/.config/gh-work"
+```
+
+- 맨 앞 `~`는 홈으로 푼다. 빈 값(`""`)은 러너가 물려받은 그 변수를 지운다.
+- 키는 영문 대문자, 숫자, `_`만 쓴다. `PATH`, `HOME`, `MT_*`, `HC_*`는 러너가 쓰는 값이라 받지 않는다.
+- 값은 서버로 보내지 않고 러너 로그에도 남기지 않는다. 다만 에이전트를 띄우는 명령줄(`ps`, `hc get`)에는 보인다. **토큰 같은 비밀 값은 넣지 않는다.**
+- 각 계정은 그 폴더로 미리 로그인해 둔다(예: `CLAUDE_CONFIG_DIR=~/.claude-work claude`, `GH_CONFIG_DIR=~/.config/gh-work gh auth login`).
+
+한 기기의 러너들은 같은 Herdr 코어를 쓴다. 터미널에 `runner=<러너 id>` 레이블이 붙어 한 러너의 정리가 다른 러너의 터미널을 지우지 않고, 프로필 러너의 터미널 이름에는 프로필이 들어간다(`mt-work-lib-22`). 두 프로필이 같은 저장소를 쓰다가 `mt/<이슈 번호>` 브랜치가 겹치면 나중 실행은 남의 브랜치를 쓰지 않고 실패로 올라온다.
+
 ## MCP
 
 다른 AI 도구에서 my-ticket을 MCP 서버로 연결한다(SPEC §18). 엔드포인트는 `/mcp`(읽기와 쓰기)와 `/mcp/readonly`(읽기만)다. OAuth를 지원하는 클라이언트는 주소만 넣으면 동의 화면에서 비밀번호로 로그인한다. 아니면 설정에서 만든 API 토큰을 `Authorization: Bearer` 헤더로 넘긴다.
