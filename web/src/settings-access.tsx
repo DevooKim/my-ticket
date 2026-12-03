@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Check, Copy, Minus, Plus } from 'lucide-react'
 import { api } from './api'
 import { copyText } from './clipboard'
@@ -10,10 +10,11 @@ import { runnerCatalogs } from './models'
 import { adeName, maxRunning, runnerState } from './runs'
 import { useNow } from './run-block'
 import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type TokenList } from './settings-ui'
-import { runnerLine } from './settings-steps'
+import { runnerLine, updateNeeded } from './settings-steps'
 import { store, useRows } from './store/hooks'
 import { object, type Row } from './store/model'
 import { uuid7Time } from './store/run-events'
+import { useServerVersion } from './version'
 
 function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
@@ -49,6 +50,7 @@ function Concurrency() {
 function RunnerRow({ runner, now }: { runner: Row; now: number }) {
   const [confirm, setConfirm] = useState(false)
   const state = runnerState(runner, now)
+  const serverVersion = useServerVersion()
   const failures = runnerCatalogs(runner).filter(catalog => catalog.error).map(catalog => `${adeName(catalog.ade)}: ${catalog.error}`).join('\n')
   async function remove() {
     try {
@@ -59,7 +61,7 @@ function RunnerRow({ runner, now }: { runner: Row; now: number }) {
   }
   return <div className="set-row">
     <span className="led" data-on={state === 'connected' || undefined} data-state={state} aria-hidden="true" />
-    <div className="set-grow"><span className="truncate">{String(runner.name)}</span><span className="set-sub" title={failures || undefined}>{runnerLine(runner, now)}</span></div>
+    <div className="set-grow"><span className="truncate">{String(runner.name)}</span><span className="set-sub" title={failures || undefined}>{runnerLine(runner, now, serverVersion).split(' · ').map((part, index) => <Fragment key={index}>{index > 0 && ' · '}{part === updateNeeded ? <span className="set-sub" data-failed="">{part}</span> : part}</Fragment>)}</span></div>
     {state === 'connected' && <DetectButton runnerId={String(runner.id)}>모델 다시 감지</DetectButton>}
     <RowMenu label={`${String(runner.name)} 메뉴`} items={[{ label: '삭제', destructive: true, onSelect: () => setConfirm(true) }]} />
     <Confirm title="러너를 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => void remove()}>

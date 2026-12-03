@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, Tag, User } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { Markdown } from './markdown'
 import { Confirm } from './confirm'
 import { usePhone } from './issue-ui'
 import { usePush } from './push'
@@ -11,6 +12,7 @@ import { useTokenList } from './settings-access'
 import { AreaHead, Group, SettingsContext, useSettingsData } from './settings-ui'
 import { setupSteps, setupVisible, type SetupStep } from './settings-steps'
 import { store, useRows, useStore } from './store/hooks'
+import { appVersion, releases } from './version'
 
 type AreaPath = '/settings/projects' | '/settings/bots' | '/settings/labels' | '/settings/runners' | '/settings/tokens' | '/settings/notifications' | '/settings/account'
 type Area = { to: AreaPath; label: string; icon: typeof Folder }
@@ -27,8 +29,12 @@ export const hashAreas: Readonly<Record<string, AreaPath>> = {
   projects: '/settings/projects', bots: '/settings/bots', runners: '/settings/runners', tokens: '/settings/tokens', notifications: '/settings/notifications',
 }
 
+// Release notes open under the account area, which stays highlighted on the desktop and is where the phone goes back to.
+export const changelogPath = '/settings/account/changelog'
+
 // The phone header names the open area; the desktop header always says 설정.
 export function settingsTitle(pathname: string, projects: readonly { id: string; name: string }[]): string {
+  if (pathname.replace(/\/+$/, '') === changelogPath) return '변경 내용'
   const project = /^\/settings\/projects\/([^/]+)/.exec(pathname)
   if (project) return projects.find(item => item.id === project[1])?.name ?? '프로젝트'
   return areaGroups.flatMap(group => group.areas).find(area => pathname === area.to || pathname.startsWith(`${area.to}/`))?.label ?? '설정'
@@ -78,7 +84,9 @@ export function SettingsLayout() {
 
 function BackLink({ pathname }: { pathname: string }) {
   const project = pathname.startsWith('/settings/projects/')
-  return <Link to={project ? '/settings/projects' : '/settings'} className="settings-back"><ChevronLeft />{project ? '프로젝트' : '설정'}</Link>
+  const notes = pathname.replace(/\/+$/, '') === changelogPath
+  const to = project ? '/settings/projects' : notes ? '/settings/account' : '/settings'
+  return <Link to={to} className="settings-back"><ChevronLeft />{project ? '프로젝트' : notes ? '계정' : '설정'}</Link>
 }
 
 function SettingsNav() {
@@ -145,5 +153,21 @@ export function AccountSettings() {
         </Confirm>
       </div>
     </Group>
+    <Group>
+      <div className="set-row"><span className="set-grow">버전</span><span className="set-value font-mono">{appVersion}</span></div>
+      <Link to="/settings/account/changelog" className="set-row set-link"><span className="set-grow">변경 내용</span><ChevronRight className="text-faint" /></Link>
+    </Group>
+  </div>
+}
+
+const releaseDate = (date: string) => date.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, '$1년 $2월 $3일')
+
+export function ChangelogSettings() {
+  return <div className="settings-stack">
+    <AreaHead title="변경 내용" />
+    {releases.map(release => <Group key={release.version} title={release.version} extra={release.date && <span className="set-value">{releaseDate(release.date)}</span>}>
+      <div className="set-row"><Markdown source={release.body} /></div>
+    </Group>)}
+    {!releases.length && <p className="set-row text-muted-foreground">변경 내용 없음</p>}
   </div>
 }

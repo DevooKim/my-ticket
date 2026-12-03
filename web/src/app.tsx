@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { Bot, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
@@ -16,6 +16,7 @@ import { RunnerStatus } from './run-marks'
 import { isWorkingRun } from './runs'
 import { useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
+import { announced, useServerVersionWatch } from './version'
 
 const CommandPalette = lazy(() => import('./command-palette').then(module => ({ default: module.CommandPalette })))
 const ShortcutHelp = lazy(() => import('./shortcut-help').then(module => ({ default: module.ShortcutHelp })))
@@ -37,6 +38,8 @@ export function App() {
   const count = useInbox().length
   const working = useRows('runs').filter(isWorkingRun).length
   const { pathname } = useLocation()
+  const navigate = useNavigate()
+  useServerVersionWatch(online)
   const issues = useIssues()
   const projectTotals = useMemo(() => {
     const totals = new Map<string, number>()
@@ -101,7 +104,7 @@ export function App() {
     <nav aria-label="하단 탭" className="glass-panel tabbar">
       {tabs.map(({ to, label, icon: Icon }) => <Link key={to} to={to} activeOptions={{ exact: to === '/' }}><Icon />{label}{to === '/' && count > 0 && <span className="tab-count">{count}</span>}</Link>)}
     </nav>
-    <UpdatePrompt />
+    <UpdatePrompt announce={announced} onOpenChangelog={() => void navigate({ to: '/settings/account/changelog' })} />
     <MutationToast />
     {ready && <Shortcuts paletteOpen={palette !== undefined} target={target} onCreate={() => setCreateOpen(true)} onPalette={openPalette} onHelp={() => setHelp(true)} />}
     <Suspense fallback={null}>

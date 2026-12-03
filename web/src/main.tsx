@@ -11,7 +11,7 @@ import { Inbox, NoticeList } from './inbox'
 import { IssuesLayout } from './issues-layout'
 import { Projects, ProjectView } from './projects'
 import { ProjectList, ProjectSettings } from './project-settings'
-import { AccountSettings, hashAreas, SettingsIndex, SettingsLayout } from './settings'
+import { AccountSettings, ChangelogSettings, hashAreas, SettingsIndex, SettingsLayout } from './settings'
 import { phoneQuery } from './issue-ui'
 import { RunnerSettings, TokenSettings } from './settings-access'
 import { BotSettings } from './settings-bots'
@@ -65,13 +65,14 @@ const settingsRunnersRoute = createRoute({ getParentRoute: () => settingsRoute, 
 const settingsTokensRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'tokens', component: TokenSettings })
 const settingsNotificationsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'notifications', component: NotificationSettings })
 const settingsAccountRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account', component: AccountSettings })
+const settingsChangelogRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account/changelog', component: ChangelogSettings })
 // The old project settings address, /settings/<project id>.
 const legacyProjectSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute, path: '$projectId',
   beforeLoad: ({ params }) => { throw redirect({ to: '/settings/projects/$projectId', params, replace: true }) },
 })
 const settingsTree = settingsRoute.addChildren([settingsIndexRoute, settingsProjectsRoute, settingsProjectRoute, settingsBotsRoute, newBotRoute, botSettingsRoute, settingsLabelsRoute,
-  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, legacyProjectSettingsRoute])
+  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
 const router = createRouter({ routeTree: rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, botsRoute, searchRoute, settingsTree]), defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {

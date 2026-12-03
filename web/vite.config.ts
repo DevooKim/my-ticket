@@ -1,10 +1,29 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const repoFile = (name: string) => fileURLToPath(new URL(`../${name}`, import.meta.url))
+
+// The version this build carries (SPEC §19): MT_VERSION from make or the Docker build, else what
+// scripts/version.sh says, else the VERSION file alone (a build without git or scripts/).
+function buildVersion(): string {
+  if (process.env.MT_VERSION) return process.env.MT_VERSION
+  try {
+    return execFileSync(repoFile('scripts/version.sh'), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return readFileSync(repoFile('VERSION'), 'utf8').trim()
+  }
+}
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(buildVersion()),
+    __CHANGELOG__: JSON.stringify(readFileSync(repoFile('CHANGELOG.md'), 'utf8')),
+  },
   plugins: [
     react(),
     tailwindcss(),
