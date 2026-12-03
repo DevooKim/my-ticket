@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
+	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/github"
 )
 
@@ -54,8 +56,14 @@ func (m *mutation) entity(kind, action string, args object) error {
 		if len(args) != 1 || json.Unmarshal(args["patch"], &patch) != nil || len(patch) == 0 {
 			return rejected("patch must be a nonempty object")
 		}
+		if err := m.mayChange(kind, id, "change"); err != nil {
+			return err
+		}
 		return m.patch(kind, table, id, patch)
 	case "delete":
+		if err := m.mayChange(kind, id, "delete"); err != nil {
+			return err
+		}
 		if kind == "issue" {
 			return m.deleteIssue(id, args)
 		}
@@ -72,6 +80,9 @@ func (m *mutation) entity(kind, action string, args object) error {
 		return nil
 	case "archive", "unarchive":
 		if kind == "project" && len(args) == 0 {
+			if err := m.ownProject(id, action+" the project"); err != nil {
+				return err
+			}
 			var archivedAt any
 			if action == "archive" {
 				archivedAt = m.now
@@ -83,6 +94,46 @@ func (m *mutation) entity(kind, action string, args object) error {
 		}
 	}
 	return rejected("unknown mutation or unexpected arguments")
+}
+
+// mayChange refuses an update or delete of a row the account may not
+// change (SPEC §13.3): issues in projects it sees (deleting one takes the
+// owner or its maker), comments it or its bots wrote, labels of projects it
+// sees, and projects it owns.
+func (m *mutation) mayChange(kind, id, verb string) error {
+	switch kind {
+	case "issue":
+		_, role, err := m.seeIssue(id)
+		if err != nil || verb != "delete" || role.Owns() {
+			return err
+		}
+		var maker string
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+access.AccountOf+` FROM issues i JOIN actors a ON a.id = i.created_by
+			WHERE i.id = ?`, id).Scan(&maker); err != nil {
+			return fmt.Errorf("read issue maker: %w", err)
+		}
+		if maker != m.account {
+			return rejected("only the project owner can delete this issue")
+		}
+	case "comment":
+		if _, err := m.seeRow("comments", id); err != nil {
+			return err
+		}
+		var author string
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT `+access.AccountOf+` FROM comments c JOIN actors a ON a.id = c.author_id
+			WHERE c.id = ?`, id).Scan(&author); err != nil {
+			return fmt.Errorf("read comment author: %w", err)
+		}
+		if author != m.account {
+			return rejected("only the author can " + verb + " a comment")
+		}
+	case "label":
+		_, err := m.seeLabel(id)
+		return err
+	case "project":
+		return m.ownProject(id, verb+" the project")
+	}
+	return nil
 }
 
 // Deleting a parent deletes its sub-issues with it.
@@ -147,8 +198,12 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		}
 	}
 	allowed := editable(kind)
-	if kind == "comment" {
+	switch kind {
+	case "comment":
 		allowed["issue_id"] = idField
+	case "label":
+		// A label belongs to one project (SPEC §6.1, 0.2.0).
+		allowed["project_id"] = idField
 	}
 	values, err := args.fields(allowed)
 	if err != nil {
@@ -157,6 +212,12 @@ func (m *mutation) create(kind, table, id string, args object) error {
 	values["id"] = id
 	switch kind {
 	case "issue":
+		if err := requireFields(values, "project_id", "title"); err != nil {
+			return err
+		}
+		if err := m.issueScope(values, nil); err != nil {
+			return err
+		}
 		if err := m.prepareIssue(id, values, nil); err != nil {
 			return err
 		}
@@ -167,15 +228,19 @@ func (m *mutation) create(kind, table, id string, args object) error {
 		if err := m.checkGitHub(id, values, false); err != nil {
 			return err
 		}
+		values["owner_id"] = m.account
 	case "label":
-		if err := requireFields(values, "name", "color"); err != nil {
+		if err := requireFields(values, "project_id", "name", "color"); err != nil {
+			return err
+		}
+		if _, err := m.seeProject(values["project_id"]); err != nil {
 			return err
 		}
 	case "comment":
 		if err := requireFields(values, "issue_id", "body"); err != nil {
 			return err
 		}
-		if err := m.live("issues", values["issue_id"]); err != nil {
+		if _, _, err := m.seeIssue(values["issue_id"]); err != nil {
 			return err
 		}
 		values["author_id"] = m.actor
@@ -185,6 +250,11 @@ func (m *mutation) create(kind, table, id string, args object) error {
 	}
 	if err := m.record(table, id, "put"); err != nil {
 		return err
+	}
+	if kind == "project" {
+		if err := m.addMember(id, m.account, "owner"); err != nil {
+			return err
+		}
 	}
 	if kind == "comment" {
 		return m.claimAttachments(id, values["issue_id"].(string), values["body"].(string))
@@ -217,6 +287,13 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 		return err
 	}
 	if kind == "issue" {
+		old, err := m.q.GetIssue(m.ctx, id)
+		if err != nil {
+			return fmt.Errorf("read issue: %w", err)
+		}
+		if err := m.issueScope(values, &old); err != nil {
+			return err
+		}
 		// Blockers go in first, as on create, and fall with the rest of the
 		// patch when any of it is refused.
 		for _, blocker := range blockers {
@@ -323,12 +400,19 @@ func (m *mutation) setting(args object) error {
 			return rejected("push settings must be true or false")
 		}
 	}
-	_, err = m.tx.ExecContext(m.ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, deleted_at = NULL`, key, string(value))
+	// Settings are the account's own (SPEC §6.1); a new one gets a new ID.
+	newID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate setting ID: %w", err)
+	}
+	var id string
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO settings (id, account_id, key, value) VALUES (?, ?, ?, ?)
+		ON CONFLICT(account_id, key) DO UPDATE SET value = excluded.value, deleted_at = NULL RETURNING id`,
+		newID.String(), m.account, key, string(value)).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("set setting: %w", err)
 	}
-	if err := m.record("settings", key.(string), "put"); err != nil {
+	if err := m.record("settings", id, "put"); err != nil {
 		return err
 	}
 	if key == "max_running" {
@@ -343,6 +427,9 @@ func (m *mutation) issueLabel(action string, args object) error {
 		return err
 	}
 	if action == "detach" {
+		if _, err := m.seeRow("issue_labels", id); err != nil {
+			return err
+		}
 		return m.delete("issue_labels", id, args)
 	}
 	values, err := args.fields(map[string]field{"issue_id": idField, "label_id": idField})
@@ -352,11 +439,16 @@ func (m *mutation) issueLabel(action string, args object) error {
 	if err := requireFields(values, "issue_id", "label_id"); err != nil {
 		return err
 	}
-	if err := m.live("issues", values["issue_id"]); err != nil {
+	project, _, err := m.seeIssue(values["issue_id"])
+	if err != nil {
 		return err
 	}
-	if err := m.live("labels", values["label_id"]); err != nil {
+	labelProject, err := m.seeLabel(values["label_id"])
+	if err != nil {
 		return err
+	}
+	if labelProject != project {
+		return rejected("label belongs to another project")
 	}
 	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO issue_labels (id, issue_id, label_id) VALUES (?, ?, ?)
 		ON CONFLICT(issue_id, label_id) DO UPDATE SET deleted_at = NULL RETURNING id`, id, values["issue_id"], values["label_id"]).Scan(&id)
@@ -368,13 +460,16 @@ func (m *mutation) issueLabel(action string, args object) error {
 
 func (m *mutation) projectRepo(action string, args object) error {
 	// The runner checks out and runs agents in this path, and registers it as
-	// trusted in its ADEs, so bots can neither move it nor ask for that.
-	if m.actor != SeedActorID {
-		return rejected("only the human can set repository paths")
-	}
+	// trusted in its ADEs, so bots can neither move it nor ask for that
+	// (humanOnly). Each account sets only the paths of its own runners.
 	id, err := args.takeID("id")
 	if err != nil {
 		return err
+	}
+	if action != "repo.set" {
+		if err := m.ownRepo(id); err != nil {
+			return err
+		}
 	}
 	switch action {
 	case "repo.remove":
@@ -402,10 +497,10 @@ func (m *mutation) projectRepo(action string, args object) error {
 	if path := values["path"].(string); !strings.HasPrefix(path, "/") || strings.ContainsRune(path, 0) {
 		return rejected("path must be absolute")
 	}
-	if err := m.live("projects", values["project_id"]); err != nil {
+	if _, err := m.seeProject(values["project_id"]); err != nil {
 		return err
 	}
-	if err := m.live("runners", values["runner_id"]); err != nil {
+	if err := m.ownRunner(values["runner_id"]); err != nil {
 		return err
 	}
 	// The mutation's ID names the trust request; the runner answers with it.
@@ -430,3 +525,67 @@ func (m *mutation) projectRepo(action string, args object) error {
 
 // samePath is true in an upsert of project_repos that keeps a live row's path.
 const samePath = `project_repos.path = excluded.path AND project_repos.deleted_at IS NULL`
+
+// ownRepo refuses a repository row that is not on one of the account's
+// runners in a project it sees.
+func (m *mutation) ownRepo(id string) error {
+	var project, runner string
+	err := m.tx.QueryRowContext(m.ctx, `SELECT project_id, runner_id FROM project_repos WHERE id = ? AND deleted_at IS NULL`, id).Scan(&project, &runner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rejected("row not found in project_repos")
+	}
+	if err != nil {
+		return fmt.Errorf("read project repository: %w", err)
+	}
+	role, err := m.projectRole(project)
+	if err != nil {
+		return err
+	}
+	mine, err := access.OwnsRunner(m.ctx, m.tx, m.account, runner)
+	if err != nil {
+		return err
+	}
+	if !role.Sees() || !mine {
+		return rejected("row not found in project_repos")
+	}
+	return nil
+}
+
+// addMember gives an account a role in a project (SPEC §6.1). The row is
+// found by (project, account), so a member who comes back keeps it.
+func (m *mutation) addMember(project, account, role string) error {
+	newID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate member ID: %w", err)
+	}
+	var id string
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO project_members (id, project_id, actor_id, role, created_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, actor_id) DO UPDATE SET role = excluded.role, deleted_at = NULL RETURNING id`,
+		newID.String(), project, account, role, m.now).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("add project member: %w", err)
+	}
+	return m.record("project_members", id, "put")
+}
+
+// issueScope checks what an issue request points at against the account's
+// scope: the issue's project (both of them when it moves), its parent, its
+// blockers are checked where they are added, and its people.
+func (m *mutation) issueScope(values map[string]any, old *db.Issue) error {
+	project := ""
+	if old != nil {
+		project = old.ProjectID
+	}
+	if moved, ok := values["project_id"].(string); ok && moved != project {
+		if _, err := m.seeProject(moved); err != nil {
+			return err
+		}
+		project = moved
+	}
+	if parent, ok := values["parent_id"].(string); ok {
+		if _, _, err := m.seeIssue(parent); err != nil {
+			return err
+		}
+	}
+	return m.people(project, values)
+}

@@ -13,19 +13,14 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	mtsync "my-ticket/server/internal/sync"
 )
 
+// SeedActorID is the person the first migration made: the first account.
 const SeedActorID = "01938240-6c00-7000-8000-000000000001"
-
-func actorID(ctx context.Context) string {
-	if id := auth.ActorID(ctx); id != "" {
-		return id
-	}
-	return SeedActorID
-}
 
 type Request struct {
 	ID   string          `json:"id"`
@@ -81,6 +76,11 @@ func (s *Service) Apply(ctx context.Context, req Request) (Result, error) {
 		result.Error = "id must be a canonical UUIDv7"
 		return result, nil
 	}
+	// Every request acts for an account (SPEC §13); the auth middleware sets it.
+	if auth.ActorID(ctx) == "" || auth.AccountID(ctx) == "" {
+		result.Error = "unauthorized"
+		return result, nil
+	}
 	err := s.store.Write(ctx, func(tx *sql.Tx) (bool, error) {
 		q := db.New(tx)
 		prior, err := q.GetMutation(ctx, req.ID)
@@ -99,7 +99,7 @@ func (s *Service) Apply(ctx context.Context, req Request) (Result, error) {
 			return false, fmt.Errorf("open mutation savepoint: %w", err)
 		}
 		m := s.mutation(ctx, tx)
-		m.id, m.actor = req.ID, actorID(ctx)
+		m.id, m.actor, m.account = req.ID, auth.ActorID(ctx), auth.AccountID(ctx)
 		err = m.apply(req.Name, req.Args)
 		message, permanent := rejection(err)
 		if err != nil {
@@ -148,9 +148,13 @@ type mutation struct {
 	tx             *sql.Tx
 	q              *db.Queries
 	id, actor, now string
-	seq            int64
-	eventWritten   bool
-	presence       Presence
+	// account is the person the request acts for: the actor itself, or the
+	// owner of the bot or run token. actor may change during a request (a
+	// run's state change acts as its bot); account does not.
+	account      string
+	seq          int64
+	eventWritten bool
+	presence     Presence
 	// skipSlots lets a run whose agent is already working leave waiting
 	// without a free run slot.
 	skipSlots bool
@@ -168,41 +172,64 @@ func (m *mutation) record(entity, id, op string) error {
 	return nil
 }
 
+// handler applies one named request. Each one checks that every row it
+// reads or writes is in the account's scope (SPEC §13.3) and answers "not
+// found" for anything outside it.
+type handler func(m *mutation, args object) error
+
+func entityHandler(kind, action string) handler {
+	return func(m *mutation, args object) error { return m.entity(kind, action, args) }
+}
+
+func handlers() map[string]handler {
+	h := map[string]handler{
+		"issue.approve":  func(m *mutation, args object) error { return m.review("approve", args) },
+		"issue.rework":   func(m *mutation, args object) error { return m.review("rework", args) },
+		"setting.set":    func(m *mutation, args object) error { return m.setting(args) },
+		"account.update": func(m *mutation, args object) error { return m.renameAccount(args) },
+	}
+	for _, name := range []string{
+		"issue.create", "issue.update", "issue.delete",
+		"comment.create", "comment.update", "comment.delete",
+		"label.create", "label.update", "label.delete", "label.attach", "label.detach",
+		"project.create", "project.update", "project.delete", "project.archive", "project.unarchive",
+		"project.repo.set", "project.repo.remove", "project.repo.trust",
+	} {
+		kind, action, _ := strings.Cut(name, ".")
+		h[name] = entityHandler(kind, action)
+	}
+	for _, action := range []string{"create", "update", "delete"} {
+		h["bot."+action] = func(m *mutation, args object) error { return m.bot(action, args) }
+	}
+	for _, action := range []string{"read", "resolve"} {
+		h["notice."+action] = func(m *mutation, args object) error { return m.notice(action, args) }
+	}
+	for _, action := range []string{"cancel", "retry", "answer"} {
+		h["run."+action] = func(m *mutation, args object) error { return m.run(action, args) }
+	}
+	for _, action := range []string{"create", "delete"} {
+		h["relation."+action] = func(m *mutation, args object) error { return m.relation(action, args) }
+	}
+	return h
+}
+
+// Names lists every request name the server takes, sorted.
+func Names() []string { return sortedKeys(handlers()) }
+
 func (m *mutation) apply(name string, data json.RawMessage) error {
 	var args object
 	if err := json.Unmarshal(data, &args); err != nil || args == nil {
 		return rejected("args must be an object")
 	}
+	handle, ok := handlers()[name]
+	if !ok {
+		return rejected("unknown mutation name")
+	}
 	entity, action, _ := strings.Cut(name, ".")
 	if err := m.humanOnly(entity, action, args); err != nil {
 		return err
 	}
-	switch entity {
-	case "issue":
-		if action == "approve" || action == "rework" {
-			return m.review(action, args)
-		}
-		return m.entity(entity, action, args)
-	case "notice":
-		return m.notice(action, args)
-	case "project", "label", "comment":
-		return m.entity(entity, action, args)
-	case "bot":
-		return m.bot(action, args)
-	case "run":
-		return m.run(action, args)
-	case "relation":
-		return m.relation(action, args)
-	case "setting":
-		if action == "set" {
-			return m.setting(args)
-		}
-	case "account":
-		if action == "update" {
-			return m.account(args)
-		}
-	}
-	return rejected("unknown mutation name")
+	return handle(m, args)
 }
 
 // humanOnly keeps what bots must not decide with the person: project
@@ -212,7 +239,7 @@ func (m *mutation) apply(name string, data json.RawMessage) error {
 // reviewer on the server, so bots never send reviewer_id, and detaching a
 // sub-issue would leave a top-level issue the bot reviews.
 func (m *mutation) humanOnly(entity, action string, args object) error {
-	if m.actor == SeedActorID {
+	if m.person() {
 		return nil
 	}
 	switch {
@@ -235,3 +262,7 @@ func (m *mutation) humanOnly(entity, action string, args object) error {
 	}
 	return nil
 }
+
+// person reports whether the request comes from the account's person rather
+// than one of its bots or a run token.
+func (m *mutation) person() bool { return access.IsPerson(m.actor, m.account) }

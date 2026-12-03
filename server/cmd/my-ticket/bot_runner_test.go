@@ -248,7 +248,7 @@ func TestAwayRunnerLeavesSlotsToOthers(t *testing.T) {
 	if _, err := f.conn.Exec(`UPDATE runs SET state = 'starting' WHERE issue_id = ?`, h1); err != nil {
 		t.Fatal(err)
 	}
-	f.mutate("label.create", map[string]any{"id": newID(t), "name": "wake", "color": "blue"})
+	f.mutate("label.create", map[string]any{"id": newID(t), "project_id": f.project, "name": "wake", "color": "blue"})
 	f.waitState(h1, "queued")
 
 	// Back on line, the home server waits for a slot like everyone else, and

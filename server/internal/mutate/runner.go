@@ -315,7 +315,7 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 			return err
 		}
 		if run.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		state = run.State
 		if terminal(run.State) {

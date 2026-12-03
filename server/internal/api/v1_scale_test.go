@@ -27,6 +27,7 @@ func TestV1ReadsStayFastAtScale(t *testing.T) {
 	}
 	defer conn.Close()
 	router := chi.NewRouter()
+	router.Use(asFirstAccount)
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
 	RegisterSync(router, schema, store, mutate.New(store))
@@ -39,7 +40,10 @@ func TestV1ReadsStayFastAtScale(t *testing.T) {
 	}
 	defer tx.Rollback()
 	project := id(t)
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO projects(id, name, key, color, next_number) VALUES (?, 'Scale', 'SCALE', 'blue', ?)`, project, scaleIssues+1); err != nil {
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO projects(id, name, key, color, next_number, owner_id) VALUES (?, 'Scale', 'SCALE', 'blue', ?, ?)`, project, scaleIssues+1, mutate.SeedActorID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO project_members(id, project_id, actor_id, role) VALUES (?, ?, ?, 'owner')`, id(t), project, mutate.SeedActorID); err != nil {
 		t.Fatal(err)
 	}
 	issues := make([]string, scaleIssues)

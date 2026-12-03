@@ -249,7 +249,7 @@ func (s *Service) NewsDelivered(ctx context.Context, runner, run, id string) err
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_news SET delivered_at = ? WHERE id = ? AND run_id = ? AND delivered_at IS NULL`,
 			m.now, id, run); err != nil {

@@ -9,7 +9,7 @@ import (
 
 // account renames the requesting person (account.update, SPEC §13.1). A bot
 // or run token has no name of a person to change.
-func (m *mutation) account(args object) error {
+func (m *mutation) renameAccount(args object) error {
 	var name string
 	if len(args) != 1 || json.Unmarshal(args["name"], &name) != nil {
 		return rejected("account.update takes only name")

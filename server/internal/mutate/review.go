@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/github"
@@ -31,6 +32,9 @@ func (m *mutation) latestRun(issue string) (db.Run, error) {
 // reviewer loads an issue and refuses anyone but its reviewer (SPEC §8.6).
 // The person may also step in on a sub-issue that a bot reviews (SPEC §9).
 func (m *mutation) reviewer(issue, what string) (db.Issue, error) {
+	if _, _, err := m.seeIssue(issue); err != nil {
+		return db.Issue{}, err
+	}
 	row, err := m.q.GetIssue(m.ctx, issue)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.DeletedAt.Valid) {
 		return row, rejected("row not found in issues")
@@ -51,18 +55,19 @@ func (m *mutation) reviewer(issue, what string) (db.Issue, error) {
 }
 
 // stepsIn reports whether the acting person may do the reviewer's part of a
-// sub-issue: the issue has a parent and its reviewer is a bot.
+// sub-issue: the issue has a parent and its reviewer is a bot of the
+// person's (SPEC §9). Approving merges on that owner's machine.
 func (m *mutation) stepsIn(issue db.Issue) (bool, error) {
-	if !issue.ParentID.Valid {
+	if !issue.ParentID.Valid || !m.person() {
 		return false, nil
 	}
-	var person bool
-	err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM actors a, actors r WHERE a.id = ? AND a.kind = 'human'
-		AND r.id = ? AND r.kind = 'bot')`, m.actor, issue.ReviewerID).Scan(&person)
+	var owner bool
+	err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM actors r WHERE r.id = ? AND r.kind = 'bot' AND r.owner_id = ?)`,
+		issue.ReviewerID, m.account).Scan(&owner)
 	if err != nil {
 		return false, fmt.Errorf("check acting person: %w", err)
 	}
-	return person, nil
+	return owner, nil
 }
 
 // reviewSteps writes what a review did on a sub-issue into its parent's
@@ -149,7 +154,7 @@ func (m *mutation) review(action string, args object) error {
 	if run.State != "reviewing" {
 		return rejected("issue is not waiting for review")
 	}
-	if action == "approve" && who != SeedActorID {
+	if action == "approve" && !access.IsPerson(who, m.account) {
 		// A bot's approval only merges a sub-issue back into the parent's
 		// branch; anything that would reach the base branch is the person's.
 		var child bool
@@ -301,7 +306,7 @@ func (s *Service) ApprovalDelivered(ctx context.Context, runner, run, terminalAd
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_approvals SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL`, m.now, run); err != nil {
 			return fmt.Errorf("record delivered approval: %w", err)
@@ -417,7 +422,7 @@ func (s *Service) RunnerPullRequestStatus(ctx context.Context, runner, run strin
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		result = current.State
 		if current.State != "reviewing" || !current.PrNumber.Valid || current.PrNumber.Int64 != number {
@@ -503,7 +508,7 @@ func (s *Service) RunnerPullRequest(ctx context.Context, runner, run string, num
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if terminal(current.State) {
 			return nil

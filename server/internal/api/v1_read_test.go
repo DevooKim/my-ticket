@@ -20,6 +20,7 @@ func TestV1ReadsFilterAndExpand(t *testing.T) {
 	}
 	defer conn.Close()
 	router := chi.NewRouter()
+	router.Use(asFirstAccount)
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
 	RegisterSync(router, schema, store, mutate.New(store))

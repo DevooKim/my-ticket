@@ -11,6 +11,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
+
+	"my-ticket/server/internal/access"
 )
 
 // PingInterval and the web's silence limit (45s) keep a quiet connection inside a one-minute detection window.
@@ -30,7 +32,9 @@ type changeMessage struct {
 	MutationID *string         `json:"mid"`
 }
 
-func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request) {
+// ServeWS serves /api/sync/ws for an account. A watch of a run whose bot is
+// not the account's sends nothing, as for a run that does not exist.
+func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) {
 	var since int64
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
@@ -58,7 +62,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case command := <-commands:
-			if !s.updateWatch(ctx, conn, watching, command) {
+			if !s.updateWatch(ctx, conn, account, watching, command) {
 				return
 			}
 		case <-ctx.Done():
@@ -109,7 +113,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request) {
 				}
 			}()
 		case command := <-commands:
-			if !s.updateWatch(ctx, conn, watching, command) {
+			if !s.updateWatch(ctx, conn, account, watching, command) {
 				return
 			}
 		}
@@ -147,7 +151,7 @@ func readWatches(ctx context.Context, cancel context.CancelFunc, conn *websocket
 	}
 }
 
-func (s *Store) updateWatch(ctx context.Context, conn *websocket.Conn, watching map[string]int64, command watchCommand) bool {
+func (s *Store) updateWatch(ctx context.Context, conn *websocket.Conn, account string, watching map[string]int64, command watchCommand) bool {
 	if command.Type == "unwatch" {
 		delete(watching, command.Run)
 		return true
@@ -158,6 +162,17 @@ func (s *Store) updateWatch(ctx context.Context, conn *websocket.Conn, watching 
 	if len(watching) == 32 {
 		_ = conn.Close(websocket.StatusPolicyViolation, "too many run watches")
 		return false
+	}
+	owner, err := access.RunOwner(ctx, s.conn, command.Run)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.ErrorContext(ctx, "read WebSocket run owner", "error", err)
+			_ = conn.Close(websocket.StatusInternalError, "could not watch run")
+		}
+		return false
+	}
+	if owner != account {
+		return true
 	}
 	var after int64
 	if command.After != nil {

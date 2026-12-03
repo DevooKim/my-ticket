@@ -10,12 +10,23 @@ import (
 )
 
 func (m *mutation) bot(action string, args object) error {
-	if m.actor != SeedActorID {
+	if !m.person() {
 		return rejected("only the human can manage bots")
 	}
 	id, err := args.takeID("id")
 	if err != nil {
 		return err
+	}
+	if action != "create" {
+		// An account manages its own bots only (SPEC §13.3).
+		var owner sql.NullString
+		err := m.tx.QueryRowContext(m.ctx, `SELECT owner_id FROM actors WHERE id = ? AND kind = 'bot' AND deleted_at IS NULL`, id).Scan(&owner)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read bot owner: %w", err)
+		}
+		if owner.String != m.account {
+			return rejected("bot not found")
+		}
 	}
 	if action == "delete" {
 		if len(args) != 0 {
@@ -54,6 +65,17 @@ func (m *mutation) bot(action string, args object) error {
 	}
 	name, rename := values["name"]
 	delete(values, "name")
+	if rename {
+		// Bot names are one per owner: mt and MCP find a bot by name among the account's bots (SPEC §6.2).
+		var taken bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM actors WHERE kind = 'bot' AND owner_id = ? AND name = ?
+			AND id <> ? AND deleted_at IS NULL)`, m.account, name, id).Scan(&taken); err != nil {
+			return fmt.Errorf("check bot name: %w", err)
+		}
+		if taken {
+			return rejected("bot name is already in use")
+		}
+	}
 	if action == "create" {
 		if !rename {
 			return rejected("missing name")
@@ -61,7 +83,7 @@ func (m *mutation) bot(action string, args object) error {
 		if err := requireFields(values, "ade", "role", "scope"); err != nil {
 			return err
 		}
-		if err := m.insert("actors", map[string]any{"id": id, "kind": "bot", "name": name, "owner_id": m.actor}); err != nil {
+		if err := m.insert("actors", map[string]any{"id": id, "kind": "bot", "name": name, "owner_id": m.account}); err != nil {
 			return err
 		}
 		values["actor_id"] = id
@@ -105,7 +127,7 @@ func (m *mutation) placeBot(action, id string, values map[string]any) error {
 	runnerValue, moving := values["runner_id"]
 	adeValue, changingADE := values["ade"]
 	if action == "create" && !moving {
-		first, err := m.ids(`SELECT id FROM runners WHERE deleted_at IS NULL AND owner_id = ? ORDER BY id LIMIT 1`, m.actor)
+		first, err := m.ids(`SELECT id FROM runners WHERE deleted_at IS NULL AND owner_id = ? ORDER BY id LIMIT 1`, m.account)
 		if err != nil {
 			return err
 		}
@@ -148,9 +170,10 @@ func (m *mutation) placeBot(action, id string, values map[string]any) error {
 	if runnerID == "" {
 		return nil
 	}
+	// A bot runs on its owner's runner only (SPEC §8.4).
 	var name, reported string
 	var seen sql.NullString
-	err := m.tx.QueryRowContext(m.ctx, `SELECT name, ades, last_seen_at FROM runners WHERE id = ? AND deleted_at IS NULL`, runnerID).
+	err := m.tx.QueryRowContext(m.ctx, `SELECT name, ades, last_seen_at FROM runners WHERE id = ? AND owner_id = ? AND deleted_at IS NULL`, runnerID, m.account).
 		Scan(&name, &reported, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rejected("runner not found")

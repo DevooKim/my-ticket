@@ -18,7 +18,9 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 		}
 		values["created_by"] = m.actor
 		if _, ok := values["reviewer_id"]; !ok {
-			values["reviewer_id"] = SeedActorID
+			// The account that made the issue reviews it; a bot's sub-issue is
+			// reviewed by that bot (SPEC §6.2).
+			values["reviewer_id"] = m.account
 			if values["parent_id"] != nil {
 				actor, err := m.q.GetActor(m.ctx, m.actor)
 				if err != nil {
@@ -76,6 +78,16 @@ func (m *mutation) prepareIssue(id string, values map[string]any, old *db.Issue)
 			}
 			if len(open) > 0 {
 				return rejected("cannot move an issue with an open run")
+			}
+			// Labels are the project's own (SPEC §13.3).
+			labels, err := m.ids(`SELECT id FROM issue_labels WHERE issue_id = ? AND deleted_at IS NULL ORDER BY id`, id)
+			if err != nil {
+				return err
+			}
+			for _, label := range labels {
+				if err := m.delete("issue_labels", label, nil); err != nil {
+					return err
+				}
 			}
 		}
 		var number int64

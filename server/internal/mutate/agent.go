@@ -388,7 +388,7 @@ func (s *Service) AnswerDelivered(ctx context.Context, runner, run, event string
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if _, err := m.tx.ExecContext(m.ctx, `UPDATE run_asks SET delivered_at = ? WHERE run_id = ? AND answer_id = ? AND delivered_at IS NULL`,
 			m.now, run, event); err != nil {
@@ -441,7 +441,7 @@ func (s *Service) RunIdle(ctx context.Context, runner, run string) (string, erro
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if current.State != "running" {
 			return nil
@@ -509,7 +509,7 @@ func (s *Service) runnerEvent(ctx context.Context, runner, run, kind, message st
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if terminal(current.State) {
 			return nil

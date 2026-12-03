@@ -7,7 +7,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"my-ticket/server/internal/access"
 )
+
+// seenIssues lists the issues of the account's projects; the account is ?2.
+const seenIssues = `SELECT id FROM issues WHERE project_id IN (SELECT project_id FROM project_members WHERE actor_id = ?2 AND deleted_at IS NULL)`
 
 // Row is one table row as read for the REST API.
 type Row = map[string]any
@@ -37,10 +42,11 @@ type IssueFilter struct {
 	Parent   string // parent issue key
 }
 
-// ListIssues reads the live issues that match the filter, oldest first.
-func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]Row, error) {
-	query := issueSelect + " WHERE i.deleted_at IS NULL"
-	var args []any
+// ListIssues reads the live issues of the account's projects that match the
+// filter, oldest first.
+func (s *Store) ListIssues(ctx context.Context, account string, f IssueFilter) ([]Row, error) {
+	query := issueSelect + " WHERE i.deleted_at IS NULL AND " + inScope
+	args := []any{account}
 	if f.Project != "" {
 		query += " AND p.key = ?"
 		args = append(args, strings.ToUpper(f.Project))
@@ -50,8 +56,8 @@ func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]Row, error) {
 		args = append(args, f.Status)
 	}
 	if f.Assignee != "" {
-		query += " AND i.assignee_id IN (SELECT id FROM actors WHERE deleted_at IS NULL AND (name = ? OR id = ?))"
-		args = append(args, f.Assignee, f.Assignee)
+		query += " AND i.assignee_id = (" + actorLookup + ")"
+		args = append(args, lookupArgs(f.Assignee, account)...)
 	}
 	if f.Parent != "" {
 		project, number, ok := SplitIssueKey(f.Parent)
@@ -65,18 +71,33 @@ func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]Row, error) {
 	return queryRows(ctx, s.conn, "issues", query+" ORDER BY i.rowid", args...)
 }
 
-// IssueByKey reads one live issue by its public key.
-func (s *Store) IssueByKey(ctx context.Context, key string) (Row, error) {
+// inScope keeps issue i to the projects of the account given as its argument (SPEC §7.6).
+const inScope = "i.project_id IN (" + access.MemberProjects + ")"
+
+// actorLookup finds an actor the account sees by ID, login or name; the
+// account's own person and bots come first, so a bot name means the
+// account's bot (SPEC §6.2). Its arguments come from lookupArgs.
+const actorLookup = `SELECT a.id FROM actors a WHERE a.deleted_at IS NULL AND (a.id = ? OR a.login = ? OR a.name = ?)
+	AND (` + access.AccountOf + ` = ? OR ` + access.AccountOf + ` IN (SELECT o.actor_id FROM project_members o
+		WHERE o.project_id IN (` + access.MemberProjects + `)))
+	ORDER BY ` + access.AccountOf + ` = ? DESC, a.id = ? DESC, a.kind = 'bot' DESC, a.id LIMIT 1`
+
+func lookupArgs(value, account string) []any {
+	return []any{value, value, value, account, account, account, value}
+}
+
+// IssueByKey reads one live issue of the account's projects by its public key.
+func (s *Store) IssueByKey(ctx context.Context, account, key string) (Row, error) {
 	project, number, ok := SplitIssueKey(key)
 	if !ok {
 		return nil, ErrIssueNotFound
 	}
-	return s.oneIssue(ctx, s.conn, " WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL", project, number)
+	return s.oneIssue(ctx, s.conn, " WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL AND "+inScope, project, number, account)
 }
 
-// IssueByID reads one live issue by ID.
-func (s *Store) IssueByID(ctx context.Context, id string) (Row, error) {
-	return s.oneIssue(ctx, s.conn, " WHERE i.id = ? AND i.deleted_at IS NULL", id)
+// IssueByID reads one live issue of the account's projects by ID.
+func (s *Store) IssueByID(ctx context.Context, account, id string) (Row, error) {
+	return s.oneIssue(ctx, s.conn, " WHERE i.id = ? AND i.deleted_at IS NULL AND "+inScope, id, account)
 }
 
 func (s *Store) oneIssue(ctx context.Context, q Querier, where string, args ...any) (Row, error) {
@@ -98,8 +119,10 @@ type IssueDetail struct {
 	Relations []Row
 }
 
-// IssueDetailByKey reads an issue and its comments, sub-issues and relations from one snapshot.
-func (s *Store) IssueDetailByKey(ctx context.Context, key string) (IssueDetail, error) {
+// IssueDetailByKey reads an issue of the account's projects and its comments,
+// sub-issues and relations from one snapshot. Relations to issues the account
+// cannot see are left out.
+func (s *Store) IssueDetailByKey(ctx context.Context, account, key string) (IssueDetail, error) {
 	project, number, ok := SplitIssueKey(key)
 	if !ok {
 		return IssueDetail{}, ErrIssueNotFound
@@ -110,7 +133,7 @@ func (s *Store) IssueDetailByKey(ctx context.Context, key string) (IssueDetail, 
 	}
 	defer tx.Rollback()
 	var d IssueDetail
-	if d.Issue, err = s.oneIssue(ctx, tx, " WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL", project, number); err != nil {
+	if d.Issue, err = s.oneIssue(ctx, tx, " WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL AND "+inScope, project, number, account); err != nil {
 		return IssueDetail{}, err
 	}
 	id := d.Issue["id"]
@@ -121,8 +144,9 @@ func (s *Store) IssueDetailByKey(ctx context.Context, key string) (IssueDetail, 
 		return IssueDetail{}, err
 	}
 	relations := `SELECT r.*, ` + fmt.Sprintf(keyOfIssue, "r.issue_id") + ` AS issue_key, ` + fmt.Sprintf(keyOfIssue, "r.other_id") + ` AS other_key
-		FROM relations r WHERE r.deleted_at IS NULL AND (r.issue_id = ? OR r.other_id = ?) ORDER BY r.rowid`
-	if d.Relations, err = queryRows(ctx, tx, "relations", relations, id, id); err != nil {
+		FROM relations r WHERE r.deleted_at IS NULL AND (r.issue_id = ?1 OR r.other_id = ?1)
+		AND r.issue_id IN (` + seenIssues + `) AND r.other_id IN (` + seenIssues + `) ORDER BY r.rowid`
+	if d.Relations, err = queryRows(ctx, tx, "relations", relations, id, account); err != nil {
 		return IssueDetail{}, err
 	}
 	for _, r := range d.Relations {
@@ -144,23 +168,25 @@ const (
 )
 
 // LookupID resolves what a client typed for a project (key or ID), an actor
-// (name or ID) or an issue (key) to an ID. It returns "" when nothing live matches.
-func (s *Store) LookupID(ctx context.Context, kind, value string) (string, error) {
+// (login, name or ID) or an issue (key) to an ID, within what the account
+// sees (SPEC §7.6). It returns "" when nothing live matches.
+func (s *Store) LookupID(ctx context.Context, account, kind, value string) (string, error) {
 	var query string
 	var args []any
 	switch kind {
 	case RefProject:
-		query, args = "SELECT id FROM projects WHERE deleted_at IS NULL AND (key = ? OR id = ?) LIMIT 1", []any{value, value}
+		query = "SELECT id FROM projects WHERE deleted_at IS NULL AND (key = ? OR id = ?) AND id IN (" + access.MemberProjects + ") LIMIT 1"
+		args = []any{value, value, account}
 	case RefActor:
-		query, args = "SELECT id FROM actors WHERE deleted_at IS NULL AND (name = ? OR id = ?) LIMIT 1", []any{value, value}
+		query, args = actorLookup, lookupArgs(value, account)
 	case RefIssue:
 		project, number, ok := SplitIssueKey(value)
 		if !ok {
 			return "", nil
 		}
 		query = `SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id AND p.deleted_at IS NULL
-			WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL`
-		args = []any{project, number}
+			WHERE p.key = ? AND i.number = ? AND i.deleted_at IS NULL AND ` + inScope
+		args = []any{project, number, account}
 	default:
 		return "", fmt.Errorf("unknown reference kind %q", kind)
 	}

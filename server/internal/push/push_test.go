@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"my-ticket/server/internal/db"
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/mutate"
 	"my-ticket/server/internal/push"
 	"my-ticket/server/internal/push/pushtest"
@@ -62,7 +63,8 @@ func (f *fixture) mutate(name string, args map[string]any) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	result, err := mutate.New(f.store).Apply(f.t.Context(), mutate.Request{ID: newID(f.t), Name: name, Args: data})
+	ctx := auth.WithIdentity(f.t.Context(), mutate.SeedActorID, mutate.SeedActorID)
+	result, err := mutate.New(f.store).Apply(ctx, mutate.Request{ID: newID(f.t), Name: name, Args: data})
 	if err != nil || !result.OK {
 		f.t.Fatalf("%s: %+v %v", name, result, err)
 	}
@@ -83,7 +85,7 @@ func (f *fixture) issue(title, reviewer string) string {
 func (f *fixture) notice(issue, kind, body string) string {
 	f.t.Helper()
 	id := newID(f.t)
-	f.writeNotice(`INSERT INTO notices (id, type, issue_id, body, created_at) VALUES (?, ?, ?, ?, '2026-01-01T00:00:00.000Z')`, id, id, kind, issue, body)
+	f.writeNotice(`INSERT INTO notices (id, type, issue_id, body, created_at, account_id) VALUES (?, ?, ?, ?, '2026-01-01T00:00:00.000Z', ?)`, id, id, kind, issue, body, mutate.SeedActorID)
 	return id
 }
 
@@ -105,7 +107,7 @@ func (f *fixture) subscribe(code int) (*pushtest.Service, pushtest.Device) {
 	f.t.Helper()
 	dev := pushtest.NewDevice(f.t)
 	svc := pushtest.NewService(f.t, dev, code)
-	if err := f.service.Save(f.t.Context(), dev.Subscription(svc.Endpoint())); err != nil {
+	if err := f.service.Save(f.t.Context(), mutate.SeedActorID, dev.Subscription(svc.Endpoint())); err != nil {
 		f.t.Fatal(err)
 	}
 	return svc, dev
@@ -241,25 +243,25 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	f := newFixture(t)
 	dev := pushtest.NewDevice(t)
 	sub := dev.Subscription("https://push.example.invalid/abc")
-	if err := f.service.Save(t.Context(), push.Subscription{Endpoint: "not a url", P256dh: "a", Auth: "b"}); err == nil {
+	if err := f.service.Save(t.Context(), mutate.SeedActorID, push.Subscription{Endpoint: "not a url", P256dh: "a", Auth: "b"}); err == nil {
 		t.Fatal("accepted an invalid subscription")
 	}
 	for range 2 { // saving the same endpoint twice keeps one row
-		if err := f.service.Save(t.Context(), sub); err != nil {
+		if err := f.service.Save(t.Context(), mutate.SeedActorID, sub); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if found, err := f.service.Has(t.Context(), sub.Endpoint); err != nil || !found {
+	if found, err := f.service.Has(t.Context(), mutate.SeedActorID, sub.Endpoint); err != nil || !found {
 		t.Fatalf("has: %v %v", found, err)
 	}
 	var rows int
 	if err := f.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM push_subscriptions`).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("rows: %d %v", rows, err)
 	}
-	if err := f.service.Remove(t.Context(), sub.Endpoint); err != nil {
+	if err := f.service.Remove(t.Context(), mutate.SeedActorID, sub.Endpoint); err != nil {
 		t.Fatal(err)
 	}
-	if found, _ := f.service.Has(t.Context(), sub.Endpoint); found {
+	if found, _ := f.service.Has(t.Context(), mutate.SeedActorID, sub.Endpoint); found {
 		t.Fatal("subscription survived Remove")
 	}
 }

@@ -75,7 +75,7 @@ type detectModelsInput struct {
 
 func (h *Hub) registerModels(api huma.API) {
 	huma.Post(api, "/api/runners/{id}/detect-models", func(ctx context.Context, input *detectModelsInput) (*struct{}, error) {
-		if err := h.requireHuman(ctx); err != nil {
+		if err := h.requireOwner(ctx, input.ID); err != nil {
 			return nil, err
 		}
 		h.mu.Lock()
@@ -100,6 +100,6 @@ func (h *Hub) registerModels(api huma.API) {
 	}, func(op *huma.Operation) {
 		op.OperationID = "detect-runner-models"
 		op.DefaultStatus = 204
-		op.Errors = []int{403, 409, 504}
+		op.Errors = []int{403, 404, 409, 504}
 	})
 }

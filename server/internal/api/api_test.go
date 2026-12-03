@@ -16,6 +16,7 @@ var testBuild = version.Parse("7.8.9+abc1234")
 
 func TestHealth(t *testing.T) {
 	router := chi.NewRouter()
+	router.Use(asFirstAccount)
 	api := Register(router, testBuild)
 
 	rec := httptest.NewRecorder()

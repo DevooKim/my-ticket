@@ -10,7 +10,7 @@ import (
 )
 
 func tables() []string {
-	return []string{"actors", "bots", "projects", "project_repos", "issues", "labels", "issue_labels", "relations", "comments", "attachments", "activities", "runs", "notices", "runners", "settings"}
+	return []string{"actors", "bots", "projects", "project_members", "project_repos", "issues", "labels", "issue_labels", "relations", "comments", "attachments", "activities", "runs", "notices", "runners", "settings"}
 }
 
 func rowQuery(entity string) (query, key string, err error) {
@@ -23,8 +23,6 @@ func rowQuery(entity string) (query, key string, err error) {
 			return "SELECT id, name, tool, ades, models, models_at, version, last_seen_at, deleted_at, owner_id FROM runners", "id", nil
 		case "bots":
 			return "SELECT * FROM bots", "actor_id", nil
-		case "settings":
-			return "SELECT * FROM settings", "key", nil
 		default:
 			return "SELECT * FROM " + table, "id", nil
 		}

@@ -7,10 +7,11 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+
+	"my-ticket/server/internal/access"
 )
 
 const openRun = `deleted_at IS NULL AND state NOT IN ('succeeded', 'failed', 'canceled')`
-const activeRun = `deleted_at IS NULL AND state IN ('starting', 'running', 'finishing')`
 const startableIssue = `i.status = 'todo' AND ` + runnableIssue
 
 // runnableIssue is the start rule without the status: a rework or retry run
@@ -18,6 +19,7 @@ const startableIssue = `i.status = 'todo' AND ` + runnableIssue
 const runnableIssue = `i.deleted_at IS NULL
 	AND b.deleted_at IS NULL AND b.enabled AND a.deleted_at IS NULL AND a.kind = 'bot'
 	AND p.deleted_at IS NULL
+	AND (b.runner_id IS NULL OR EXISTS (SELECT 1 FROM runners rn WHERE rn.id = b.runner_id AND rn.owner_id = a.owner_id))
 	AND NOT EXISTS (
 		SELECT 1 FROM relations rel JOIN issues blocker ON blocker.id = rel.issue_id
 		WHERE rel.other_id = i.id AND rel.type = 'blocks' AND rel.deleted_at IS NULL
@@ -113,14 +115,23 @@ func (m *mutation) scheduleDependents(blocker string) error {
 	return m.schedule(`i.id IN (SELECT other_id FROM relations WHERE issue_id = ? AND type = 'blocks' AND deleted_at IS NULL)`, blocker)
 }
 
-func (m *mutation) slots() (int64, error) {
+// slots is how many more runs the account's bots may have going: its own
+// max_running less its active runs (SPEC §8.2). Accounts never share slots.
+func (m *mutation) slots(account string) (int64, error) {
 	var free int64
 	err := m.tx.QueryRowContext(m.ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM settings
-		WHERE key = 'max_running' AND deleted_at IS NULL), 2) - COUNT(*) FROM runs WHERE `+activeRun).Scan(&free)
+		WHERE account_id = ?1 AND key = 'max_running' AND deleted_at IS NULL), 2) - (SELECT COUNT(*) FROM runs r
+		JOIN actors a ON a.id = r.bot_id WHERE a.owner_id = ?1 AND r.deleted_at IS NULL AND r.state IN ('starting', 'running', 'finishing'))`,
+		account).Scan(&free)
 	if err != nil {
 		return 0, fmt.Errorf("count free run slots: %w", err)
 	}
 	return free, nil
+}
+
+// runAccount is the account whose bot made a run.
+func (m *mutation) runAccount(run string) (string, error) {
+	return access.RunOwner(m.ctx, m.tx, run)
 }
 
 // reachable matches a run of issue i whose bot b can start now: its runner
@@ -173,19 +184,30 @@ func (m *mutation) promote() error {
 			}
 		}
 	}
-	free, err := m.slots()
-	if err != nil || free <= 0 {
-		return err
-	}
-	ids, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
-		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND `+startableRun+filter+`
-		ORDER BY r.created_at, r.id LIMIT ?`, append(args, free)...)
+	// Each account's queue goes in the order its runs were made.
+	accounts, err := m.ids(`SELECT DISTINCT a.owner_id FROM runs r JOIN actors a ON a.id = r.bot_id
+		WHERE r.state = 'queued' AND r.deleted_at IS NULL AND a.owner_id IS NOT NULL ORDER BY a.owner_id`)
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err := m.changeRunState(id, "starting"); err != nil {
+	for _, account := range accounts {
+		free, err := m.slots(account)
+		if err != nil {
 			return err
+		}
+		if free <= 0 {
+			continue
+		}
+		ids, err := m.ids(`SELECT r.id FROM runs r JOIN issues i ON i.id = r.issue_id `+issueBotJoin+`
+			WHERE r.state = 'queued' AND r.deleted_at IS NULL AND a.owner_id = ? AND `+startableRun+filter+`
+			ORDER BY r.created_at, r.id LIMIT ?`, append(append([]any{account}, args...), free)...)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := m.changeRunState(id, "starting"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

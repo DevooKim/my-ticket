@@ -8,6 +8,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/runner"
 )
 
@@ -96,7 +98,17 @@ func (h *Hub) registerOrigin(api huma.API) {
 		if err := h.requireHuman(ctx); err != nil {
 			return nil, err
 		}
-		rows, err := h.conn.QueryContext(ctx, `SELECT runner_id, path FROM project_repos WHERE project_id = ? AND deleted_at IS NULL ORDER BY runner_id`, input.ID)
+		// The project's owner asks only their own runners (SPEC §13.3).
+		account := auth.AccountID(ctx)
+		role, err := access.ProjectRole(ctx, h.conn, account, input.ID)
+		if err != nil {
+			return nil, h.fault(ctx, err)
+		}
+		if !role.Owns() {
+			return nil, huma.Error404NotFound("project not found")
+		}
+		rows, err := h.conn.QueryContext(ctx, `SELECT runner_id, path FROM project_repos WHERE project_id = ? AND deleted_at IS NULL
+			AND runner_id IN (`+access.OwnRunners+`) ORDER BY runner_id`, input.ID, account)
 		if err != nil {
 			return nil, h.fault(ctx, err)
 		}
@@ -128,6 +140,6 @@ func (h *Hub) registerOrigin(api huma.API) {
 		return out, nil
 	}, func(op *huma.Operation) {
 		op.OperationID = "get-project-github-origin"
-		op.Errors = []int{403}
+		op.Errors = []int{403, 404}
 	})
 }

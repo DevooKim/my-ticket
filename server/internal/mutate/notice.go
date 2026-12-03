@@ -12,16 +12,20 @@ import (
 // Inbox items (SPEC §2.1, §10.2): review requests, questions and failures.
 // The server opens and closes them; a person only reads or dismisses them.
 
-// noticeFor reports whether the run's issue is reviewed by a person. A bot
-// reviews the sub-issues it made (SPEC §2.2), so their news stays out of the inbox.
-func (m *mutation) noticeFor(run string) (string, bool, error) {
-	var issue, kind string
-	err := m.tx.QueryRowContext(m.ctx, `SELECT i.id, a.kind FROM runs r JOIN issues i ON i.id = r.issue_id
-		JOIN actors a ON a.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&issue, &kind)
+// noticeFor returns the person who reviews the run's issue, or "" when a bot
+// reviews it. A bot reviews the sub-issues it made (SPEC §2.2), so their news
+// stays out of the inbox.
+func (m *mutation) noticeFor(run string) (issue, person string, err error) {
+	var reviewer, kind string
+	err = m.tx.QueryRowContext(m.ctx, `SELECT i.id, a.id, a.kind FROM runs r JOIN issues i ON i.id = r.issue_id
+		JOIN actors a ON a.id = i.reviewer_id WHERE r.id = ?`, run).Scan(&issue, &reviewer, &kind)
 	if err != nil {
-		return "", false, fmt.Errorf("read notice reviewer: %w", err)
+		return "", "", fmt.Errorf("read notice reviewer: %w", err)
 	}
-	return issue, kind == "human", nil
+	if kind != "human" {
+		return issue, "", nil
+	}
+	return issue, reviewer, nil
 }
 
 // openNotice adds an inbox item for a run, or updates the open one of the
@@ -32,7 +36,7 @@ func (m *mutation) openNotice(kind, run, body string, inTerminal, join bool) err
 	if err != nil {
 		return err
 	}
-	if !person {
+	if person == "" {
 		return m.childNews(kind, issue, run, body, inTerminal)
 	}
 	body = strings.TrimSpace(body)
@@ -55,6 +59,8 @@ func (m *mutation) openNotice(kind, run, body string, inTerminal, join bool) err
 		id = generated.String()
 		if err := m.insert("notices", map[string]any{
 			"id": id, "type": kind, "issue_id": issue, "run_id": run, "body": body, "in_terminal": inTerminal, "created_at": m.now,
+			// The reviewer's inbox (SPEC §6.1).
+			"account_id": person,
 		}); err != nil {
 			return err
 		}
@@ -90,17 +96,17 @@ func (m *mutation) notice(action string, args object) error {
 	if len(args) != 0 {
 		return rejected("unexpected notice arguments")
 	}
-	var reviewer string
+	// An inbox item is its account's only (SPEC §13.3), and only its person handles it.
 	var resolved, read sql.NullString
-	err = m.tx.QueryRowContext(m.ctx, `SELECT i.reviewer_id, n.resolved_at, n.read_at FROM notices n JOIN issues i ON i.id = n.issue_id
-		WHERE n.id = ? AND n.deleted_at IS NULL`, id).Scan(&reviewer, &resolved, &read)
+	err = m.tx.QueryRowContext(m.ctx, `SELECT resolved_at, read_at FROM notices WHERE id = ? AND account_id = ? AND deleted_at IS NULL`,
+		id, m.account).Scan(&resolved, &read)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rejected("notice not found")
 	}
 	if err != nil {
 		return fmt.Errorf("read notice: %w", err)
 	}
-	if reviewer != m.actor {
+	if !m.person() {
 		return rejected("only the reviewer can handle a notice")
 	}
 	var values map[string]any

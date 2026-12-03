@@ -113,10 +113,11 @@ func TestSyncAuthentication(t *testing.T) {
 	if err != nil || row.CreatedBy != bot || row.ReviewerID != mutate.SeedActorID {
 		t.Fatalf("mutation did not use bot actor: %+v, %v", row, err)
 	}
-	// The first changes are the seeded orchestrator (migration 00010) and the seed bots' owner (00020).
-	changes := call(http.MethodGet, "/api/sync/changes?since=5", nil, nil, token.Token, http.StatusOK)
+	// The first changes are the seeded orchestrator (migration 00010), the seed bots' owner (00020) and the
+	// settings rows by id (00021). project.create writes the project and its owner row.
+	changes := call(http.MethodGet, "/api/sync/changes?since=7", nil, nil, token.Token, http.StatusOK)
 	var page mtsync.Page
-	if err := json.Unmarshal(changes.Body.Bytes(), &page); err != nil || len(page.Changes) != 3 || page.Changes[2].ActorID == nil || *page.Changes[2].ActorID != bot {
+	if err := json.Unmarshal(changes.Body.Bytes(), &page); err != nil || len(page.Changes) != 4 || page.Changes[3].ActorID == nil || *page.Changes[3].ActorID != bot {
 		t.Fatalf("authenticated change log: %+v, %v", page, err)
 	}
 
@@ -126,7 +127,7 @@ func TestSyncAuthentication(t *testing.T) {
 	defer cancel()
 	headers := make(http.Header)
 	headers.Add("Cookie", cookies[0].Name+"="+cookies[0].Value)
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/sync/ws?since=5", &websocket.DialOptions{HTTPHeader: headers})
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/sync/ws?since=7", &websocket.DialOptions{HTTPHeader: headers})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
@@ -58,7 +60,9 @@ func RegisterSync(router chi.Router, api huma.API, store *mtsync.Store, service 
 		return response, nil
 	}, func(op *huma.Operation) { op.OperationID = "post-mutations" })
 	registerRunEvents(api, store)
-	router.Get("/api/sync/ws", store.ServeWS)
+	router.Get("/api/sync/ws", func(w http.ResponseWriter, r *http.Request) {
+		store.ServeWS(w, r, auth.AccountID(r.Context()))
+	})
 }
 
 type runEventsQuery struct {
@@ -68,7 +72,7 @@ type runEventsQuery struct {
 
 func registerRunEvents(api huma.API, store *mtsync.Store) {
 	huma.Get(api, "/api/runs/{id}/events", func(ctx context.Context, input *runEventsQuery) (*struct{ Body mtsync.RunEventPage }, error) {
-		page, err := store.RunEvents(ctx, input.ID, input.After)
+		page, err := store.RunEvents(ctx, auth.AccountID(ctx), input.ID, input.After)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, huma.Error404NotFound("run not found")
 		}

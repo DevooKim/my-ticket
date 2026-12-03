@@ -2,7 +2,10 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+
+	"my-ticket/server/internal/access"
 )
 
 type RunEvent struct {
@@ -17,10 +20,16 @@ type RunEventPage struct {
 	Events []RunEvent `json:"events"`
 }
 
-func (s *Store) RunEvents(ctx context.Context, id string, after int64) (RunEventPage, error) {
-	var found int
-	if err := s.conn.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id = ? AND deleted_at IS NULL`, id).Scan(&found); err != nil {
-		return RunEventPage{}, fmt.Errorf("look up run: %w", err)
+// RunEvents reads a run's history for the owner of its bot only (SPEC §7.6):
+// it holds paths and output from that person's machine. Any other run is
+// sql.ErrNoRows, like a missing one.
+func (s *Store) RunEvents(ctx context.Context, account, id string, after int64) (RunEventPage, error) {
+	owner, err := access.RunOwner(ctx, s.conn, id)
+	if err != nil {
+		return RunEventPage{}, err
+	}
+	if owner == "" || owner != account {
+		return RunEventPage{}, fmt.Errorf("look up run: %w", sql.ErrNoRows)
 	}
 	events, err := s.runEventPage(ctx, id, after)
 	return RunEventPage{Events: events}, err

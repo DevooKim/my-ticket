@@ -25,7 +25,7 @@ func (h *Hub) registerDirectories(api huma.API) {
 		if auth.ActorID(ctx) == "" || auth.RunID(ctx) != "" {
 			return nil, huma.Error403Forbidden("human login required")
 		}
-		if err := h.requireHuman(ctx); err != nil {
+		if err := h.requireOwner(ctx, input.ID); err != nil {
 			return nil, err
 		}
 		msg, err := h.askRunner(ctx, input.ID, runner.Message{T: runner.TypeDirectories, Body: input.Path})
@@ -44,6 +44,6 @@ func (h *Hub) registerDirectories(api huma.API) {
 		return &directoriesOutput{CacheControl: "no-store", Body: *msg.Directories}, nil
 	}, func(op *huma.Operation) {
 		op.OperationID = "list-runner-directories"
-		op.Errors = []int{400, 401, 403, 423, 502, 503, 504}
+		op.Errors = []int{400, 401, 403, 404, 423, 502, 503, 504}
 	})
 }

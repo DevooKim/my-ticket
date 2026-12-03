@@ -113,8 +113,10 @@ func (sub Subscription) validate() error {
 	return nil
 }
 
-// Save stores a subscription, or refreshes its keys when the endpoint is known.
-func (s *Service) Save(ctx context.Context, sub Subscription) error {
+// Save stores an account's subscription, or refreshes its keys when the
+// account already has the endpoint. A browser signed in to several accounts
+// keeps one row per account (SPEC §6.1).
+func (s *Service) Save(ctx context.Context, account string, sub Subscription) error {
 	if err := sub.validate(); err != nil {
 		return err
 	}
@@ -124,7 +126,7 @@ func (s *Service) Save(ctx context.Context, sub Subscription) error {
 	}
 	err = db.New(s.conn).UpsertPushSubscription(ctx, db.UpsertPushSubscriptionParams{
 		ID: id.String(), Hash: hash(sub.Endpoint), Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth,
-		CreatedAt: time.Now().UTC().Format(db.TimestampLayout),
+		CreatedAt: time.Now().UTC().Format(db.TimestampLayout), AccountID: account,
 	})
 	if err != nil {
 		return fmt.Errorf("save push subscription: %w", err)
@@ -132,7 +134,7 @@ func (s *Service) Save(ctx context.Context, sub Subscription) error {
 	return nil
 }
 
-// IsPerson reports whether an actor is the human. Only the person's devices may
+// IsPerson reports whether an actor is a person. Only a person's devices may
 // subscribe: a bot must not be able to point notifications somewhere else.
 func (s *Service) IsPerson(ctx context.Context, actor string) (bool, error) {
 	var kind string
@@ -148,9 +150,9 @@ func (s *Service) IsPerson(ctx context.Context, actor string) (bool, error) {
 
 // Has reports whether this endpoint is subscribed. The endpoint is a
 // capability URL, so callers send it in a body, never in a URL.
-func (s *Service) Has(ctx context.Context, endpoint string) (bool, error) {
+func (s *Service) Has(ctx context.Context, account, endpoint string) (bool, error) {
 	var one int
-	err := s.conn.QueryRowContext(ctx, `SELECT 1 FROM push_subscriptions WHERE hash = ?`, hash(endpoint)).Scan(&one)
+	err := s.conn.QueryRowContext(ctx, `SELECT 1 FROM push_subscriptions WHERE account_id = ? AND hash = ?`, account, hash(endpoint)).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -160,17 +162,20 @@ func (s *Service) Has(ctx context.Context, endpoint string) (bool, error) {
 	return true, nil
 }
 
-func (s *Service) Remove(ctx context.Context, endpoint string) error {
-	if err := db.New(s.conn).DeletePushSubscription(ctx, hash(endpoint)); err != nil {
+// Remove drops the account's subscription of the endpoint; other accounts on
+// the same browser keep theirs.
+func (s *Service) Remove(ctx context.Context, account, endpoint string) error {
+	if err := db.New(s.conn).DeletePushSubscription(ctx, db.DeletePushSubscriptionParams{AccountID: account, Hash: hash(endpoint)}); err != nil {
 		return fmt.Errorf("delete push subscription: %w", err)
 	}
 	return nil
 }
 
-// KindOn reports whether a notice kind is switched on. Unset means on.
-func (s *Service) KindOn(ctx context.Context, kind string) (bool, error) {
+// KindOn reports whether an account switched a notice kind on. Unset means on.
+func (s *Service) KindOn(ctx context.Context, account, kind string) (bool, error) {
 	var value string
-	err := s.conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ? AND deleted_at IS NULL`, "push_"+kind).Scan(&value)
+	err := s.conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE account_id = ? AND key = ? AND deleted_at IS NULL`,
+		account, "push_"+kind).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
@@ -192,6 +197,9 @@ type Notice struct {
 	RunID   string
 	// Body is the one-line summary; empty falls back to the run's own text.
 	Body string
+	// Account is whose inbox the notice is in; empty means the issue's
+	// reviewer when that is a person.
+	Account string
 }
 
 // Payload is the JSON the service worker receives.
@@ -217,9 +225,10 @@ func kindLabel(kind string) (string, bool) {
 	return "", false
 }
 
-// Notify pushes one notice to every subscribed device. It sends nothing when
-// push is off, the kind is switched off, or a bot reviews the issue (SPEC §11:
-// an orchestrator's sub-issues are not news for the person).
+// Notify pushes one notice to the devices of the account whose inbox it is
+// in (SPEC §11). It sends nothing when push is off, that account switched the
+// kind off, or a bot reviews the issue (an orchestrator's sub-issues are not
+// news for the person).
 func (s *Service) Notify(ctx context.Context, n Notice) error {
 	if !s.Enabled() {
 		return nil
@@ -228,22 +237,27 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 	if !ok {
 		return fmt.Errorf("unknown notice kind %q", n.Kind)
 	}
-	on, err := s.KindOn(ctx, n.Kind)
-	if err != nil || !on {
-		return err
-	}
-	var title, key, reviewer string
+	var title, key, reviewer, reviewerKind string
 	var number sql.NullInt64
-	err = s.conn.QueryRowContext(ctx, `SELECT i.title, i.number, p.key, COALESCE(a.kind, '') FROM issues i
-		JOIN projects p ON p.id = i.project_id LEFT JOIN actors a ON a.id = i.reviewer_id WHERE i.id = ?`, n.IssueID).Scan(&title, &number, &key, &reviewer)
+	err := s.conn.QueryRowContext(ctx, `SELECT i.title, i.number, p.key, i.reviewer_id, COALESCE(a.kind, '') FROM issues i
+		JOIN projects p ON p.id = i.project_id LEFT JOIN actors a ON a.id = i.reviewer_id WHERE i.id = ?`, n.IssueID).
+		Scan(&title, &number, &key, &reviewer, &reviewerKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read notice issue: %w", err)
 	}
-	if reviewer != "human" {
+	if reviewerKind != "human" {
 		return nil
+	}
+	account := n.Account
+	if account == "" {
+		account = reviewer
+	}
+	on, err := s.KindOn(ctx, account, n.Kind)
+	if err != nil || !on {
+		return err
 	}
 	// Same address the app's own links use; an issue without a number is addressed by id.
 	ref := n.IssueID
@@ -265,7 +279,7 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 		body += "\n" + summary
 	}
 	var count int
-	err = s.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE resolved_at IS NULL AND deleted_at IS NULL`).Scan(&count)
+	err = s.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM notices WHERE account_id = ? AND resolved_at IS NULL AND deleted_at IS NULL`, account).Scan(&count)
 	if err != nil {
 		return fmt.Errorf("count open notices: %w", err)
 	}
@@ -273,7 +287,7 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 	if err != nil {
 		return fmt.Errorf("encode push payload: %w", err)
 	}
-	return s.send(ctx, message)
+	return s.send(ctx, account, message)
 }
 
 // runText is the fallback summary: what the run reported, or why it failed.
@@ -303,8 +317,8 @@ func oneLine(text string) string {
 	return text
 }
 
-func (s *Service) send(ctx context.Context, message []byte) error {
-	subs, err := db.New(s.conn).ListPushSubscriptions(ctx)
+func (s *Service) send(ctx context.Context, account string, message []byte) error {
+	subs, err := db.New(s.conn).ListPushSubscriptions(ctx, account)
 	if err != nil {
 		return fmt.Errorf("list push subscriptions: %w", err)
 	}
@@ -345,7 +359,7 @@ func (s *Service) sendOne(ctx context.Context, sub db.PushSubscription, message 
 	switch {
 	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
 		// The browser dropped the subscription; it will never work again.
-		if err := db.New(s.conn).DeletePushSubscription(context.WithoutCancel(ctx), sub.Hash); err != nil {
+		if err := db.New(s.conn).DeleteExpiredPushSubscription(context.WithoutCancel(ctx), sub.Hash); err != nil {
 			slog.Warn("delete expired push subscription failed", "subscription", sub.ID, "error", err)
 		}
 	case response.StatusCode >= 300:

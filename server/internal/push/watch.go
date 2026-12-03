@@ -23,6 +23,7 @@ type noticeRow struct {
 	ReadAt     *string `json:"read_at"`
 	ResolvedAt *string `json:"resolved_at"`
 	DeletedAt  *string `json:"deleted_at"`
+	AccountID  string  `json:"account_id"`
 }
 
 // Watcher sends a push for each notice that opens or changes after it was made.
@@ -89,7 +90,7 @@ func (w *Watcher) pass(ctx context.Context) error {
 				continue
 			}
 			w.seen[row.ID] = row.Body
-			notice := Notice{ID: row.ID, Kind: row.Type, IssueID: row.IssueID, Body: row.Body}
+			notice := Notice{ID: row.ID, Kind: row.Type, IssueID: row.IssueID, Body: row.Body, Account: row.AccountID}
 			if row.RunID != nil {
 				notice.RunID = *row.RunID
 			}

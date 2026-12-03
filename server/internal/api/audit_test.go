@@ -27,7 +27,7 @@ func TestStartingRunRechecksStartRule(t *testing.T) {
 				t.Fatalf("run %+v", run)
 			}
 			runner := id(t)
-			if _, err := conn.ExecContext(t.Context(), `INSERT INTO runners (id, name, tool, ades, version) VALUES (?, 'mac', 'herdr', 'claude', '1')`, runner); err != nil {
+			if _, err := conn.ExecContext(t.Context(), `INSERT INTO runners (id, name, tool, ades, version, owner_id) VALUES (?, 'mac', 'herdr', 'claude', '1', ?)`, runner, mutate.SeedActorID); err != nil {
 				t.Fatal(err)
 			}
 			patchRepo := map[string]any{"id": id(t), "project_id": project, "runner_id": runner, "path": "/repo"}
@@ -104,6 +104,7 @@ func TestV1UpdateIsAllOrNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	router := chi.NewRouter()
+	router.Use(asFirstAccount)
 	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
 	RegisterSync(router, schema, store, mutate.New(store))

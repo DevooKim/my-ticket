@@ -7,6 +7,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
 )
@@ -46,7 +48,7 @@ func v1Wrap(rows []mtsync.Row) []v1Row {
 }
 
 func v1Lookup(ctx context.Context, store *mtsync.Store, kind, value string) (string, error) {
-	id, err := store.LookupID(ctx, kind, value)
+	id, err := store.LookupID(ctx, auth.AccountID(ctx), kind, value)
 	if err != nil {
 		return "", syncError(ctx, err)
 	}
@@ -123,14 +125,14 @@ func v1Blockers(ctx context.Context, store *mtsync.Store, values map[string]any)
 
 func RegisterV1(api huma.API, store *mtsync.Store, service *mutate.Service) {
 	huma.Get(api, "/api/v1/issues", func(ctx context.Context, in *v1List) (*v1Rows, error) {
-		rows, err := store.ListIssues(ctx, mtsync.IssueFilter{Project: in.Project, Status: in.Status, Assignee: in.Assignee, Parent: in.Parent})
+		rows, err := store.ListIssues(ctx, auth.AccountID(ctx), mtsync.IssueFilter{Project: in.Project, Status: in.Status, Assignee: in.Assignee, Parent: in.Parent})
 		if err != nil {
 			return nil, syncError(ctx, err)
 		}
 		return &v1Rows{Body: v1Wrap(rows)}, nil
 	}, func(op *huma.Operation) { op.OperationID = "v1-list-issues" })
 	huma.Get(api, "/api/v1/issues/{key}", func(ctx context.Context, in *v1Key) (*v1Issue, error) {
-		detail, err := store.IssueDetailByKey(ctx, in.Key)
+		detail, err := store.IssueDetailByKey(ctx, auth.AccountID(ctx), in.Key)
 		if errors.Is(err, mtsync.ErrIssueNotFound) {
 			return nil, huma.Error404NotFound("issue not found")
 		}
@@ -164,7 +166,7 @@ func RegisterV1(api huma.API, store *mtsync.Store, service *mutate.Service) {
 		if err = v1Apply(ctx, service, "issue.create", in.Body); err != nil {
 			return nil, err
 		}
-		created, err := store.IssueByID(ctx, id.String())
+		created, err := store.IssueByID(ctx, auth.AccountID(ctx), id.String())
 		if errors.Is(err, mtsync.ErrIssueNotFound) {
 			return nil, huma.Error500InternalServerError("issue not found after creation")
 		}
@@ -197,7 +199,7 @@ func RegisterV1(api huma.API, store *mtsync.Store, service *mutate.Service) {
 				return nil, err
 			}
 		}
-		updated, err := store.IssueByID(ctx, issueID)
+		updated, err := store.IssueByID(ctx, auth.AccountID(ctx), issueID)
 		if errors.Is(err, mtsync.ErrIssueNotFound) {
 			return nil, huma.Error404NotFound("issue no longer exists")
 		}
@@ -223,7 +225,7 @@ func RegisterV1(api huma.API, store *mtsync.Store, service *mutate.Service) {
 		if err = v1Apply(ctx, service, name, values); err != nil {
 			return nil, err
 		}
-		row, err := store.IssueByID(ctx, issueID)
+		row, err := store.IssueByID(ctx, auth.AccountID(ctx), issueID)
 		if err != nil {
 			return nil, syncError(ctx, err)
 		}

@@ -26,6 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	mtsync "my-ticket/server/internal/sync"
@@ -145,14 +146,14 @@ func (f *Files) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	found := true
 	err = f.store.Write(r.Context(), func(tx *sql.Tx) (bool, error) {
-		var one int
-		err := tx.QueryRowContext(r.Context(), "SELECT 1 FROM issues WHERE id = ? AND deleted_at IS NULL", issueID).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			found = false
-			return false, nil
-		}
+		// Only into an issue of the account's projects (SPEC §13.3).
+		_, role, err := access.IssueRole(r.Context(), tx, auth.AccountID(r.Context()), issueID)
 		if err != nil {
 			return false, fmt.Errorf("look up issue: %w", err)
+		}
+		if !role.Sees() {
+			found = false
+			return false, nil
 		}
 		if err := db.New(tx).CreateAttachment(r.Context(), db.CreateAttachmentParams{
 			ID: out.ID, IssueID: issueID, Filename: out.Filename, Mime: out.Mime, Size: out.Size,
@@ -204,6 +205,11 @@ func (f *Files) download(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := db.New(f.conn).GetAttachment(r.Context(), id)
 	if err != nil || row.DeletedAt.Valid || !allowed[row.Mime] {
+		http.NotFound(w, r)
+		return
+	}
+	// A file is served while its issue is in one of the account's projects (SPEC §7.6).
+	if _, role, err := access.IssueRole(r.Context(), f.conn, auth.AccountID(r.Context()), row.IssueID); err != nil || !role.Sees() {
 		http.NotFound(w, r)
 		return
 	}

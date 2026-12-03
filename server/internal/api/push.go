@@ -40,23 +40,26 @@ type pushStatus struct {
 }
 
 // RegisterPush mounts the web push endpoints. Responses never carry the
-// stored endpoint or keys. Only the person reaches them, never a bot's token:
+// stored endpoint or keys. Only a person reaches them, never a bot's token:
 // a bot must not be able to point the person's notifications somewhere else.
+// Each account has its own subscriptions (SPEC §6.1).
 func RegisterPush(api huma.API, service *push.Service) {
 	person := func(ctx context.Context) error {
 		forbidden := huma.Error403Forbidden("only the person can manage push")
 		if auth.RunID(ctx) != "" {
 			return forbidden
 		}
-		// Requests that carry no actor never passed the auth middleware (tests, the schema dump).
-		if actor := auth.ActorID(ctx); actor != "" && service != nil {
-			human, err := service.IsPerson(ctx, actor)
-			if err != nil {
-				return syncError(ctx, err)
-			}
-			if !human {
-				return forbidden
-			}
+		// The schema dump builds these routes with no service.
+		if service == nil {
+			return nil
+		}
+		actor := auth.ActorID(ctx)
+		human, err := service.IsPerson(ctx, actor)
+		if err != nil {
+			return syncError(ctx, err)
+		}
+		if !human || actor != auth.AccountID(ctx) {
+			return forbidden
 		}
 		return nil
 	}
@@ -85,7 +88,7 @@ func RegisterPush(api huma.API, service *push.Service) {
 		if err := enabled(); err != nil {
 			return nil, err
 		}
-		err := service.Save(ctx, push.Subscription{Endpoint: in.Body.Endpoint, P256dh: in.Body.P256dh, Auth: in.Body.Auth})
+		err := service.Save(ctx, auth.AccountID(ctx), push.Subscription{Endpoint: in.Body.Endpoint, P256dh: in.Body.P256dh, Auth: in.Body.Auth})
 		if errors.Is(err, push.ErrInvalid) {
 			return nil, huma.Error400BadRequest("invalid push subscription")
 		}
@@ -102,7 +105,7 @@ func RegisterPush(api huma.API, service *push.Service) {
 		if err := person(ctx); err != nil {
 			return nil, err
 		}
-		if err := service.Remove(ctx, in.Body.Endpoint); err != nil {
+		if err := service.Remove(ctx, auth.AccountID(ctx), in.Body.Endpoint); err != nil {
 			return nil, syncError(ctx, err)
 		}
 		return nil, nil
@@ -115,7 +118,7 @@ func RegisterPush(api huma.API, service *push.Service) {
 		if err := person(ctx); err != nil {
 			return nil, err
 		}
-		found, err := service.Has(ctx, in.Body.Endpoint)
+		found, err := service.Has(ctx, auth.AccountID(ctx), in.Body.Endpoint)
 		if err != nil {
 			return nil, syncError(ctx, err)
 		}

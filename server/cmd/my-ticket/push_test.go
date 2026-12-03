@@ -58,7 +58,7 @@ func TestPushReachesTheDeviceForInboxNotices(t *testing.T) {
 	pusher := push.New(f.conn, push.Config{Public: public, Private: private, Subject: "https://example.invalid/contact"}, nil)
 	device := pushtest.NewDevice(t)
 	service := pushtest.NewService(t, device, http.StatusCreated)
-	if err := pusher.Save(t.Context(), device.Subscription(service.Endpoint())); err != nil {
+	if err := pusher.Save(t.Context(), "01938240-6c00-7000-8000-000000000001", device.Subscription(service.Endpoint())); err != nil {
 		t.Fatal(err)
 	}
 	watcher, err := pusher.Watch(t.Context(), f.store)

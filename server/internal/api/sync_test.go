@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/db"
 	"my-ticket/server/internal/mutate"
 	mtsync "my-ticket/server/internal/sync"
@@ -31,6 +32,7 @@ func syncFixture(t testing.TB) (*sql.DB, *chi.Mux) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	router := chi.NewRouter()
+	router.Use(asFirstAccount)
 	store := mtsync.New(conn)
 	RegisterSync(router, Register(router, testBuild), store, mutate.New(store))
 	return conn, router
@@ -155,7 +157,7 @@ func TestConcurrentMutationReplay(t *testing.T) {
 	for range cap(responses) {
 		go func() {
 			<-start
-			result, err := service.Apply(t.Context(), req)
+			result, err := service.Apply(auth.WithIdentity(t.Context(), mutate.SeedActorID, mutate.SeedActorID), req)
 			responses <- response{result, err}
 		}()
 	}
@@ -176,7 +178,7 @@ func TestSyncEntityLifecycle(t *testing.T) {
 	conn, router := syncFixture(t)
 	project, issue, _ := setupIssue(t, router)
 	label, link, comment, runner, repo := id(t), id(t), id(t), id(t), id(t)
-	if _, err := conn.ExecContext(t.Context(), `INSERT INTO runners (id, name, tool, ades, version) VALUES (?, 'Fake runner', 'herdr', '[]', 'test')`, runner); err != nil {
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO runners (id, name, tool, ades, version, owner_id) VALUES (?, 'Fake runner', 'herdr', '[]', 'test', ?)`, runner, mutate.SeedActorID); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -189,7 +191,7 @@ func TestSyncEntityLifecycle(t *testing.T) {
 		{"project.unarchive", map[string]any{"id": project}, "projects", "put"},
 		{"project.repo.set", map[string]any{"id": repo, "project_id": project, "runner_id": runner, "path": "/fake/repo"}, "project_repos", "put"},
 		{"project.repo.remove", map[string]any{"id": repo}, "project_repos", "delete"},
-		{"label.create", map[string]any{"id": label, "name": "Fake", "color": "blue"}, "labels", "put"},
+		{"label.create", map[string]any{"id": label, "project_id": project, "name": "Fake", "color": "blue"}, "labels", "put"},
 		{"label.update", map[string]any{"id": label, "patch": map[string]any{"color": "red"}}, "labels", "put"},
 		{"label.attach", map[string]any{"id": link, "issue_id": issue, "label_id": label}, "issue_labels", "put"},
 		{"label.detach", map[string]any{"id": link}, "issue_labels", "delete"},
@@ -228,7 +230,7 @@ func TestSyncEntityLifecycle(t *testing.T) {
 	}
 	var snapshot mtsync.Snapshot
 	jsonCall(t, router, http.MethodGet, "/api/sync/bootstrap", nil, &snapshot)
-	if len(snapshot.Rows) != 15 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
+	if len(snapshot.Rows) != 16 || len(snapshot.Rows["comments"]) != 1 || len(snapshot.Rows["issues"]) != 1 || len(snapshot.Rows["actors"]) != 3 || snapshot.Rows["runs"] == nil {
 		t.Fatalf("bad bootstrap table set: %v", snapshot.Rows)
 	}
 }
@@ -237,9 +239,13 @@ func TestWebSocketCatchupAndLive(t *testing.T) {
 	conn, router := syncFixture(t)
 	store := mtsync.New(conn)
 	_, _, base := setupIssue(t, router)
+	var setting string
+	if err := conn.QueryRowContext(t.Context(), `SELECT id FROM settings WHERE key = 'max_running'`).Scan(&setting); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Write(t.Context(), func(tx *sql.Tx) (bool, error) {
 		for range mtsync.PageSize + 1 {
-			if _, err := mtsync.Record(t.Context(), tx, "settings", "max_running", "put", "", ""); err != nil {
+			if _, err := mtsync.Record(t.Context(), tx, "settings", setting, "put", "", ""); err != nil {
 				return false, err
 			}
 		}
@@ -262,7 +268,7 @@ func TestWebSocketCatchupAndLive(t *testing.T) {
 			Type string `json:"t"`
 			mtsync.Change
 		}
-		if err := wsjson.Read(ctx, ws, &message); err != nil || message.Type != "change" || message.Seq != seq || message.Entity != "settings" || message.ID != "max_running" {
+		if err := wsjson.Read(ctx, ws, &message); err != nil || message.Type != "change" || message.Seq != seq || message.Entity != "settings" || message.ID != setting {
 			t.Fatalf("WebSocket seq %d: %+v, %v", seq, message, err)
 		}
 	}

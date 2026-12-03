@@ -48,9 +48,9 @@ func (h *Hub) terminalInput(ctx context.Context, input *terminalInputRequest) (*
 	var run, terminal, runnerID, prior, person string
 	err := h.conn.QueryRowContext(ctx, `SELECT r.id, r.terminal, r.runner_id, COALESCE(n.body, ''), a.name
 		FROM notices n JOIN runs r ON r.id = n.run_id JOIN actors a ON a.id = ?
-		WHERE n.id = ? AND n.type = 'question' AND n.in_terminal AND n.resolved_at IS NULL AND n.deleted_at IS NULL
+		WHERE n.id = ? AND n.account_id = ? AND n.type = 'question' AND n.in_terminal AND n.resolved_at IS NULL AND n.deleted_at IS NULL
 		AND r.state = 'waiting' AND r.deleted_at IS NULL AND r.runner_id IS NOT NULL AND COALESCE(r.terminal, '') <> ''`,
-		auth.ActorID(ctx), input.ID).Scan(&run, &terminal, &runnerID, &prior, &person)
+		auth.ActorID(ctx), input.ID, auth.AccountID(ctx)).Scan(&run, &terminal, &runnerID, &prior, &person)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, huma.Error409Conflict("run is not waiting on a terminal dialog")
 	}

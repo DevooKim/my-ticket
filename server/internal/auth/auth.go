@@ -42,6 +42,12 @@ func RunID(ctx context.Context) string { id, _ := ctx.Value(runKey{}).(string); 
 // RunnerID returns the runner authenticated on a /api/runner/ route.
 func RunnerID(ctx context.Context) string { id, _ := ctx.Value(runnerKey{}).(string); return id }
 
+// WithIdentity marks ctx as a request by actor for account, as the
+// middleware does. Routers built without the middleware (tests) use it.
+func WithIdentity(ctx context.Context, actor, account string) context.Context {
+	return context.WithValue(context.WithValue(ctx, contextKey{}, actor), accountKey{}, account)
+}
+
 // RunnerPath reports routes that accept only runner tokens.
 func RunnerPath(path string) bool {
 	return strings.HasPrefix(path, "/api/runner/") || path == "/api/runner"

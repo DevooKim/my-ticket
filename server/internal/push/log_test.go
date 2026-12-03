@@ -28,7 +28,7 @@ func TestFailedSendKeepsEndpointOutOfLog(t *testing.T) {
 	f := newFixture(t)
 	f.service = push.New(f.conn, f.cfg, &http.Client{Transport: failingTransport{}})
 	const endpoint = "https://push.example.invalid/send/secret-capability-path"
-	if err := f.service.Save(t.Context(), pushtest.NewDevice(t).Subscription(endpoint)); err != nil {
+	if err := f.service.Save(t.Context(), "01938240-6c00-7000-8000-000000000001", pushtest.NewDevice(t).Subscription(endpoint)); err != nil {
 		t.Fatal(err)
 	}
 	issue := f.issue("목록 이미지 늦게 뜸", "")

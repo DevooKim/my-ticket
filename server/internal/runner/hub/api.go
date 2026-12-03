@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/auth"
 	"my-ticket/server/internal/mutate"
 )
@@ -69,7 +70,7 @@ func Register(router chi.Router, api huma.API, h *Hub) {
 		if name == "" {
 			return nil, huma.Error400BadRequest("name is required")
 		}
-		if err := h.service.CreateRunner(ctx, id.String(), name, accountOrHuman(ctx), h.hash(token)); err != nil {
+		if err := h.service.CreateRunner(ctx, id.String(), name, auth.AccountID(ctx), h.hash(token)); err != nil {
 			return nil, h.fault(ctx, err)
 		}
 		out := &createdRunner{Status: 201}
@@ -81,7 +82,7 @@ func Register(router chi.Router, api huma.API, h *Hub) {
 		op.Errors = []int{400, 403}
 	})
 	huma.Delete(api, "/api/runners/{id}", func(ctx context.Context, input *runnerIDInput) (*struct{}, error) {
-		if err := h.requireHuman(ctx); err != nil {
+		if err := h.requireOwner(ctx, input.ID); err != nil {
 			return nil, err
 		}
 		err := h.service.DeleteRunner(ctx, input.ID)
@@ -130,29 +131,32 @@ func Register(router chi.Router, api huma.API, h *Hub) {
 	})
 }
 
+// requireHuman lets only a person, with a session or the person's own token,
+// manage runners (SPEC §13.2). Bots and run tokens never do.
 func (h *Hub) requireHuman(ctx context.Context) error {
+	actor := auth.ActorID(ctx)
 	var kind string
-	err := h.conn.QueryRowContext(ctx, `SELECT kind FROM actors WHERE id = ? AND deleted_at IS NULL`, actorOrHuman(ctx)).Scan(&kind)
-	if err != nil || kind != "human" {
+	err := h.conn.QueryRowContext(ctx, `SELECT kind FROM actors WHERE id = ? AND deleted_at IS NULL`, actor).Scan(&kind)
+	if err != nil || kind != "human" || auth.RunID(ctx) != "" || !access.IsPerson(actor, auth.AccountID(ctx)) {
 		return huma.Error403Forbidden("only the human can manage runners")
 	}
 	return nil
 }
 
-// accountOrHuman is the account that owns what the request makes.
-func accountOrHuman(ctx context.Context) string {
-	if id := auth.AccountID(ctx); id != "" {
-		return id
+// requireOwner is requireHuman for one runner of the account's. Another
+// account's runner is "not found", like one that does not exist.
+func (h *Hub) requireOwner(ctx context.Context, runner string) error {
+	if err := h.requireHuman(ctx); err != nil {
+		return err
 	}
-	return mutate.SeedActorID
-}
-
-// actorOrHuman mirrors mutate's fallback for routers built without auth in tests.
-func actorOrHuman(ctx context.Context) string {
-	if id := auth.ActorID(ctx); id != "" {
-		return id
+	mine, err := access.OwnsRunner(ctx, h.conn, auth.AccountID(ctx), runner)
+	if err != nil {
+		return h.fault(ctx, err)
 	}
-	return mutate.SeedActorID
+	if !mine {
+		return huma.Error404NotFound("runner not found")
+	}
+	return nil
 }
 
 func (h *Hub) fault(ctx context.Context, err error) error {

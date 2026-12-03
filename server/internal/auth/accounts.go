@@ -68,9 +68,7 @@ func (x *Accounts) me(ctx context.Context, id string) (me, error) {
 		return me{}, fmt.Errorf("read account: %w", err)
 	}
 	out := me{account: acc}
-	// Notices get their receiving account with the owners (MY-83); until then
-	// every open notice is the first account's.
-	if err := x.a.db.QueryRowContext(ctx, `SELECT count(*) FROM notices WHERE resolved_at IS NULL AND deleted_at IS NULL`).Scan(&out.Inbox); err != nil {
+	if err := x.a.db.QueryRowContext(ctx, `SELECT count(*) FROM notices WHERE account_id = ? AND resolved_at IS NULL AND deleted_at IS NULL`, id).Scan(&out.Inbox); err != nil {
 		return me{}, fmt.Errorf("count inbox: %w", err)
 	}
 	return out, nil
@@ -593,8 +591,8 @@ func (x *Accounts) Join(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusCreated, out)
 }
 
-// createAccount writes the person, the account and its two seed bots, and
-// marks the invite used, in one transaction (SPEC §6.3). The bots wait
+// createAccount writes the person, the account, its two seed bots and its
+// max_running, and marks the invite used, in one transaction (SPEC §6.3). The bots wait
 // without a runner until the account registers its first one.
 func (x *Accounts) createAccount(ctx context.Context, tx *sql.Tx, id, login, name, hash, invite string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO actors (id, kind, name, login) VALUES (?, 'human', ?, ?)`, id, name, login); err != nil {
@@ -626,6 +624,16 @@ func (x *Accounts) createAccount(ctx context.Context, tx *sql.Tx, id, login, nam
 				return err
 			}
 		}
+	}
+	setting, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate setting ID: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO settings (id, account_id, key, value) VALUES (?, ?, 'max_running', '2')`, setting.String(), id); err != nil {
+		return fmt.Errorf("create settings: %w", err)
+	}
+	if _, err := mtsync.Record(ctx, tx, "settings", setting.String(), "put", "", id); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE account_links SET used_at = ?, account_id = ? WHERE id = ?`, x.a.stamp(x.a.now()), id, invite); err != nil {
 		return fmt.Errorf("use invite: %w", err)

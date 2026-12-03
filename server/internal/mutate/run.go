@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"my-ticket/server/internal/access"
 	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/db"
 )
@@ -90,7 +91,11 @@ func (m *mutation) changeRunState(id, state string) error {
 		return rejected("invalid run state transition")
 	}
 	if active(state) && !active(run.State) && !m.skipSlots {
-		free, err := m.slots()
+		account, err := m.runAccount(id)
+		if err != nil {
+			return err
+		}
+		free, err := m.slots(account)
 		if err != nil {
 			return err
 		}
@@ -225,16 +230,33 @@ func (m *mutation) run(action string, args object) error {
 	if err != nil {
 		return err
 	}
+	project, err := m.seeRun(id)
+	if err != nil {
+		return err
+	}
 	switch action {
 	case "cancel":
 		if len(args) != 0 {
 			return rejected("unexpected cancel arguments")
 		}
-		if m.actor != SeedActorID {
-			run, err := m.getRun(id)
+		run, err := m.getRun(id)
+		if err != nil {
+			return err
+		}
+		if m.person() {
+			// The bot's owner, or the project's owner (SPEC §13.3).
+			owner, err := access.RunOwner(m.ctx, m.tx, id)
 			if err != nil {
 				return err
 			}
+			role, err := m.projectRole(project)
+			if err != nil {
+				return err
+			}
+			if owner != m.account && !role.Owns() {
+				return rejected("only the bot's owner can cancel a run")
+			}
+		} else {
 			issue, err := m.q.GetIssue(m.ctx, run.IssueID)
 			if err != nil {
 				return fmt.Errorf("read issue reviewer: %w", err)

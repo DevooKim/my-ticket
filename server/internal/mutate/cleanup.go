@@ -51,7 +51,7 @@ func (s *Service) TerminalRemoved(ctx context.Context, runner, run string) error
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		if !terminal(current.State) {
 			return rejected("run has not ended")
@@ -112,7 +112,7 @@ func (s *Service) LeftoverCleaned(ctx context.Context, runner, run, body string)
 			return err
 		}
 		if current.RunnerID.String != runner {
-			return rejected("run belongs to another runner")
+			return rejected("run not found")
 		}
 		result, err := m.tx.ExecContext(m.ctx, `DELETE FROM run_leftovers WHERE run_id = ?`, run)
 		if err != nil {

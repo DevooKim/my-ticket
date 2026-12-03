@@ -37,6 +37,12 @@ func (m *mutation) relation(action string, args object) error {
 			return fmt.Errorf("read relation: %w", err)
 		}
 		target, kind = relation.OtherID, relation.Type
+		// Both ends must be in the account's view (SPEC §13.3).
+		for _, issue := range []string{relation.IssueID, relation.OtherID} {
+			if _, _, err := m.seeIssue(issue); err != nil {
+				return rejected("relation not found")
+			}
+		}
 		if err := m.delete("relations", id, args); err != nil {
 			return err
 		}
@@ -58,7 +64,7 @@ func (m *mutation) addRelation(id, source, target, kind string) error {
 		return rejected("an issue cannot be related to itself")
 	}
 	for _, issue := range []string{source, target} {
-		if err := m.live("issues", issue); err != nil {
+		if _, _, err := m.seeIssue(issue); err != nil {
 			return err
 		}
 	}
