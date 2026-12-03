@@ -204,6 +204,50 @@ func (a *Adapter) Deliver(ctx context.Context, terminal, text string) error {
 	return err
 }
 
+// SendInput is the human-only counterpart to Deliver. hc has no blocked-only
+// send option, so check the live terminal and its run label just before typing.
+func (a *Adapter) SendInput(ctx context.Context, run, terminal string, input adapter.TerminalInput) (string, error) {
+	if !input.Valid() {
+		return "", errors.New("invalid terminal input")
+	}
+	var info terminalInfo
+	out, err := a.call(ctx, "get", "--json", "--", terminal)
+	if err != nil {
+		return "", err
+	}
+	if json.Unmarshal(out, &info) != nil || info.Address != terminal || info.Labels["run"] != run ||
+		info.State != "live" || info.Status == nil || info.Status.State != "blocked" {
+		return "", errors.New("terminal is not blocked for this run")
+	}
+	before := a.screen(ctx, terminal)
+	if input.Key == "text" {
+		_, err = a.call(ctx, "send", "--json", "--force", "--", terminal, input.Text)
+	} else {
+		_, err = a.call(ctx, "keys", "--json", "--", terminal, input.Key)
+	}
+	if err != nil {
+		return "", err
+	}
+	// The PTY can acknowledge a key before the program redraws the dialog.
+	for i := range 6 {
+		if screen := a.screen(ctx, terminal); screen != "" && (screen != before || i == 5) {
+			return joinedDialog(info.Status.Msg, screen), nil
+		}
+		if i < 5 {
+			select {
+			case <-ctx.Done():
+				return "", nil
+			case <-time.After(40 * time.Millisecond):
+			}
+		}
+	}
+	return "", nil
+}
+
+func joinedDialog(message, screen string) string {
+	return join(orDefault(message, "터미널에서 확인 필요"), screen)
+}
+
 // Cancel stops the agent's turn, then ends the terminal. The finished
 // terminal stays so its screen can still be read.
 func (a *Adapter) Cancel(ctx context.Context, terminal string) error {
@@ -301,9 +345,10 @@ type status struct {
 }
 
 type terminalInfo struct {
-	Address string  `json:"address"`
-	State   string  `json:"state"`
-	Status  *status `json:"status"`
+	Address string            `json:"address"`
+	State   string            `json:"state"`
+	Status  *status           `json:"status"`
+	Labels  map[string]string `json:"labels"`
 }
 
 type watcher struct {
@@ -427,7 +472,7 @@ func (w *watcher) status(ctx context.Context, s *status) {
 			return
 		}
 	case adapter.Blocked:
-		event.Detail = join(orDefault(s.Msg, "터미널에서 확인 필요"), w.a.screen(ctx, w.terminal))
+		event.Detail = joinedDialog(s.Msg, w.a.screen(ctx, w.terminal))
 	case adapter.Failed:
 		reason := "ADE 오류"
 		if s.Msg != "" {

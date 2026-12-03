@@ -211,6 +211,39 @@ const (
 	snapshotEmpty    = `{"channel":null,"seq":1,"terminals":[]}`
 )
 
+func TestSendInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, label string
+		input              adapter.TerminalInput
+		want               []string
+	}{
+		{"down", "blocked", job.Run, adapter.TerminalInput{Key: "down"}, []string{"keys", "--json", "--", "t7", "down"}},
+		{"text as one argument", "blocked", job.Run, adapter.TerminalInput{Key: "text", Text: "--example 문장"}, []string{"send", "--json", "--force", "--", "t7", "--example 문장"}},
+		{"working", "working", job.Run, adapter.TerminalInput{Key: "enter"}, nil},
+		{"wrong run", "blocked", "other", adapter.TerminalInput{Key: "enter"}, nil},
+		{"not allowlisted", "blocked", job.Run, adapter.TerminalInput{Key: "ctrl+c"}, nil},
+		{"not plain text", "blocked", job.Run, adapter.TerminalInput{Key: "text", Text: "no\nyes"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, a := newFake(t)
+			f.set("get.out", fmt.Sprintf(`{"address":"t7","state":"live","labels":{"run":%q},"status":{"state":%q}}`, tc.label, tc.state))
+			f.set("read.1.out", "> No\n  Yes\n")
+			f.set("read.2.out", "> No\n  Yes\n")
+			f.set("read.out", "  No\n> Yes\n")
+			body, err := a.SendInput(t.Context(), job.Run, "t7", tc.input)
+			if tc.want == nil {
+				if err == nil || slices.Contains(f.commands(), "keys") || slices.Contains(f.commands(), "send") {
+					t.Fatalf("must not type: %v; calls %v", err, f.calls())
+				}
+				return
+			}
+			if err != nil || !strings.HasSuffix(body, "\n  No\n> Yes") || !slices.ContainsFunc(f.calls(), func(call []string) bool { return slices.Equal(call, tc.want) }) {
+				t.Fatalf("body %q, error %v, calls %v", body, err, f.calls())
+			}
+		})
+	}
+}
+
 func statusLine(state, msg string) string {
 	return `{"jsonrpc":"2.0","method":"event","params":{"data":{"records":{},"reported":true,"status":{"app":"claude-code","kind":"permission","msg":"` + msg + `","state":"` + state + `"}},"seq":2,"terminal":"t42","type":"status"}}`
 }

@@ -45,10 +45,11 @@ type Hub struct {
 	RetryLimit int
 	Log        *slog.Logger
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	remotes  map[string]remoteQuery
-	kick     chan struct{}
+	mu             sync.Mutex
+	sessions       map[string]*session
+	remotes        map[string]remoteQuery
+	terminalInputs map[string]*terminalInputQuery
+	kick           chan struct{}
 }
 
 // New builds a hub that shares the API's store, so commits wake it.
@@ -56,7 +57,8 @@ func New(conn *sql.DB, store *mtsync.Store, hash func(string) []byte) *Hub {
 	return &Hub{
 		conn: conn, store: store, service: mutate.New(store), hash: hash,
 		Timeout: 90 * time.Second, SeenEvery: 45 * time.Second, RetryAfter: 30 * time.Second, RetryLimit: 5, Log: slog.Default(),
-		sessions: map[string]*session{}, remotes: map[string]remoteQuery{}, kick: make(chan struct{}, 1),
+		sessions: map[string]*session{}, remotes: map[string]remoteQuery{},
+		terminalInputs: map[string]*terminalInputQuery{}, kick: make(chan struct{}, 1),
 	}
 }
 
@@ -637,6 +639,9 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	case runner.TypeRemote, runner.TypeDirectories:
 		h.answerRemote(s, msg)
+		return nil
+	case runner.TypeTerminalInput:
+		h.answerTerminalInput(ctx, s, msg)
 		return nil
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)

@@ -16,6 +16,7 @@ type terminal struct {
 	alive     bool
 	removed   bool
 	delivered []string
+	last      adapter.EventKind
 	events    chan adapter.Event
 	done      chan struct{}
 }
@@ -83,6 +84,19 @@ func (a *Adapter) Deliver(_ context.Context, address, text string) error {
 	}
 	t.delivered = append(t.delivered, text)
 	return nil
+}
+
+func (a *Adapter) SendInput(_ context.Context, run, address string, input adapter.TerminalInput) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, err := a.get(address)
+	if err != nil {
+		return "", err
+	}
+	if !t.alive || t.job.Run != run || t.last != adapter.Blocked || !input.Valid() {
+		return "", errors.New("cannot type into terminal")
+	}
+	return "터미널에서 확인 필요\n\n> " + input.Key, nil
 }
 
 func (a *Adapter) Adopt(_ context.Context, address, run string) error {
@@ -172,6 +186,7 @@ func (a *Adapter) Emit(address string, event adapter.Event) {
 	t, ok := a.terminals[address]
 	a.mu.Unlock()
 	if ok {
+		t.last = event.Kind
 		t.events <- event
 	}
 }

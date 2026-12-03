@@ -2,7 +2,31 @@
 // Each tool gets its own subpackage with the same shape.
 package adapter
 
-import "context"
+import (
+	"context"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const TerminalTextLimit = 200
+
+// TerminalInput allows one named key or a short line of printable text.
+type TerminalInput struct {
+	Key  string `json:"key" enum:"up,down,enter,esc,text"`
+	Text string `json:"text,omitempty" maxLength:"200"`
+}
+
+func (in TerminalInput) Valid() bool {
+	switch in.Key {
+	case "up", "down", "enter", "esc":
+		return in.Text == ""
+	case "text":
+		return strings.TrimSpace(in.Text) != "" && utf8.ValidString(in.Text) &&
+			utf8.RuneCountInString(in.Text) <= TerminalTextLimit && strings.IndexFunc(in.Text, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+	}
+	return false
+}
 
 // Job is one agent session to start in a prepared worktree.
 type Job struct {
@@ -41,6 +65,9 @@ type Adapter interface {
 	Start(ctx context.Context, job Job) (string, error)
 	// Deliver types text into a live terminal.
 	Deliver(ctx context.Context, terminal, text string) error
+	// SendInput only types into a blocked terminal owned by run. After delivery
+	// it returns the refreshed dialog if readable, or an empty string.
+	SendInput(ctx context.Context, run, terminal string, input TerminalInput) (string, error)
 	// Cancel stops the agent and closes its terminal.
 	Cancel(ctx context.Context, terminal string) error
 	// Adopt hands a live terminal to another run of the same issue (a

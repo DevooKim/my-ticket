@@ -23,6 +23,10 @@ import (
 type contextKey struct{}
 type runnerKey struct{}
 type runKey struct{}
+type sessionKey struct{}
+
+// HasSession reports whether the actor authenticated with a human login cookie.
+func HasSession(ctx context.Context) bool { ok, _ := ctx.Value(sessionKey{}).(bool); return ok }
 
 // ActorID returns the authenticated actor, or an empty string when unauthenticated.
 func ActorID(ctx context.Context) string { id, _ := ctx.Value(contextKey{}).(string); return id }
@@ -240,6 +244,7 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		var id string
 		var run sql.NullString
+		var session bool
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			hash := a.hash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			_ = a.db.QueryRowContext(r.Context(), tokenQuery, hash).Scan(&id, &run)
@@ -263,6 +268,7 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			var expires string
 			_ = a.db.QueryRowContext(r.Context(), `SELECT a.id, s.expires_at FROM sessions s JOIN actors a ON a.kind='human' AND a.deleted_at IS NULL WHERE s.hash=? AND s.deleted_at IS NULL AND s.expires_at > ? LIMIT 1`, hash, now.UTC().Format(sessionTimeFormat)).Scan(&id, &expires)
 			if id != "" {
+				session = true
 				a.extendSession(r.Context(), hash, expires, now)
 			}
 			if stream {
@@ -292,6 +298,9 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), contextKey{}, id)
+		if session {
+			ctx = context.WithValue(ctx, sessionKey{}, true)
+		}
 		if run.Valid {
 			ctx = context.WithValue(ctx, runKey{}, run.String)
 		}

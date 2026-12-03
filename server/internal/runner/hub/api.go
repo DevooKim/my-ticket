@@ -51,6 +51,7 @@ func Register(router chi.Router, api huma.API, h *Hub) {
 	router.Get("/api/runner/ws", h.ServeWS)
 	h.registerOrigin(api)
 	h.registerDirectories(api)
+	h.registerTerminalInput(api)
 	huma.Post(api, "/api/runners", func(ctx context.Context, input *createRunnerInput) (*createdRunner, error) {
 		if err := h.requireHuman(ctx); err != nil {
 			return nil, err

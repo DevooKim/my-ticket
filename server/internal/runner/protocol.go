@@ -5,6 +5,7 @@ package runner
 import (
 	"regexp"
 
+	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/brief"
 )
 
@@ -56,6 +57,8 @@ const (
 	TypeRemote = "remote"
 	// TypeDirectories asks for folders at Body (empty means home).
 	TypeDirectories = "directories"
+	// TypeTerminalInput sends one human input and returns its result (Body or Error).
+	TypeTerminalInput = "terminal_input"
 )
 
 // EventApproval marks an error about an approval the terminal refused.
@@ -83,6 +86,9 @@ type Message struct {
 	// ID pairs a runner query with its answer.
 	ID          string            `json:"id,omitempty"`
 	Directories *DirectoryListing `json:"directories,omitempty"`
+	// Input and Deadline (Unix milliseconds) are set on a terminal input request.
+	Input    *adapter.TerminalInput `json:"input,omitempty"`
+	Deadline int64                  `json:"deadline,omitempty"`
 	// PR is set on a pr report.
 	PR *PullRequest `json:"pr,omitempty"`
 	// PRs is the list of a watch_prs message.

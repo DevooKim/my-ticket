@@ -271,6 +271,8 @@ func (s *session) handle(msg Message) {
 		s.cancel(msg.Run)
 	case TypeDeliver:
 		s.deliver(msg.Run, msg.Body, msg.Event)
+	case TypeTerminalInput:
+		s.sendInput(msg)
 	case TypeFinish:
 		if !validJob(msg.Job) {
 			s.r.Log.Warn("ignore invalid finish")
@@ -568,6 +570,26 @@ func (s *session) deliver(run, body, event string) {
 		s.report(Message{T: TypeDelivered, Run: run, Event: event})
 		s.inputMu.Unlock()
 	}
+}
+
+func (s *session) sendInput(msg Message) {
+	deadline := time.UnixMilli(msg.Deadline)
+	if limit := time.Now().Add(8 * time.Second); deadline.After(limit) {
+		deadline = limit
+	}
+	ctx, cancel := context.WithDeadline(s.ctx, deadline)
+	defer cancel()
+	reply := Message{T: TypeTerminalInput, ID: msg.ID, Run: msg.Run}
+	file, err := s.r.State.Load(msg.Run)
+	if ctx.Err() != nil || err != nil || file.Ended || file.Terminal == "" || file.Terminal != msg.Terminal || msg.Input == nil || !msg.Input.Valid() {
+		reply.Error = "terminal input unavailable"
+	} else {
+		reply.Body, err = s.r.Adapter.SendInput(ctx, msg.Run, file.Terminal, *msg.Input)
+		if err != nil {
+			reply.Error = "terminal refused input"
+		}
+	}
+	s.report(reply)
 }
 
 // inputSeen counts the news and answers delivered to a run's terminal.
