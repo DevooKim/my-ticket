@@ -92,15 +92,30 @@ pub fn is_bot(rows: &Rows, actor_id: &str) -> bool {
         .is_some_and(|a| text(a, "kind") == "bot")
 }
 
+/// An actor's name. Another member's bot goes by "sonnet · 민지" (SPEC §10.2):
+/// only my own bots have a `bots` row, so a bot without one is someone else's.
 pub fn actor_name(rows: &Rows, actor_id: &str) -> String {
-    rows.get("actors", actor_id)
-        .map(|a| text(a, "name").to_string())
-        .unwrap_or_default()
+    let Some(actor) = rows.get("actors", actor_id) else {
+        return String::new();
+    };
+    let name = text(actor, "name").to_string();
+    if text(actor, "kind") != "bot" || rows.get("bots", actor_id).is_some() {
+        return name;
+    }
+    match rows.get("actors", text(actor, "owner_id")) {
+        Some(owner) => format!("{name} · {}", text(owner, "name")),
+        None => name,
+    }
 }
 
 /// Live actors for the assignee picker: people first, then bots, by name.
+/// Another member's bot is not offered (SPEC §13.3): only mine have a `bots` row.
 pub fn actors(rows: &Rows) -> Vec<Value> {
-    let mut list: Vec<Value> = rows.live("actors").cloned().collect();
+    let mut list: Vec<Value> = rows
+        .live("actors")
+        .filter(|a| text(a, "kind") != "bot" || rows.live_get("bots", text(a, "id")).is_some())
+        .cloned()
+        .collect();
     list.sort_by(|a, b| {
         (text(a, "kind") != "human", text(a, "name"))
             .cmp(&(text(b, "kind") != "human", text(b, "name")))
@@ -445,6 +460,8 @@ pub fn describe_activity(rows: &Rows, activity: &Value) -> String {
             "",
         ),
         "title" => change("제목을", &|v| v.unwrap_or("").to_string(), "\""),
+        // Who changed what the bot reads, not the text (SPEC §8.7).
+        "description" => "설명을 고침".into(),
         "child_approve" => format!("하위 이슈 {} 승인", child_key(rows, to)),
         "child_rework" => match from.filter(|f| !f.is_empty()) {
             Some(note) => format!("하위 이슈 {} 수정 요청: {note}", child_key(rows, to)),
@@ -791,6 +808,41 @@ mod tests {
         assert_eq!(
             labels(&snapshot),
             ["나", "claude-opus · mac", "server-opus · home"]
+        );
+    }
+
+    #[test]
+    fn another_members_bot_reads_bot_and_owner_and_its_reduced_run_draws() {
+        // A member's view (SPEC §7.6): their bot has no bots row here, and
+        // its run comes with the owner-only columns null.
+        let rows = Rows::from_snapshot(&json!({
+            "actors": [
+                {"id": "me", "kind": "human", "name": "서연"},
+                {"id": "minji", "kind": "human", "name": "민지"},
+                {"id": "mine", "kind": "bot", "name": "claude-opus", "owner_id": "me"},
+                {"id": "hers", "kind": "bot", "name": "sonnet", "owner_id": "minji"}
+            ],
+            "bots": [{"actor_id": "mine", "runner_id": "mac"}],
+            "runs": [{"id": "r9", "issue_id": "i9", "bot_id": "hers", "attempt": 1, "state": "running",
+                "summary": null, "ade": null, "model": null, "effort": null, "runner_id": null, "terminal": null,
+                "branch": null, "error": null, "feedback": null, "pr_number": 7, "pr_url": "https://github.com/acme/web/pull/7"}],
+            "activities": [{"id": "a9", "issue_id": "i9", "actor_id": "minji", "type": "description",
+                "from_value": null, "to_value": null, "created_at": "2026-12-03T09:59:00Z"}]
+        }));
+        assert_eq!(actor_name(&rows, "hers"), "sonnet · 민지");
+        assert_eq!(actor_name(&rows, "mine"), "claude-opus");
+        let names: Vec<String> = actors(&rows)
+            .iter()
+            .map(|a| text(a, "name").to_string())
+            .collect();
+        assert_eq!(names, ["민지", "서연", "claude-opus"]);
+        let run = rows.get("runs", "r9").unwrap();
+        assert_eq!(run_spec(run), "");
+        assert_eq!(run_summary(run), "");
+        assert_eq!(attach_command(run), None);
+        assert_eq!(
+            describe_activity(&rows, rows.get("activities", "a9").unwrap()),
+            "설명을 고침"
         );
     }
 }
