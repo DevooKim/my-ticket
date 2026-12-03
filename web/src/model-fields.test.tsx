@@ -61,11 +61,21 @@ test('before any runner reported, both fields are plain text', () => {
   expect(html).not.toContain('감지 실패')
 })
 
-test('suggests a bot for each ADE that no bot has', () => {
-  bots = [{ actor_id: 'b1', ade: 'claude' }]
-  const html = renderToStaticMarkup(<MissingBots />)
+test('suggests a bot for each ADE that no bot on the runner has', () => {
+  // The claude bot on another runner does not count for this one.
+  bots = [{ actor_id: 'b1', ade: 'claude', runner_id: 'r1' }, { actor_id: 'b2', ade: 'pi', runner_id: 'r2' }]
+  const html = renderToStaticMarkup(<MissingBots runner={runner({})} />)
   expect(html).toContain('pi 봇 없음')
   expect(html).toContain('Antigravity 봇 없음')
   expect(html).not.toContain('Claude Code 봇 없음')
   expect(html).toContain('봇 만들기')
+})
+
+test("a bot's fields read only its own runner's list", () => {
+  runners = [runner({ models: detected }), runner({ id: 'r2', name: 'home', models: JSON.stringify([{ ade: 'pi', models: [{ id: 'other/home-only' }], efforts: ['max'] }]) })]
+  const on = (runnerId: string) => renderToStaticMarkup(
+    <AssignFields bot={{ ...open, ade: 'pi', runner_id: runnerId }} model="acme/fast-1" effort="" onModel={() => undefined} onEffort={() => undefined} />,
+  )
+  expect(on('r1')).not.toContain('목록에 없음')
+  expect(on('r2')).toContain('목록에 없음')
 })

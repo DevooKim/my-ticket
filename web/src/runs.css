@@ -68,6 +68,15 @@
 .bots-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 .bots-id .actor-tag { flex: none; white-space: normal; overflow-wrap: anywhere; }
 .bots-row .run-mark { margin: 0 0 0 auto; font-size: 13px; }
+/* A runner's name over its bots, when there is more than one runner. */
+.bots-group { display: flex; align-items: center; min-height: 36px; padding: 12px 16px 4px; border-top: 1px solid var(--hair); }
+.bots-head + .bots-group { border-top: 0; }
+.bots-group + .bots-row { border-top: 0; }
+.runner-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 16px; font-weight: 500; color: var(--muted-foreground); }
+.runner-title .set-sub { font-weight: 400; color: var(--faint); }
+.runner-bots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding-top: 2px; }
+.runner-bots .actor-tag { white-space: normal; overflow-wrap: anywhere; }
+.actor-place { margin-left: auto; flex: none; font-size: 13px; }
 
 @media (width < 1024px) {
   .bots-layout { grid-template-columns: minmax(0, 1fr); }

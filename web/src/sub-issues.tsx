@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { clearIfSent, useSaving } from './draft'
 import { ReviewActions, RetryButton } from './inbox'
+import { actorChoice, useBotPlaces } from './issue-list'
 import { ActorName, Picker, StatusIcon, statuses, type Choice } from './issue-ui'
 import { RunLine, RunMark, useLatestRuns } from './run-marks'
 import { store, useBlockers, useIssues, useRows } from './store/hooks'
@@ -96,13 +97,14 @@ export function SubIssues({ issue }: { issue: Issue }) {
   const projects = useRows('projects')
   const actors = useRows('actors')
   const bots = useRows('bots')
+  const places = useBotPlaces()
   const latest = useLatestRuns()
   const blockers = useBlockers()
   const botChoices = useMemo<Choice[]>(() => {
     // Sub-issues go to workers: an orchestrator could not split them further (depth is one).
     const enabled = new Set(bots.filter(bot => bot.enabled !== false && bot.role !== 'orchestrator').map(bot => String(bot.actor_id)))
-    return actors.filter(actor => enabled.has(String(actor.id))).map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))
-  }, [actors, bots])
+    return actors.filter(actor => enabled.has(String(actor.id))).map(actor => actorChoice(actor, places))
+  }, [actors, bots, places])
   if (typeof issue.parent_id === 'string') return null
   const projectMap = new Map(projects.map(project => [project.id, project]))
   const actorMap = new Map(actors.map(actor => [String(actor.id), actor]))

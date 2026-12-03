@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { Menu } from '@base-ui/react/menu'
 import { ChevronLeft, Copy, Ellipsis } from 'lucide-react'
+import { byRegistration, runnersFor } from './bot-runners'
 import { botCopy, botCreate, botPatch, botValues, trimmed, type BotValues } from './bot-values'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
 import { ChoiceField, showsEffort, useADEChoices } from './model-fields'
-import { adeName, adeNames, leftToAssigner, runnerADEs } from './runs'
+import { adeName, adeNames, isOpenRun, leftToAssigner, runnerADEs } from './runs'
 import { useAfterSheets } from './sheet-history'
 import { store, useRows } from './store/hooks'
 import { uuid7, type Row } from './store/model'
@@ -15,9 +16,9 @@ import { markAppBack } from './transitions'
 // Where the list of bots is.
 const list = { to: '/settings/bots' } as const
 
-// The ADEs a runner reported; before any runner has connected the known names stand in so a bot can be prepared.
-function adeOptions(runners: readonly Row[], current: string | undefined): string[] {
-  const reported = new Set(runners.flatMap(runnerADEs))
+// The ADEs the bot's runner reported; before it has connected the known names stand in so a bot can be prepared.
+function adeOptions(runners: readonly Row[], runner: string, current: string | undefined): string[] {
+  const reported = new Set(runnersFor(runners, runner).flatMap(runnerADEs))
   const names = reported.size ? [...reported] : Object.keys(adeNames)
   if (current && !names.includes(current)) names.push(current)
   return names
@@ -48,7 +49,7 @@ function Choose({ label, options, value, onChange }: {
 function useDraft(saved: BotValues, onEdit?: () => void) {
   const [draft, setDraft] = useState<Partial<BotValues>>({})
   const merged = { ...saved, ...draft }
-  const choices = useADEChoices(merged.ade)
+  const choices = useADEChoices(merged.ade, merged.runner)
   const values: BotValues = { ...merged, effort: showsEffort(choices, merged.model) ? merged.effort : '' }
   return {
     values,
@@ -57,17 +58,33 @@ function useDraft(saved: BotValues, onEdit?: () => void) {
   }
 }
 
-function BotFields({ values, ades, set, nameRef, focus }: {
-  values: BotValues; ades: readonly string[]; set: (change: Partial<BotValues>) => void; nameRef?: React.Ref<HTMLInputElement>; focus?: boolean
+// The bot runs on this runner (SPEC §3); with one runner there is nothing to pick. Another runner keeps the ADE only if it has it.
+function RunnerField({ values, runners, set, locked }: {
+  values: BotValues; runners: readonly Row[]; set: (change: Partial<BotValues>) => void; locked?: boolean
 }) {
-  const choices = useADEChoices(values.ade)
+  if (runners.length < 2) return null
+  function pick(runner: string) {
+    const ades = adeOptions(runners, runner, undefined)
+    set({ runner, ...(!ades.includes(values.ade) && { ade: ades[0] ?? '', model: '', effort: '' }) })
+  }
+  return <label>러너<select className="field" name="runner" value={values.runner} disabled={locked} onChange={event => pick(event.target.value)}>
+    {byRegistration(runners).map(runner => <option key={String(runner.id)} value={String(runner.id)}>{String(runner.name)}</option>)}
+  </select>{locked && <span className="bot-hint">실행이 끝나지 않은 봇은 러너를 바꿀 수 없습니다</span>}</label>
+}
+
+function BotFields({ values, ades, set, nameRef, focus, runners, locked }: {
+  values: BotValues; ades: readonly string[]; set: (change: Partial<BotValues>) => void; nameRef?: React.Ref<HTMLInputElement>; focus?: boolean
+  runners: readonly Row[]; locked?: boolean
+}) {
+  const choices = useADEChoices(values.ade, values.runner)
   return <>
     <label>이름<input ref={nameRef} className="field font-mono" name="name" value={values.name} onChange={event => set({ name: event.target.value })} autoComplete="off" autoFocus={focus} required /></label>
+    <RunnerField values={values} runners={runners} set={set} locked={locked} />
     <label>ADE<select className="field" name="ade" value={values.ade} onChange={event => set({ ade: event.target.value, model: '', effort: '' })}>
       {ades.map(name => <option key={name} value={name}>{adeName(name)}</option>)}
     </select></label>
-    <label>모델<ChoiceField kind="model" ade={values.ade} value={values.model} boxed empty={leftToAssigner} onChange={model => set({ model })} /></label>
-    {showsEffort(choices, values.model) && <label>Effort<ChoiceField kind="effort" ade={values.ade} model={values.model} value={values.effort} boxed empty={leftToAssigner} onChange={effort => set({ effort })} /></label>}
+    <label>모델<ChoiceField kind="model" ade={values.ade} runner={values.runner} value={values.model} boxed empty={leftToAssigner} onChange={model => set({ model })} /></label>
+    {showsEffort(choices, values.model) && <label>Effort<ChoiceField kind="effort" ade={values.ade} runner={values.runner} model={values.model} value={values.effort} boxed empty={leftToAssigner} onChange={effort => set({ effort })} /></label>}
     <Choose label="역할" options={roles} value={values.role} onChange={role => set({ role })} />
     <Choose label="범위" options={scopes} value={values.scope} onChange={scope => set({ scope })} />
     <label className="bot-form-wide">지시문<textarea className="field detail-text" name="instructions" rows={4} value={values.instructions} onChange={event => set({ instructions: event.target.value })} /></label>
@@ -110,6 +127,8 @@ function MoreMenu({ botId }: { botId: string }) {
 function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonly Row[] }) {
   const botId = String(bot.actor_id)
   const runners = useRows('runners')
+  // Its open run finishes in a worktree on this runner, so the bot stays until that run ends.
+  const busyRun = useRows('runs').some(run => run.bot_id === botId && isOpenRun(run))
   const back = useBack()
   const afterSheets = useAfterSheets()
   const [error, setError] = useState<string>()
@@ -139,7 +158,7 @@ function EditBot({ bot, actor, actors }: { bot: Row; actor: Row; actors: readonl
         <h2 className="font-mono">{String(actor.name)}</h2>
         <p className="bot-hint">켜고 끄기는 봇 목록의 스위치로 합니다.</p>
       </div>
-      <BotFields values={values} ades={adeOptions(runners, String(bot.ade))} set={set} />
+      <BotFields values={values} ades={adeOptions(runners, values.runner, String(bot.ade))} set={set} runners={runners} locked={busyRun && values.runner === stored.runner} />
       {error && <p role="alert" className="bot-form-wide text-destructive">{error}</p>}
       <div className="bot-form-wide bot-actions">
         <Button type="submit" size="lg" className="mobile-control" disabled={!dirty || busy}>저장</Button>
@@ -182,10 +201,11 @@ export function NewBotPage({ from }: { from?: string }) {
   const [busy, setBusy] = useState(false)
   const source = bots.find(item => item.actor_id === from)
   const sourceName = String(actors.find(item => item.id === from)?.name ?? '')
-  const ades = adeOptions(runners, source ? String(source.ade) : undefined)
+  const firstRunner = String(byRegistration(runners)[0]?.id ?? '')
   const initial: BotValues = source ? botCopy(source, sourceName, actors.map(item => String(item.name)))
-    : { name: '', ade: ades[0] ?? '', model: '', effort: '', role: 'worker', scope: 'commit', instructions: '' }
+    : { name: '', runner: firstRunner, ade: adeOptions(runners, firstRunner, undefined)[0] ?? '', model: '', effort: '', role: 'worker', scope: 'commit', instructions: '' }
   const { values, set } = useDraft(initial, () => setError(undefined))
+  const ades = adeOptions(runners, values.runner, source ? String(source.ade) : undefined)
   // The copy's name is a guess, so it starts selected and typing replaces it.
   useEffect(() => { if (from) nameRef.current?.select() }, [from])
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -206,7 +226,7 @@ export function NewBotPage({ from }: { from?: string }) {
     <Nav />
     <form onSubmit={submit} className="glass-panel settings-section bot-form">
       <h2 className="bot-form-wide">새 봇</h2>
-      <BotFields values={values} ades={ades} set={set} nameRef={nameRef} focus />
+      <BotFields values={values} ades={ades} set={set} nameRef={nameRef} focus runners={runners} />
       {error && <p role="alert" className="bot-form-wide text-destructive">{error}</p>}
       <div className="bot-form-wide bot-actions">
         <Button type="submit" size="lg" className="mobile-control" disabled={busy}>봇 만들기</Button>

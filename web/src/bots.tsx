@@ -2,7 +2,8 @@ import { useEffect, useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { ActorName, Dot, StatusIcon } from './issue-ui'
-import { BotSwitch, NewBotButton, botRoleName } from './settings-bots'
+import { botGroups } from './bot-runners'
+import { BotSwitch, NewBotButton, RunnerTitle, botRoleName } from './settings-bots'
 import { RunStateIcon, useNow } from './run-block'
 import { RunLine, RunMark, toolName, useLatestRuns } from './run-marks'
 import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
@@ -88,6 +89,9 @@ export function Bots() {
     && blockers.has(issue.id)), [botMap, blockers, issues, runs])
   const limit = maxRunning(settings)
   const sorted = [...bots].sort((a, b) => String(actorMap.get(String(a.actor_id))?.name).localeCompare(String(actorMap.get(String(b.actor_id))?.name)))
+  // Bots under the runner they run on; a runner without bots has no line here (settings offers to make one).
+  const groups = botGroups(sorted, runners).filter(group => group.bots.length > 0)
+  const named = runners.length > 1
   const anyRunner = runners.length > 0
   const connected = runners.some(runner => runnerConnected(runner, now))
   const latest = useLatestRuns()
@@ -135,22 +139,24 @@ export function Bots() {
       <h2 className="bots-label">봇 <span className="font-mono">{bots.length}</span><NewBotButton variant="outline" /></h2>
       <div className="glass-panel bots-list">
         {bots.length > 0 && <div className="bots-row bots-head" aria-hidden="true"><span /><div className="bots-link"><span>봇</span><span>역할</span><span /></div></div>}
-        {sorted.map(bot => {
-          const actor = actorMap.get(String(bot.actor_id))
-          const run = running.find(item => item.bot_id === bot.actor_id)
-          return <div key={String(bot.actor_id)} className="bots-row">
-            <BotSwitch bot={bot} actor={actor} />
-            <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bots-link">
-              <div className="bots-id">
-                {actor && <ActorName actor={actor} badge />}
-                <span className="bots-spec">{botSpec(bot)}</span>
-                {run && <RunMark run={run} issueStatus="in_progress" />}
-              </div>
-              <span className="text-muted-foreground">{botRoleName(bot)}</span>
-              <ChevronRight className="text-faint" aria-hidden="true" />
-            </Link>
-          </div>
-        })}
+        {groups.map(group => [
+          named && group.runner && <div key={`runner-${String(group.runner.id)}`} className="bots-group"><RunnerTitle runner={group.runner} now={now} /></div>,
+          ...group.bots.map(bot => {
+            const actor = actorMap.get(String(bot.actor_id))
+            const run = running.find(item => item.bot_id === bot.actor_id)
+            return <div key={String(bot.actor_id)} className="bots-row">
+              <BotSwitch bot={bot} actor={actor} />
+              <Link to="/settings/bots/$botId" params={{ botId: String(bot.actor_id) }} className="bots-link">
+                <div className="bots-id">
+                  {actor && <ActorName actor={actor} badge />}
+                  <span className="bots-spec">{botSpec(bot)}</span>
+                  {run && <RunMark run={run} issueStatus="in_progress" />}
+                </div>
+                <span className="text-muted-foreground">{botRoleName(bot)}</span>
+                <ChevronRight className="text-faint" aria-hidden="true" />
+              </Link>
+            </div>
+          })])}
         {!bots.length && <p className="p-4 text-muted-foreground">봇 없음</p>}
       </div>
       <h2 className="bots-label">러너</h2>

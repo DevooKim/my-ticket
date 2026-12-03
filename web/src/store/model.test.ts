@@ -134,6 +134,10 @@ test('replay shows a bot toggled, renamed, created and deleted before the server
 
 test('server rejection reasons read in Korean and unknown ones never show their English text', () => {
   expect(rejectionText('blocking relation would create a cycle')).toBe('서로 막는 관계는 만들 수 없습니다')
+  expect(rejectionText("sub-issue bot runs on another runner: server-opus is on home, the parent issue's orchestrator is on mac"))
+    .toBe('하위 이슈는 상위 이슈 담당 봇과 같은 러너의 봇에게만 맡길 수 있습니다')
+  expect(rejectionText('runner has no ADE: codex is not on mac')).toBe('러너에 ADE 없음: codex')
+  expect(rejectionText('cannot move a bot with an open run')).toBe('실행이 끝나지 않은 봇은 러너를 바꿀 수 없습니다')
   expect(rejectionText('notice not found')).toBe('확인함 항목이 없습니다')
   expect(rejectionText('relation not found')).toBe('대상을 찾을 수 없습니다')
   expect(rejectionText('run not found')).toBe('대상을 찾을 수 없습니다')

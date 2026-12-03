@@ -225,6 +225,7 @@ const rejections = new Map([
   ['issue is not open', '열린 이슈가 아닙니다'],
   ['issue has no run', '실행이 없습니다'],
   ['pull request is not open yet', 'PR을 여는 중입니다'],
+  ['cannot move a bot with an open run', '실행이 끝나지 않은 봇은 러너를 바꿀 수 없습니다'],
   ['notice not found', '확인함 항목이 없습니다'],
   ['invalid field value or reference', '값이 올바르지 않습니다'],
   ['id or unique field is already in use', '이미 사용 중인 값입니다'],
@@ -245,6 +246,8 @@ export function rejectionText(error: string): string {
   if (error.startsWith('only the reviewer can')) return '확인자만 할 수 있습니다'
   if (error.startsWith('row not found')) return '대상을 찾을 수 없습니다'
   if (error.startsWith('invalid ')) return '값이 올바르지 않습니다'
+  if (error.startsWith('sub-issue bot runs on another runner')) return '하위 이슈는 상위 이슈 담당 봇과 같은 러너의 봇에게만 맡길 수 있습니다'
+  if (error.startsWith('runner has no ADE: ')) return `러너에 ADE 없음: ${error.slice('runner has no ADE: '.length).split(' ')[0] ?? ''}`
   // Unknown reasons are server text that was never meant for the screen.
   return rejections.get(error) ?? (error.endsWith(' not found') ? '대상을 찾을 수 없습니다' : '서버가 거절했습니다')
 }

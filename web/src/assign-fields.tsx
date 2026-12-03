@@ -3,18 +3,18 @@ import { ChoiceField, showsEffort, useADEChoices } from './model-fields'
 import { botBlank } from './runs'
 import type { Row } from './store/model'
 
-// Model and effort for an issue whose bot leaves them open. Both come from what the runners detected on the
-// bot's ADE; empty means the ADE's default. `wrap` lets the caller place each field in its own row.
+// Model and effort for an issue whose bot leaves them open. Both come from what the bot's runner detected on
+// its ADE; empty means the ADE's default. `wrap` lets the caller place each field in its own row.
 export function AssignFields({ bot, model, effort, onModel, onEffort, onBlur, pickerClass, wrap = (_, node) => node }: {
   bot: Row; model: string; effort: string; onModel: (value: string, picked: boolean) => void; onEffort: (value: string, picked: boolean) => void; onBlur?: () => void
   pickerClass?: string
   wrap?: (label: string, node: ReactNode) => ReactNode
 }) {
   const ade = String(bot.ade)
-  const choices = useADEChoices(ade)
+  const choices = useADEChoices(ade, bot.runner_id)
   return <>
-    {botBlank(bot, 'model') && wrap('모델', <ChoiceField key="model" kind="model" ade={ade} value={model} className={pickerClass} onChange={onModel} onBlur={onBlur} />)}
-    {botBlank(bot, 'effort') && showsEffort(choices, model) && wrap('Effort', <ChoiceField key="effort" kind="effort" ade={ade} model={model} value={effort} className={pickerClass} onChange={onEffort} onBlur={onBlur} />)}
+    {botBlank(bot, 'model') && wrap('모델', <ChoiceField key="model" kind="model" ade={ade} runner={bot.runner_id} value={model} className={pickerClass} onChange={onModel} onBlur={onBlur} />)}
+    {botBlank(bot, 'effort') && showsEffort(choices, model) && wrap('Effort', <ChoiceField key="effort" kind="effort" ade={ade} runner={bot.runner_id} model={model} value={effort} className={pickerClass} onChange={onEffort} onBlur={onBlur} />)}
   </>
 }
 

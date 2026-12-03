@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { CircleUserRound, Folder, ListFilter, Settings, Signal, Tag } from 'lucide-react'
+import { botPlaces } from './bot-runners'
 import { useSwipe, type SwipeAction } from './swipe-row'
 import { nameTitleRow } from './transitions'
 import { Button } from './components/ui/button'
@@ -18,7 +19,17 @@ const unlabelled = { id: '', label: '라벨 없음' }
 export const statusChoices = statusKeys.map(id => ({ id, label: statuses[id], content: <><StatusIcon status={id} />{statuses[id]}</> }))
 export const priorityChoices = priorities.map((label, id) => ({ id: String(id), label, content: <><Signal />{label}</> }))
 export const projectChoices = (projects: readonly Project[]): Choice[] => projects.map(project => ({ id: project.id, label: project.name, content: <ProjectName project={project} /> }))
-export const actorChoices = (actors: readonly Row[]): Choice[] => [unassigned, ...actors.map(actor => ({ id: String(actor.id), label: String(actor.name), content: <ActorName actor={actor} /> }))]
+// Picking a bot picks the machine it runs on, so with two runners or more a bot carries its runner's name (`places`, from useBotPlaces).
+export function actorChoice(actor: Row, places?: ReadonlyMap<string, string>): Choice {
+  const place = places?.get(String(actor.id))
+  return { id: String(actor.id), label: place ? `${String(actor.name)} ${place}` : String(actor.name), content: <><ActorName actor={actor} />{place && <span className="actor-place text-faint">{place}</span>}</> }
+}
+export const actorChoices = (actors: readonly Row[], places?: ReadonlyMap<string, string>): Choice[] => [unassigned, ...actors.map(actor => actorChoice(actor, places))]
+export function useBotPlaces() {
+  const bots = useRows('bots')
+  const runners = useRows('runners')
+  return useMemo(() => botPlaces(bots, runners), [bots, runners])
+}
 export const labelChoices = (labels: readonly Row[]): Choice[] => labels.map(label => ({ id: String(label.id), label: String(label.name), content: <><Dot color={label.color} />{String(label.name)}</> }))
 export const updateIssue = (issue: Issue, fields: Row) => { void store.request('issue.update', { id: issue.id, patch: fields }) }
 
@@ -111,7 +122,8 @@ export function IssueList({ projectId }: { projectId?: string }) {
   const [page, setPage] = useState(0)
   const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const actorMap = useMemo(() => new Map(actors.map(actor => [actor.id, actor])), [actors])
-  const actorOptions = useMemo(() => actorChoices(actors), [actors])
+  const places = useBotPlaces()
+  const actorOptions = useMemo(() => actorChoices(actors, places), [actors, places])
   const labelOptions = useMemo(() => labelChoices(labels), [labels])
   const subIssues = useMemo(() => {
     const counts = new Map<string, SubIssues>()

@@ -1,14 +1,15 @@
 import type { Row } from './store/model'
 
-// What the bot form edits. A blank model or effort means the issue's assigner picks one.
-export type BotValues = { name: string; ade: string; model: string; effort: string; role: string; scope: string; instructions: string }
+// What the bot form edits. A blank model or effort means the issue's assigner picks one; a blank runner means
+// there is no runner yet, and the first one registered takes the bot.
+export type BotValues = { name: string; runner: string; ade: string; model: string; effort: string; role: string; scope: string; instructions: string }
 
-const keys: readonly (keyof BotValues)[] = ['name', 'ade', 'model', 'effort', 'role', 'scope', 'instructions']
+const keys: readonly (keyof BotValues)[] = ['name', 'runner', 'ade', 'model', 'effort', 'role', 'scope', 'instructions']
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
 export function botValues(bot: Row, name: string): BotValues {
   return {
-    name, ade: text(bot.ade), model: text(bot.model), effort: text(bot.effort),
+    name, runner: text(bot.runner_id), ade: text(bot.ade), model: text(bot.model), effort: text(bot.effort),
     role: text(bot.role) || 'worker', scope: text(bot.scope) || 'commit', instructions: text(bot.instructions),
   }
 }
@@ -21,7 +22,7 @@ export function freeName(name: string, taken: Iterable<string>): string {
   return `${name}-${n}`
 }
 
-// A copy keeps every setting of the bot it was made from; only the name differs.
+// A copy keeps every setting of the bot it was made from, its runner too; only the name differs.
 export function botCopy(bot: Row, name: string, taken: Iterable<string>): BotValues {
   return botValues(bot, freeName(name, taken))
 }
@@ -33,6 +34,10 @@ export function botPatch(saved: BotValues, next: BotValues): Record<string, stri
   const patch: Record<string, string | null> = {}
   for (const key of keys) {
     if (saved[key] === next[key]) continue
+    if (key === 'runner') {
+      if (next.runner) patch.runner_id = next.runner
+      continue
+    }
     patch[key] = (key === 'model' || key === 'effort') && next[key] === '' ? null : next[key]
   }
   return patch
@@ -40,6 +45,6 @@ export function botPatch(saved: BotValues, next: BotValues): Record<string, stri
 
 // A new bot starts on; the switch in the lists is the only place that turns it off.
 export function botCreate(id: string, values: BotValues): Row {
-  const { name, ade, model, effort, role, scope, instructions } = trimmed(values)
-  return { id, name, ade, role, scope, instructions, enabled: true, ...(model && { model }), ...(effort && { effort }) }
+  const { name, runner, ade, model, effort, role, scope, instructions } = trimmed(values)
+  return { id, name, ade, role, scope, instructions, enabled: true, ...(runner && { runner_id: runner }), ...(model && { model }), ...(effort && { effort }) }
 }
