@@ -82,7 +82,7 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 func (c *cli) runnerRegister(ctx context.Context, opts map[string]string, jsonOut bool) error {
 	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
 	if previous, err := runner.LoadConfig(c.runnerPath); err == nil {
-		cfg.ADEs, cfg.Commands = previous.ADEs, previous.Commands
+		cfg.ADEs, cfg.Commands, cfg.IdleAfter = previous.ADEs, previous.Commands, previous.IdleAfter
 		if cfg.Tool == "" {
 			cfg.Tool = previous.Tool
 		}
@@ -173,7 +173,7 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	r := &runner.Runner{
-		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Commands: cfg.Commands,
+		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
 		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log, Trust: files,
 	}
 	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)

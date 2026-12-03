@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"my-ticket/server/internal/ade"
 )
@@ -33,15 +34,18 @@ func xdgDir(env, fallback string) (string, error) {
 
 // Config is runner.toml. ADEs overrides detection when set. Commands maps an
 // ADE to the start of its command line (`command.pi = ["env", "PATH=…", "/…/pi"]`)
-// for machines where the bare name is not enough.
+// for machines where the bare name is not enough. IdleAfter is how long an
+// agent may sit idle before the runner reports it (`idle_after = "30s"`);
+// zero leaves the default.
 type Config struct {
-	URL      string
-	Token    string
-	ID       string
-	Name     string
-	Tool     string
-	ADEs     []string
-	Commands map[string][]string
+	URL       string
+	Token     string
+	ID        string
+	Name      string
+	Tool      string
+	ADEs      []string
+	Commands  map[string][]string
+	IdleAfter time.Duration
 }
 
 // LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
@@ -96,6 +100,12 @@ func LoadConfig(path string) (Config, error) {
 			cfg.Name = value
 		case "tool":
 			cfg.Tool = value
+		case "idle_after":
+			d, err := time.ParseDuration(value)
+			if err != nil || d < time.Second {
+				return cfg, fmt.Errorf("runner.toml line %d: idle_after must be a duration of at least 1s, like \"30s\"", n+1)
+			}
+			cfg.IdleAfter = d
 		}
 	}
 	if cfg.URL == "" || cfg.Token == "" {
@@ -149,6 +159,9 @@ func SaveConfig(path string, cfg Config) error {
 	}
 	if cfg.ADEs != nil {
 		fmt.Fprintf(&b, "ades = %s\n", quoteList(cfg.ADEs))
+	}
+	if cfg.IdleAfter > 0 {
+		fmt.Fprintf(&b, "idle_after = %s\n", strconv.Quote(cfg.IdleAfter.String()))
 	}
 	for _, name := range ade.Names() {
 		if command := cfg.Commands[name]; len(command) > 0 {

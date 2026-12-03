@@ -335,7 +335,7 @@ queued → starting → running ⇄ waiting(질문 대기)
 - 완료 단계가 `review`가 아니면 `reviewing`을 건너뛴다.
 - 범위가 `deploy`인 봇의 실행은 승인되면 `reviewing → running`으로 돌아가 봇이 머지한다. 그 실행의 다음 `mt done`은 `finishing`으로 간다(§8.6).
 - 터미널이 `mt done` 없이 끝나면 `failed`다.
-- 에이전트가 `mt done`도 질문도 없이 멈추면 러너가 한 번 알려 준다("끝났으면 `mt done`, 막혔으면 `mt ask`"). 그래도 멈춰 있으면 `failed`다.
+- 에이전트가 `mt done`도 질문도 없이 멈추면 러너가 한 번 알려 준다("끝났으면 `mt done`, 막혔으면 `mt ask`"). 그래도 멈춰 있으면 `failed`다. 멈춤은 일을 마친 에이전트가 30초 동안 그대로인 것이다. 이 시간은 러너 설정(`runner.toml`)의 `idle_after = "30s"`로 바꾼다(1초 이상).
 
 ### 8.4 러너
 

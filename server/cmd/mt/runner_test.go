@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"my-ticket/server/internal/runner"
 )
@@ -63,6 +64,17 @@ func TestRunnerRegister(t *testing.T) {
 	}
 	if info, err := os.Stat(c.runnerPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("runner.toml mode: %v %v", info, err)
+	}
+	// Registering again keeps the idle time set by hand.
+	cfg.IdleAfter = 2 * time.Minute
+	if err := runner.SaveConfig(c.runnerPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(ctx, []string{"runner", "register", "--url", server.URL, "--token", "given-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := runner.LoadConfig(c.runnerPath); err != nil || cfg.IdleAfter != 2*time.Minute {
+		t.Fatalf("re-registered config: %+v %v", cfg, err)
 	}
 
 	c, _ = runnerCLI(t, server)
