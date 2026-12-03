@@ -223,8 +223,13 @@ func (m *mutation) keepFamiliesTogether(bot string) error {
 	return nil
 }
 
-// deleteBot removes a bot and cancels its open runs.
+// deleteBot removes a bot, cancels its open runs, and hands its unfinished
+// issues back to the bot's owner (SPEC §6.2, §8.4).
 func (m *mutation) deleteBot(id string) error {
+	var owner sql.NullString
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT owner_id FROM actors WHERE id = ?`, id).Scan(&owner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read bot owner: %w", err)
+	}
 	if err := m.updateBot(id, map[string]any{"deleted_at": m.now}); err != nil {
 		return err
 	}
@@ -234,7 +239,32 @@ func (m *mutation) deleteBot(id string) error {
 	if err := m.record("bots", id, "delete"); err != nil {
 		return err
 	}
-	return m.cancelRuns("bot_id", id)
+	if err := m.cancelRuns("bot_id", id); err != nil {
+		return err
+	}
+	if !owner.Valid || owner.String == "" {
+		return nil
+	}
+	issues, err := m.ids(`SELECT id FROM issues WHERE assignee_id = ? AND deleted_at IS NULL AND status NOT IN ('done', 'canceled') ORDER BY id`, id)
+	if err != nil {
+		return err
+	}
+	prevActor, prevAccount := m.actor, m.account
+	defer func() { m.actor, m.account = prevActor, prevAccount }()
+	actor, account := prevActor, prevAccount
+	if actor == "" {
+		actor = owner.String
+	}
+	if account == "" {
+		account = owner.String
+	}
+	for _, issueID := range issues {
+		m.actor, m.account = actor, account
+		if err := m.patchIssue(issueID, map[string]any{"assignee_id": owner.String, "run_by": nil}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *mutation) updateBot(id string, values map[string]any) error {

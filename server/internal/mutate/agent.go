@@ -559,7 +559,7 @@ func (s *Service) runnerEvent(ctx context.Context, runner, run, kind, message st
 		if current.RunnerID.String != runner {
 			return rejected("run not found")
 		}
-		if terminal(current.State) {
+		if terminal(current.State) && !(kind == "action" && current.State == "canceled") {
 			return nil
 		}
 		return m.appendRunEvent(run, kind, message)

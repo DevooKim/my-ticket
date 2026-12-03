@@ -167,6 +167,9 @@ func (m *mutation) deleteIssue(id string, args object) error {
 		if err := m.cancelRuns("issue_id", issue); err != nil {
 			return err
 		}
+		if err := m.queueWorktreeCleanup(issue); err != nil {
+			return err
+		}
 		if err := m.resolveNotices(`issue_id = ?`, issue); err != nil {
 			return err
 		}
@@ -316,6 +319,9 @@ func (m *mutation) patch(kind, table, id string, patch object) error {
 			return err
 		}
 		if err := m.othersRun(&old, values); err != nil {
+			return err
+		}
+		if err := m.reviewSwapStatus(&old, values); err != nil {
 			return err
 		}
 		if err := m.runBy(values, &old); err != nil {

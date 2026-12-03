@@ -112,9 +112,9 @@ func (m *mutation) cancelNews(run string) error {
 	return m.newsToReviewer(issue.ID, brief.NewsCanceled)
 }
 
-// reassignNews tells the bot that reviews a sub-issue when a person gave it
-// to another bot: its run was canceled and a new one starts.
-func (m *mutation) reassignNews(issue db.Issue, assignee any) error {
+// reassignNews tells the bot that reviews a sub-issue when a person changed
+// its assignee, noting a new run only when one was actually scheduled.
+func (m *mutation) reassignNews(issue db.Issue, assignee any, started bool) error {
 	steps, err := m.stepsIn(issue)
 	if err != nil || !steps {
 		return err
@@ -125,7 +125,7 @@ func (m *mutation) reassignNews(issue db.Issue, assignee any) error {
 			return fmt.Errorf("read new assignee: %w", err)
 		}
 	}
-	return m.newsToReviewer(issue.ID, func(key string) string { return brief.NewsReassigned(key, name) })
+	return m.newsToReviewer(issue.ID, func(key string) string { return brief.NewsReassigned(key, name, started) })
 }
 
 // childClosed wakes the reviewer bot when the last open sibling of a

@@ -305,6 +305,7 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 	}{
 		{"status", stringValue(old.Status)},
 		{"assignee_id", old.AssigneeID},
+		{"reviewer_id", stringValue(old.ReviewerID)},
 		{"priority", stringValue(strconv.FormatInt(old.Priority, 10))},
 		{"title", stringValue(old.Title)},
 		{"description", stringValue(old.Description)},
@@ -340,16 +341,37 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 	}
 	status, statusChanged := values["status"].(string)
 	statusChanged = statusChanged && status != old.Status
-	assigneeChanged := patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID
+	newAssignee := patchedString(values, "assignee_id", old.AssigneeID)
+	assigneeChanged := newAssignee != old.AssigneeID
+	botSwap := false
+	if assigneeChanged && old.AssigneeID.Valid && newAssignee.Valid {
+		oldOwner, err := m.botOwner(old.AssigneeID)
+		if err != nil {
+			return err
+		}
+		newOwner, err := m.botOwner(newAssignee)
+		if err != nil {
+			return err
+		}
+		botSwap = oldOwner != "" && newOwner != ""
+	}
 	if assigneeChanged || (statusChanged && (status == "backlog" || status == "canceled")) {
-		if err := m.cancelRuns("issue_id", id); err != nil {
+		prevKeep := m.keepChildren
+		if botSwap {
+			m.keepChildren = true
+		}
+		err := m.cancelRuns("issue_id", id)
+		m.keepChildren = prevKeep
+		if err != nil {
+			return err
+		}
+	}
+	if botSwap {
+		if err := m.handoverChildReviewers(id, old.AssigneeID.String, newAssignee.String); err != nil {
 			return err
 		}
 	}
 	if assigneeChanged {
-		if err := m.reassignNews(old, values["assignee_id"]); err != nil {
-			return err
-		}
 		if err := m.notifyAssigned(id, values["assignee_id"]); err != nil {
 			return err
 		}
@@ -359,7 +381,14 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 		if err := m.resolveNotices(`issue_id = ? AND type = 'failed'`, id); err != nil {
 			return err
 		}
+		if err := m.queueWorktreeCleanup(id); err != nil {
+			return err
+		}
 		if err := m.childClosed(id); err != nil {
+			return err
+		}
+	} else if statusChanged && (old.Status == "done" || old.Status == "canceled") {
+		if err := m.dropClosedCleanup(id); err != nil {
 			return err
 		}
 	}
@@ -368,7 +397,75 @@ func (m *mutation) patchIssue(id string, values map[string]any) error {
 			return err
 		}
 	}
-	return m.schedule("i.id = ?", id)
+	if err := m.schedule("i.id = ?", id); err != nil {
+		return err
+	}
+	if assigneeChanged {
+		var started bool
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE issue_id = ? AND `+openRun+`)`, id).Scan(&started); err != nil {
+			return fmt.Errorf("check scheduled run: %w", err)
+		}
+		if err := m.reassignNews(old, values["assignee_id"], started); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reviewSwapStatus moves a reviewing issue back to todo when its bot owner
+// switches it to another of their bots, so the new bot starts immediately on
+// the same branch and pull request (SPEC §8.2).
+func (m *mutation) reviewSwapStatus(old *db.Issue, values map[string]any) error {
+	assignee := patchedString(values, "assignee_id", old.AssigneeID)
+	if assignee == old.AssigneeID || !assignee.Valid {
+		return nil
+	}
+	if status, ok := values["status"].(string); ok && status != "in_review" && status != "todo" {
+		return nil
+	}
+	owner, err := m.botOwner(assignee)
+	if err != nil || owner == "" {
+		return err
+	}
+	var reviewing bool
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE issue_id = ? AND deleted_at IS NULL AND state = 'reviewing')`, old.ID).Scan(&reviewing); err != nil {
+		return fmt.Errorf("check reviewing run: %w", err)
+	}
+	if reviewing {
+		values["status"] = "todo"
+	}
+	return nil
+}
+
+// handoverChildReviewers transfers open sub-issues reviewed by a parent's old
+// bot to the parent's new bot without scheduling them yet (SPEC §9).
+func (m *mutation) handoverChildReviewers(parent, oldBot, newBot string) error {
+	children, err := m.ids(`SELECT id FROM issues WHERE parent_id = ? AND reviewer_id = ? AND deleted_at IS NULL AND status NOT IN ('done', 'canceled') ORDER BY id`, parent, oldBot)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		if err := m.update("issues", child, map[string]any{"reviewer_id": newBot}); err != nil {
+			return err
+		}
+		if err := m.record("issues", child, "put"); err != nil {
+			return err
+		}
+		activityID, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate activity id: %w", err)
+		}
+		if err := m.q.CreateActivity(m.ctx, db.CreateActivityParams{
+			ID: activityID.String(), IssueID: child, ActorID: m.actor, Type: "reviewer_id",
+			FromValue: stringValue(oldBot), ToValue: stringValue(newBot),
+		}); err != nil {
+			return fmt.Errorf("write sub-issue reviewer activity: %w", err)
+		}
+		if err := m.record("activities", activityID.String(), "put"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func stringValue(value string) sql.NullString {

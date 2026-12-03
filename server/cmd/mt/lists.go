@@ -200,6 +200,12 @@ func (c *cli) printInbox(data []byte) error {
 			if r.Actor != "" && r.Body != "" {
 				detail = r.Actor + ": " + r.Body
 			}
+		case "canceled":
+			if r.Actor != "" && r.Body != "" {
+				detail = r.Actor + " 님이 " + r.Body + "의 실행을 취소"
+			} else if r.Actor != "" {
+				detail = r.Actor + " 님이 실행을 취소"
+			}
 		}
 		if detail != "" {
 			fmt.Fprintln(c.out, "  "+detail)

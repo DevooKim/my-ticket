@@ -319,6 +319,34 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 		}
 		state = run.State
 		if terminal(run.State) {
+			// If a run was canceled while finishing but the merge had already
+			// completed on the runner, reconcile the record with reality.
+			if run.State == "canceled" && report.State == "succeeded" {
+				values := map[string]any{"state": "succeeded", "ended_at": m.now}
+				if run.PrNumber.Valid {
+					values["pr_state"] = "merged"
+				}
+				if err := m.update("runs", run.ID, values); err != nil {
+					return err
+				}
+				if err := m.record("runs", run.ID, "put"); err != nil {
+					return err
+				}
+				if err := m.resolveNotices(`run_id = ? AND type = 'canceled'`, run.ID); err != nil {
+					return err
+				}
+				if reason := strings.TrimSpace(report.Error); reason != "" {
+					if err := m.leftover(run.ID, reason); err != nil {
+						return err
+					}
+				}
+				m.actor = run.BotID
+				if err := m.patchIssue(run.IssueID, map[string]any{"status": "done"}); err != nil {
+					return err
+				}
+				state = "succeeded"
+				return m.promote()
+			}
 			return nil
 		}
 		if report.Terminal != "" && report.Terminal != run.Terminal.String {

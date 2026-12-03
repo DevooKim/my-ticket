@@ -249,17 +249,11 @@ func TestMemberPermissions(t *testing.T) {
 			return f.try(p, "run.cancel", map[string]any{"id": run})
 		}, "", "only the bot's owner can cancel a run", "run not found"},
 		{"issue.update to backlog while another member's bot runs it", func(p *party) string {
-			if p == a {
-				return ""
-			}
-			return f.try(p, "issue.update", map[string]any{"id": s.botIssueA, "patch": map[string]any{"status": "backlog"}})
-		}, "", "only the bot's owner can stop its run", notIssue},
+			return f.try(p, "issue.update", map[string]any{"id": map[*party]string{a: s.botIssueB, b: s.botIssueA, c: s.botIssueA}[p], "patch": map[string]any{"status": "backlog"}})
+		}, "only the bot's owner can stop its run", "only the bot's owner can stop its run", notIssue},
 		{"issue.update of the assignee while another member's bot runs it", func(p *party) string {
-			if p == a {
-				return ""
-			}
-			return f.try(p, "issue.update", map[string]any{"id": s.botIssueA, "patch": map[string]any{"assignee_id": nil}})
-		}, "", "only the bot's owner can stop its run", notIssue},
+			return f.try(p, "issue.update", map[string]any{"id": map[*party]string{a: s.botIssueB, b: s.botIssueA, c: s.botIssueA}[p], "patch": map[string]any{"assignee_id": nil}})
+		}, "only the bot's owner can change the assignee during a run", "only the bot's owner can change the assignee during a run", notIssue},
 		{"issue.approve by someone not reviewing", func(p *party) string {
 			return f.try(p, "issue.approve", map[string]any{"id": map[*party]string{a: s.botIssueB, b: s.botIssueA, c: s.botIssueA}[p]})
 		}, "only the reviewer can approve", "only the reviewer can approve", notIssue},
@@ -347,11 +341,17 @@ func TestMemberPermissions(t *testing.T) {
 		}
 	}
 
-	// The owner stops another member's bot; the member cannot stop the owner's.
-	if got := f.try(a, "issue.update", map[string]any{"id": s.botIssueB, "patch": map[string]any{"status": "backlog"}}); got != "" {
+	// The owner cancels another member's bot only through run.cancel, then may shelve it.
+	if got := f.try(a, "issue.update", map[string]any{"id": s.botIssueB, "patch": map[string]any{"status": "backlog"}}); got != "only the bot's owner can stop its run" {
 		t.Errorf("owner shelving B's bot's issue: %q", got)
 	}
+	if got := f.try(a, "run.cancel", map[string]any{"id": s.runB}); got != "" {
+		t.Errorf("owner canceling B's run: %q", got)
+	}
 	f.waitState(s.botIssueB, "canceled")
+	if got := f.try(a, "issue.update", map[string]any{"id": s.botIssueB, "patch": map[string]any{"status": "backlog"}}); got != "" {
+		t.Errorf("owner shelving B's issue after cancel: %q", got)
+	}
 	if got := f.try(a, "run.cancel", map[string]any{"id": s.runA}); got != "" {
 		t.Errorf("owner canceling A's own run: %q", got)
 	}

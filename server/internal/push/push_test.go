@@ -453,4 +453,26 @@ func TestPeopleNoticesPushPayloadAndSettings(t *testing.T) {
 	if len(svcB.Requests()) != 4 {
 		t.Fatalf("push_added should still be enabled")
 	}
+
+	// Cancel notice: sent to bot owner with actor and bot name, obeys push_canceled.
+	cancelID := newID(t)
+	exec(`INSERT INTO notices (id, type, issue_id, actor_id, body, account_id, created_at) VALUES (?, 'canceled', ?, ?, 'sonnet', ?, '2026-01-01T00:03:00.000Z')`,
+		cancelID, issue, mutate.SeedActorID, minji)
+	if err := f.service.Notify(ctx, push.Notice{ID: cancelID, Kind: "canceled", IssueID: issue, Body: "sonnet", ActorID: mutate.SeedActorID, Account: minji}); err != nil {
+		t.Fatal(err)
+	}
+	if len(svcB.Requests()) != 5 {
+		t.Fatalf("cancel notice pushes = %d, want 5", len(svcB.Requests()))
+	}
+	cp := svcB.Requests()[4].Payload
+	if cp.Title != "실행 취소됨 · DS-30" || cp.Body != "로그인 속도 개선\n서연 님이 sonnet의 실행을 취소" || cp.URL != "/issue/DS-30" {
+		t.Fatalf("cancel push = %+v", cp)
+	}
+	exec(`INSERT INTO settings (id, account_id, key, value) VALUES (?, ?, 'push_canceled', 'false')`, newID(t), minji)
+	if err := f.service.Notify(ctx, push.Notice{ID: cancelID, Kind: "canceled", IssueID: issue, Body: "sonnet", ActorID: mutate.SeedActorID, Account: minji}); err != nil {
+		t.Fatal(err)
+	}
+	if len(svcB.Requests()) != 5 {
+		t.Fatalf("push_canceled=false still sent a push")
+	}
 }

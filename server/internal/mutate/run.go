@@ -146,7 +146,7 @@ func (m *mutation) changeRunState(id, state string) error {
 		if err := m.cancelChildren(run.IssueID); err != nil {
 			return err
 		}
-		if !m.reworking {
+		if !m.reworking && !m.keepChildren {
 			if err := m.holdChildren(run.IssueID); err != nil {
 				return err
 			}
@@ -244,6 +244,7 @@ func (m *mutation) run(action string, args object) error {
 		if err != nil {
 			return err
 		}
+		var notifyOwner string
 		if m.person() {
 			// The bot's owner, or the project's owner (SPEC §13.3).
 			owner, err := access.RunOwner(m.ctx, m.tx, id)
@@ -256,6 +257,9 @@ func (m *mutation) run(action string, args object) error {
 			}
 			if owner != m.account && !role.Owns() {
 				return rejected("only the bot's owner can cancel a run")
+			}
+			if owner != m.account {
+				notifyOwner = owner
 			}
 		} else {
 			issue, err := m.q.GetIssue(m.ctx, run.IssueID)
@@ -272,6 +276,11 @@ func (m *mutation) run(action string, args object) error {
 		}
 		if err := m.changeRunState(id, "canceled"); err != nil {
 			return err
+		}
+		if notifyOwner != "" {
+			if err := m.notifyRunCanceled(notifyOwner, run.IssueID, run.ID, run.BotID); err != nil {
+				return err
+			}
 		}
 		return m.promote()
 	case "retry":

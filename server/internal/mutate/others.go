@@ -100,26 +100,27 @@ func (m *mutation) editsRun(values map[string]any, old *db.Issue) bool {
 	return false
 }
 
-// othersRun guards an issue's open runs against an issue.update from someone
-// other than the bot's owner: only the bot's owner and the project's owner
-// stop a run by changing the assignee or shelving the issue (§13.3), and an
-// edit that takes back the start allowance cancels a run its runner has not
-// taken yet (§8.2). A run the runner took goes on.
+// othersRun guards an issue's open runs against an issue.update: nobody may
+// change the assignee while finishing, only the bot's owner may change the
+// assignee or shelve an issue with an open run (§8.2, §13.3), and an edit by
+// someone else that takes back the start allowance cancels a run its runner
+// has not taken yet (§8.2). A run the runner took goes on.
 func (m *mutation) othersRun(old *db.Issue, values map[string]any) error {
-	rows, err := m.tx.QueryContext(m.ctx, `SELECT r.id, r.state = 'queued' OR (r.state = 'starting' AND r.runner_id IS NULL), a.owner_id
+	rows, err := m.tx.QueryContext(m.ctx, `SELECT r.id, r.state, r.state = 'queued' OR (r.state = 'starting' AND r.runner_id IS NULL), a.owner_id
 		FROM runs r JOIN actors a ON a.id = r.bot_id WHERE r.issue_id = ? AND r.`+openRun+` ORDER BY r.id`, old.ID)
 	if err != nil {
 		return fmt.Errorf("read open runs: %w", err)
 	}
 	type open struct {
 		id     string
+		state  string
 		waits  bool
 		person sql.NullString
 	}
 	var runs []open
 	for rows.Next() {
 		var r open
-		if err := rows.Scan(&r.id, &r.waits, &r.person); err != nil {
+		if err := rows.Scan(&r.id, &r.state, &r.waits, &r.person); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan open run: %w", err)
 		}
@@ -130,22 +131,21 @@ func (m *mutation) othersRun(old *db.Issue, values map[string]any) error {
 		return fmt.Errorf("iterate open runs: %w", err)
 	}
 	status, _ := values["status"].(string)
-	stops := patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID ||
-		(status != old.Status && (status == "backlog" || status == "canceled"))
+	reassigned := patchedString(values, "assignee_id", old.AssigneeID) != old.AssigneeID
+	shelves := status != old.Status && (status == "backlog" || status == "canceled")
 	edits := m.editsRun(values, old)
 	for _, run := range runs {
+		if reassigned && run.state == "finishing" {
+			return rejected("cannot change the assignee while finishing")
+		}
 		if run.person.String == m.account {
 			continue
 		}
-		if stops {
-			role, err := m.projectRole(old.ProjectID)
-			if err != nil {
-				return err
-			}
-			if !role.Owns() {
-				return rejected("only the bot's owner can stop its run")
-			}
-			continue
+		if reassigned {
+			return rejected("only the bot's owner can change the assignee during a run")
+		}
+		if shelves {
+			return rejected("only the bot's owner can stop its run")
 		}
 		if edits && run.waits {
 			if err := m.cancelNews(run.id); err != nil {

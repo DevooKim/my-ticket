@@ -255,7 +255,7 @@ func (t tools) addRead(s *mcp.Server) {
 			}
 			return text(out)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions, failures, assignments, mentions and project additions waiting for the person. A review request says what approving it does (on_approve).", Annotations: readOnly()},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_inbox", Description: "List the inbox: open review requests, questions, failures, canceled runs, assignments, mentions and project additions waiting for the person. A review request says what approving it does (on_approve).", Annotations: readOnly()},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			snap, err := t.bootstrap(ctx, req)
 			if err != nil {

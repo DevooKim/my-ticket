@@ -184,6 +184,49 @@ func (m *mutation) notifyAssigned(issueID string, assignee any) error {
 	return m.notifyPerson("assigned", target, issueID, "", "")
 }
 
+// notifyRunCanceled alerts a bot's owner when another account cancels its run
+// through run.cancel (SPEC §11). Self-cancels, assignee changes and member
+// removals do not call this.
+func (m *mutation) notifyRunCanceled(owner, issueID, runID, botID string) error {
+	if owner == "" || owner == m.account {
+		return nil
+	}
+	var ok bool
+	err := m.tx.QueryRowContext(m.ctx, `SELECT EXISTS (
+		SELECT 1 FROM actors a JOIN accounts acc ON acc.actor_id = a.id
+		WHERE a.id = ? AND a.kind = 'human' AND a.deleted_at IS NULL AND acc.disabled_at IS NULL
+	)`, owner).Scan(&ok)
+	if err != nil {
+		return fmt.Errorf("check canceled run owner: %w", err)
+	}
+	if !ok {
+		return nil
+	}
+	var botName string
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT name FROM actors WHERE id = ?`, botID).Scan(&botName); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read canceled run bot name: %w", err)
+	}
+	generated, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate notice ID: %w", err)
+	}
+	id := generated.String()
+	if err := m.insert("notices", map[string]any{
+		"id":          id,
+		"type":        "canceled",
+		"issue_id":    issueID,
+		"run_id":      runID,
+		"body":        firstLine(botName),
+		"in_terminal": false,
+		"created_at":  m.now,
+		"account_id":  owner,
+		"actor_id":    m.actor,
+	}); err != nil {
+		return err
+	}
+	return m.record("notices", id, "put")
+}
+
 // notifyMentions alerts project members newly mentioned as @login in a comment
 // (SPEC §11). Editing a comment only alerts logins that were not in oldBody.
 func (m *mutation) notifyMentions(issueID, oldBody, newBody string) error {

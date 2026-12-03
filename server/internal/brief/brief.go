@@ -100,6 +100,9 @@ type Brief struct {
 	Attempt int64  `json:"attempt"`
 	// Previous is the attempt before this one, if any.
 	Previous *Attempt `json:"previous,omitempty"`
+	// CodeMissing is set when a previous attempt existed but its branch could
+	// not be carried over to this machine, so the run starts fresh from Base.
+	CodeMissing bool `json:"code_missing,omitempty"`
 	// Feedback is the reviewer's change request that started this attempt.
 	Feedback string `json:"feedback,omitempty"`
 	// The project's commands and push rule (SPEC §8.6). The runner runs them
@@ -214,9 +217,13 @@ func NewsCanceled(key string) string {
 	return "하위 이슈 " + key + ": 사람이 실행을 취소했다. 새 실행은 만들어지지 않는다. 다시 맡기려면 사람에게 `mt ask`로 묻는다."
 }
 
-// NewsReassigned says a person gave a sub-issue to another bot.
-func NewsReassigned(key, bot string) string {
-	return "하위 이슈 " + key + ": 사람이 담당을 " + bot + "(으)로 바꿨다. 새 실행이 시작되고 끝나면 소식이 온다."
+// NewsReassigned says a person changed a sub-issue's assignee.
+func NewsReassigned(key, assignee string, started bool) string {
+	text := "하위 이슈 " + key + ": 사람이 담당을 " + assignee + "(으)로 바꿨다."
+	if started {
+		return text + " 새 실행이 시작되고 끝나면 소식이 온다."
+	}
+	return text
 }
 
 // NewsStalled tells the bot that none of its open sub-issues moves by
@@ -284,6 +291,9 @@ func (b Brief) render(full bool) string {
 			out.WriteString(strings.TrimSpace(p.Summary) + "\n")
 		default:
 			out.WriteString("요약 없음\n")
+		}
+		if b.CodeMissing {
+			out.WriteString("이전 시도의 코드가 이 기기로 넘어오지 않아 기준 브랜치에서 새로 시작한다.\n")
 		}
 	}
 	if feedback := strings.TrimSpace(b.Feedback); feedback != "" {

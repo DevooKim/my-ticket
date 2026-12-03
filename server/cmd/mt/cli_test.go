@@ -242,7 +242,8 @@ func TestProjectListAndInbox(t *testing.T) {
 				{"id":"n3","type":"failed","issue_id":"i2","body":"닫힌 것","in_terminal":false,"created_at":"2026-01-01T10:00:00Z","resolved_at":"2026-01-02T00:00:00Z","deleted_at":null},
 				{"id":"n4","type":"assigned","issue_id":"i1","actor_id":"u1","body":"","in_terminal":false,"created_at":"2026-01-04T10:00:00Z","resolved_at":null,"deleted_at":null},
 				{"id":"n5","type":"mention","issue_id":"i1","actor_id":"u1","body":"@seoyeon 확인","in_terminal":false,"created_at":"2026-01-05T10:00:00Z","resolved_at":null,"deleted_at":null},
-				{"id":"n6","type":"added","issue_id":null,"project_id":"p1","actor_id":"u1","body":"","in_terminal":false,"created_at":"2026-01-06T10:00:00Z","resolved_at":null,"deleted_at":null}]}}`)
+				{"id":"n6","type":"added","issue_id":null,"project_id":"p1","actor_id":"u1","body":"","in_terminal":false,"created_at":"2026-01-06T10:00:00Z","resolved_at":null,"deleted_at":null},
+				{"id":"n7","type":"canceled","issue_id":"i1","actor_id":"u1","body":"sonnet","in_terminal":false,"created_at":"2026-01-07T10:00:00Z","resolved_at":null,"deleted_at":null}]}}`)
 	}))
 	defer server.Close()
 	var out, errout bytes.Buffer
@@ -259,8 +260,9 @@ func TestProjectListAndInbox(t *testing.T) {
 		{[]string{"project", "list"}, "LIB  공용 라이브러리  [보관됨]\nWEB  웹 앱  승인 후 머지 · 로컬 · 배포\n",
 			`[{"approve":true,"archived":true,"key":"LIB","name":"공용 라이브러리","summary":"승인 후 머지 · 로컬"},` +
 				`{"approve":true,"archived":false,"key":"WEB","name":"웹 앱","summary":"승인 후 머지 · 로컬 · 배포"}]`},
-		{[]string{"inbox"}, "WEB  [added]  웹 앱\n  민지 님이 프로젝트에 추가\nWEB-12  [mention]  목록 이미지 늦게 뜸\n  민지: @seoyeon 확인\nWEB-12  [assigned]  목록 이미지 늦게 뜸\n  민지 님이 나에게 할당\nLIB-3  [question]  날짜 함수  (터미널에서만 답할 수 있음)\n  시간대는?\nWEB-12  [review]  목록 이미지 늦게 뜸\n  썸네일 320px로 변경. 테스트 통과\n  승인하면 main에 머지하고 배포합니다\n",
-			`[{"actor":"민지","body":"","created_at":"2026-01-06T10:00:00Z","in_terminal":false,"project":"WEB","title":"웹 앱","type":"added"},` +
+		{[]string{"inbox"}, "WEB-12  [canceled]  목록 이미지 늦게 뜸\n  민지 님이 sonnet의 실행을 취소\nWEB  [added]  웹 앱\n  민지 님이 프로젝트에 추가\nWEB-12  [mention]  목록 이미지 늦게 뜸\n  민지: @seoyeon 확인\nWEB-12  [assigned]  목록 이미지 늦게 뜸\n  민지 님이 나에게 할당\nLIB-3  [question]  날짜 함수  (터미널에서만 답할 수 있음)\n  시간대는?\nWEB-12  [review]  목록 이미지 늦게 뜸\n  썸네일 320px로 변경. 테스트 통과\n  승인하면 main에 머지하고 배포합니다\n",
+			`[{"actor":"민지","body":"sonnet","created_at":"2026-01-07T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"canceled"},` +
+				`{"actor":"민지","body":"","created_at":"2026-01-06T10:00:00Z","in_terminal":false,"project":"WEB","title":"웹 앱","type":"added"},` +
 				`{"actor":"민지","body":"@seoyeon 확인","created_at":"2026-01-05T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"mention"},` +
 				`{"actor":"민지","body":"","created_at":"2026-01-04T10:00:00Z","in_terminal":false,"issue":"WEB-12","title":"목록 이미지 늦게 뜸","type":"assigned"},` +
 				`{"body":"시간대는?","created_at":"2026-01-03T10:00:00Z","in_terminal":true,"issue":"LIB-3","title":"날짜 함수","type":"question"},` +

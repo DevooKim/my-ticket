@@ -231,12 +231,14 @@ func kindLabel(kind string) (string, bool) {
 		return "멘션", true
 	case "added":
 		return "프로젝트에 추가됨", true
+	case "canceled":
+		return "실행 취소됨", true
 	}
 	return "", false
 }
 
 func isPersonNotice(kind string) bool {
-	return kind == "assigned" || kind == "mention" || kind == "added"
+	return kind == "assigned" || kind == "mention" || kind == "added" || kind == "canceled"
 }
 
 func (s *Service) actorName(ctx context.Context, id string) string {
@@ -328,6 +330,25 @@ func (s *Service) Notify(ctx context.Context, n Notice) error {
 				summary = actor + ": " + text
 			} else {
 				summary = text
+			}
+		case "canceled":
+			actor := s.actorName(ctx, n.ActorID)
+			bot := oneLine(n.Body)
+			if bot == "" && n.RunID != "" {
+				var name sql.NullString
+				if err := s.conn.QueryRowContext(ctx, `SELECT a.name FROM runs r JOIN actors a ON a.id = r.bot_id WHERE r.id = ?`, n.RunID).Scan(&name); err == nil {
+					bot = oneLine(name.String)
+				}
+			}
+			switch {
+			case actor != "" && bot != "":
+				summary = actor + " 님이 " + bot + "의 실행을 취소"
+			case actor != "":
+				summary = actor + " 님이 실행을 취소"
+			case bot != "":
+				summary = bot + "의 실행이 취소됨"
+			default:
+				summary = "실행이 취소됨"
 			}
 		default:
 			summary = oneLine(n.Body)
