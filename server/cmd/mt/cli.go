@@ -384,11 +384,11 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		mapping := map[string]string{"title": "title", "status": "status", "assign": "assignee_id", "model": "assign_model", "effort": "assign_effort"}
 		if p[1] == "create" {
 			mapping["project"] = "project_id"
-			mapping["desc"] = "description"
 			mapping["parent"] = "parent_id"
 		} else {
 			mapping["priority"] = "priority"
 		}
+		mapping["desc"] = "description"
 		allowed["blocked-by"] = true
 		if v, ok := opts["blocked-by"]; ok {
 			keys := strings.Split(v, ",")
@@ -408,6 +408,15 @@ func (c *cli) run(ctx context.Context, args []string) error {
 						return errors.New("invalid priority; use 0 to 4")
 					}
 					m[field] = num
+				} else if k == "desc" && v == "-" {
+					text, e := io.ReadAll(c.in)
+					if e != nil {
+						return fmt.Errorf("read description from stdin: %w", e)
+					}
+					m[field] = strings.TrimRight(string(text), "\r\n")
+				} else if k == "assign" && v == "" && p[1] == "update" {
+					// null clears the assignee; an empty name would fail the lookup.
+					m[field] = nil
 				} else {
 					m[field] = v
 				}

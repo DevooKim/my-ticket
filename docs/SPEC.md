@@ -476,7 +476,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 | `mt issue list [--project K] [--status s] [--assignee a] [--parent KEY]` | 목록 |
 | `mt issue show KEY` | 이슈, 댓글, 하위 이슈, 관계 |
 | `mt issue create --project K --title … [--desc …] [--parent KEY] [--assign 봇] [--model m] [--effort e] [--status todo] [--blocked-by KEY]` | 등록. `--model`, `--effort`는 자율인 봇에만 쓴다 |
-| `mt issue update KEY [--status …] [--assign …] [--model m] [--effort e] [--title …] [--priority n]` | 수정 |
+| `mt issue update KEY [--status …] [--assign …] [--model m] [--effort e] [--title …] [--desc …] [--priority n]` | 수정. `--desc -`는 표준 입력에서 읽는다(create도 같다). `--assign ""`는 담당자를 비운다 |
 | `mt comment KEY "글"` | 댓글 |
 | `mt project list` | 프로젝트 키, 이름, 보관 여부(`--json`은 `key`, `name`, `archived`). 보관한 프로젝트에는 `[보관됨]`이 붙는다 |
 | `mt inbox` | 확인함의 열린 항목(리뷰 요청 `review`, 질문 `question`, 실패 `failed`)과 이슈 키, 본문, `in_terminal`(`--json`은 `type`, `issue`, `title`, `body`, `in_terminal`, `created_at`. 최신이 먼저). 비어 있으면 "확인함이 비었다". 확인함은 사람의 것이므로 실행의 워크트리 안에서는 거절한다(봇은 `mt context`로 할 일을 본다) |

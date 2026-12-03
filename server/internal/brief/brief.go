@@ -514,6 +514,10 @@ mt issue create --project 키 --parent KEY --assign 봇 --status todo --title "�
   --blocked-by를 건 하위 이슈는 앞의 것이 완료된 뒤에 시작한다.
   하위 이슈의 하위 이슈는 만들 수 없다.
 
+mt issue update KEY --desc "새 설명"   (--desc -는 표준 입력에서 읽는다)
+mt issue update KEY --assign ""        (담당자를 비운다)
+  하위 이슈의 설명을 고치거나 담당을 거둔다. 담당을 바꾸면 하던 실행이 멈춘다.
+
 mt issue show KEY
 mt issue list --parent KEY
   하위 이슈와 상태를 본다.

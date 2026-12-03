@@ -51,14 +51,14 @@ mt issue show WEB-12
 mt issue create --project WEB --title "목록 이미지 늦게 뜸" --desc "설명" [--status backlog]
     [--parent WEB-12] [--assign worker] [--model m] [--effort e] [--blocked-by WEB-3,LIB-3]
 ```
-등록한다. 등록하면 키(`WEB-13`)가 나온다. 사용자에게 알린다. 상태를 안 쓰면 백로그다. 설명은 여러 줄이어도 된다. 우선순위는 등록할 때 못 쓴다. 등록한 뒤 `update`로 정한다.
+등록한다. 등록하면 키(`WEB-13`)가 나온다. 사용자에게 알린다. 상태를 안 쓰면 백로그다. 설명은 여러 줄이어도 된다. `--desc -`를 쓰면 표준 입력에서 읽는다. 우선순위는 등록할 때 못 쓴다. 등록한 뒤 `update`로 정한다.
 `--blocked-by`는 쉼표로 이은 이슈 키다. 앞의 이슈가 완료되기 전에는 시작하지 않는다.
 
 ```
 mt issue update WEB-12 [--status todo] [--assign worker] [--model m] [--effort e]
-    [--title "새 제목"] [--priority 2] [--blocked-by WEB-3]
+    [--title "새 제목"] [--desc "새 설명"] [--priority 2] [--blocked-by WEB-3]
 ```
-수정한다. 쓴 항목만 바뀐다. 설명은 고칠 수 없다. 덧붙일 말은 댓글로 남긴다. 담당자를 비우는 명령도 없다.
+수정한다. 쓴 항목만 바뀐다. `--desc`는 설명 전체를 바꾼다(`--desc -`는 표준 입력에서 읽는다). 덧붙일 말은 댓글로 남긴다. `--assign ""`는 담당자를 비운다.
 
 ```
 mt comment WEB-12 "글"

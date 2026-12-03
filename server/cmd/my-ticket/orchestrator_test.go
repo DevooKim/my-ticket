@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"os"
@@ -532,4 +533,28 @@ func TestOrchestratorHearsOfEachStall(t *testing.T) {
 func reviewRepoPath(t *testing.T) string {
 	repo, _ := reviewRepo(t)
 	return repo
+}
+
+// What mt issue update sends from an orchestrator's worktree: the run token follows the server's rules.
+func TestOrchestratorEditsASubIssueDescriptionAndClearsItsAssignee(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.startRunner([]string{"claude"}, nil)
+	parent := f.assign(orchestratorBot)
+	token := f.runToken(f.waitState(parent, "running").ID)
+	child := f.subIssue(token, map[string]any{"title": "목록 API", "description": "처음 설명", "assignee_id": "claude-opus", "status": "backlog"})
+
+	var row map[string]any
+	f.call(http.MethodPatch, "/api/v1/issues/TEST-2", token, map[string]any{"description": "고친 설명\n둘째 줄"}, &row)
+	if row["description"] != "고친 설명\n둘째 줄" {
+		t.Fatalf("description %v", row["description"])
+	}
+	f.call(http.MethodPatch, "/api/v1/issues/TEST-2", token, map[string]any{"assignee_id": nil}, &row)
+	var assignee sql.NullString
+	if err := f.conn.QueryRow(`SELECT assignee_id FROM issues WHERE id = ?`, child).Scan(&assignee); err != nil || assignee.Valid {
+		t.Fatalf("assignee %v %v", assignee, err)
+	}
+	// Moving the sub-issue under another parent is a person's call.
+	var refused map[string]any
+	f.call(http.MethodPatch, "/api/v1/issues/TEST-2", token, map[string]any{"parent_id": nil}, &refused, http.StatusBadRequest)
 }

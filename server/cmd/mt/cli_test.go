@@ -101,6 +101,35 @@ func TestCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(lastBody), &created); err != nil || created.Description != "Steps\nto repeat" {
 		t.Fatalf("create sent %s", lastBody)
 	}
+	for _, tt := range []struct {
+		name  string
+		stdin string
+		args  []string
+		check func(m map[string]any) bool
+	}{
+		{"update desc", "", []string{"--desc", "New text"}, func(m map[string]any) bool { return m["description"] == "New text" }},
+		{"update desc stdin", "Line 1\nLine 2\n", []string{"--desc", "-"}, func(m map[string]any) bool { return m["description"] == "Line 1\nLine 2" }},
+		{"update unassign", "", []string{"--assign", ""}, func(m map[string]any) bool { v, ok := m["assignee_id"]; return ok && v == nil }},
+		{"update assign", "", []string{"--assign", "worker"}, func(m map[string]any) bool { return m["assignee_id"] == "worker" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c.in = strings.NewReader(tt.stdin)
+			if err := c.run(ctx, append([]string{"issue", "update", "TEST-1"}, tt.args...)); err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal([]byte(lastBody), &m); err != nil || !tt.check(m) {
+				t.Fatalf("sent %s", lastBody)
+			}
+		})
+	}
+	c.in = strings.NewReader("Piped\nbody\n")
+	if err := c.run(ctx, []string{"issue", "create", "--project", "TEST", "--title", "Next", "--desc", "-"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lastBody), &created); err != nil || created.Description != "Piped\nbody" {
+		t.Fatalf("create from stdin sent %s", lastBody)
+	}
 	if err := c.run(ctx, []string{"issue", "update", "TEST-1", "--blocked-by", " , "}); err == nil {
 		t.Fatal("empty blocked-by keys must be rejected")
 	}
