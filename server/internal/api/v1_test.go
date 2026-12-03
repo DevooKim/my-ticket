@@ -19,7 +19,7 @@ func TestV1Issues(t *testing.T) {
 	}
 	defer conn.Close()
 	router := chi.NewRouter()
-	schema := Register(router)
+	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
 	RegisterSync(router, schema, store)
 	RegisterV1(schema, store)

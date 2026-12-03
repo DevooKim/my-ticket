@@ -166,7 +166,7 @@ func TestV1BlockedBy(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	router := chi.NewRouter()
-	schema := Register(router)
+	schema := Register(router, testBuild)
 	store := mtsync.New(conn)
 	RegisterSync(router, schema, store)
 	RegisterV1(schema, store)

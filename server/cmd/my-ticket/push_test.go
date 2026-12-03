@@ -16,7 +16,7 @@ import (
 func TestPushEndpointsNeedThePerson(t *testing.T) {
 	f := newRunnerFixture(t, "review")
 	// A second router over the same data, with push on.
-	router, schema, _ := newRouter(f.conn, f.store, f.auth, t.TempDir())
+	router, schema, _ := newRouter(f.conn, f.store, f.auth, t.TempDir(), testBuild)
 	api.RegisterPush(schema, push.New(f.conn, push.Config{Public: "public", Private: "private"}, nil))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

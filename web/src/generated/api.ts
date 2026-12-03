@@ -653,8 +653,10 @@ export interface components {
              * @example https://example.com/api/schemas/HealthResponseBody.json
              */
             readonly $schema?: string;
+            commit?: string;
             /** @enum {string} */
             status: "ok";
+            version: string;
         };
         Issue: {
             description?: string;

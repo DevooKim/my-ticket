@@ -11,9 +11,6 @@ import (
 	"my-ticket/server/internal/trust"
 )
 
-// Version is reported to the server on connect.
-const Version = "0.1.0"
-
 // Message types on /api/runner/ws (SPEC §8.4).
 const (
 	// Runner → server.

@@ -27,7 +27,7 @@ func TestWebSocketPingsWhenIdleAndStillDeliversChanges(t *testing.T) {
 	router := chi.NewRouter()
 	store := mtsync.New(conn)
 	store.SetPingInterval(20 * time.Millisecond)
-	RegisterSync(router, Register(router), store)
+	RegisterSync(router, Register(router, testBuild), store)
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 

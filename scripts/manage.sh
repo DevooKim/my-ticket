@@ -16,7 +16,7 @@ compose() { podman compose --env-file "${ENV_FILE}" -f "${ROOT}/compose.yaml" "$
 
 need_env() { [[ -f "${ENV_FILE}" ]] || die "missing .env: run '$0 password' first"; }
 
-build() { podman build -t "${IMAGE}" -f "${ROOT}/Dockerfile" "${ROOT}"; }
+build() { podman build --build-arg "VERSION=$("${ROOT}/scripts/version.sh")" -t "${IMAGE}" -f "${ROOT}/Dockerfile" "${ROOT}"; }
 
 services() {
   # Tailscale starts once it has a key or a saved login; until then the app runs on loopback only.

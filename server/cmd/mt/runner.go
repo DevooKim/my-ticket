@@ -21,6 +21,7 @@ import (
 	"my-ticket/server/internal/adapter/herdr"
 	"my-ticket/server/internal/runner"
 	"my-ticket/server/internal/trust"
+	"my-ticket/server/internal/version"
 )
 
 // newAdapter maps runner.toml's tool to its adapter; each tool adds a case.
@@ -179,7 +180,7 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	r := &runner.Runner{
-		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
+		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Version: version.Current().String(), Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
 		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log, Trust: files,
 	}
 	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)

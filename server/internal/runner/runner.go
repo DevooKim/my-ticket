@@ -22,11 +22,13 @@ import (
 
 // Runner holds one runner's settings. Zero durations take the SPEC defaults.
 type Runner struct {
-	URL     string
-	Token   string
-	Name    string
-	Tool    string
-	ADEs    []string
+	URL   string
+	Token string
+	Name  string
+	Tool  string
+	ADEs  []string
+	// Version is this binary's build version, reported to the server on connect (SPEC §19).
+	Version string
 	State   State
 	Adapter adapter.Adapter
 	Finish  FinishFunc
@@ -208,7 +210,7 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	hello := Message{T: TypeHello, Name: r.Name, Tool: r.Tool, ADEs: r.ADEs, Version: Version}
+	hello := Message{T: TypeHello, Name: r.Name, Tool: r.Tool, ADEs: r.ADEs, Version: r.Version}
 	for _, file := range files {
 		hello.Runs = append(hello.Runs, LocalRun{Run: file.Run, Terminal: file.Terminal})
 	}

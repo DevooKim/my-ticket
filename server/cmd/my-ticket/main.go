@@ -29,12 +29,19 @@ import (
 	"my-ticket/server/internal/push"
 	"my-ticket/server/internal/runner/hub"
 	mtsync "my-ticket/server/internal/sync"
+	"my-ticket/server/internal/version"
 	"my-ticket/server/web"
 )
 
 func main() {
 	openAPI := flag.Bool("openapi", false, "write the OpenAPI schema to stdout")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("my-ticket", version.Current())
+		return
+	}
 
 	if flag.Arg(0) == "backup" {
 		if err := runBackup(context.Background()); err != nil {
@@ -49,7 +56,7 @@ func main() {
 
 func run(ctx context.Context, openAPI bool) error {
 	if openAPI {
-		_, schema, _ := newRouter(nil, nil, nil, "")
+		_, schema, _ := newRouter(nil, nil, nil, "", version.Current())
 		api.RegisterPush(schema, nil)
 		if err := json.NewEncoder(os.Stdout).Encode(schema.OpenAPI()); err != nil {
 			return fmt.Errorf("write OpenAPI schema: %w", err)
@@ -79,7 +86,7 @@ func run(ctx context.Context, openAPI bool) error {
 	if !pusher.Enabled() {
 		log.Print("Web push is off: set MT_VAPID_PUBLIC and MT_VAPID_PRIVATE to turn it on")
 	}
-	router, schema, runners := newRouter(conn, store, authenticator, filepath.Join(dataDir, "files"))
+	router, schema, runners := newRouter(conn, store, authenticator, filepath.Join(dataDir, "files"), version.Current())
 	api.RegisterPush(schema, pusher)
 	go runners.Run(ctx)
 	if watcher, err := pusher.Watch(ctx, store); err != nil {
@@ -144,7 +151,7 @@ func runBackup(ctx context.Context) error {
 	return nil
 }
 
-func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, filesDir string) (*chi.Mux, huma.API, *hub.Hub) {
+func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, filesDir string, build version.Info) (*chi.Mux, huma.API, *hub.Hub) {
 	router := chi.NewRouter()
 	hash := func(string) []byte { return nil }
 	if authenticator != nil {
@@ -162,14 +169,14 @@ func newRouter(conn *sql.DB, store *mtsync.Store, authenticator *auth.Auth, file
 		router.HandleFunc("/oauth/authorize", oauth.Authorize)
 		router.HandleFunc("/oauth/token", oauth.Token)
 		// MCP tools call /api on this same router with the caller's token.
-		mcp := mcpserver.New(router, authenticator.TokenActor, oauth.ResourceMetadataURL, "1")
+		mcp := mcpserver.New(router, authenticator.TokenActor, oauth.ResourceMetadataURL, build.String())
 		router.Handle("/mcp", mcp.Full)
 		router.Handle("/mcp/readonly", mcp.ReadOnly)
 	}
 	if store == nil {
 		store = mtsync.New(conn)
 	}
-	schema := api.Register(router)
+	schema := api.Register(router, build)
 	api.RegisterSync(router, schema, store)
 	api.RegisterV1(schema, store)
 	files := attach.New(store, conn, filesDir)

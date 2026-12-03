@@ -50,7 +50,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, _, _ := newRouter(conn, mtsync.New(conn), a, t.TempDir())
+	router, _, _ := newRouter(conn, mtsync.New(conn), a, t.TempDir(), testBuild)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	full := rand.Text()

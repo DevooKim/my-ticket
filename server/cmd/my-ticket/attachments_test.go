@@ -41,7 +41,7 @@ func TestAttachments(t *testing.T) {
 	}
 	store := mtsync.New(conn)
 	dir := filepath.Join(t.TempDir(), "files")
-	router, _, _ := newRouter(conn, store, a, dir)
+	router, _, _ := newRouter(conn, store, a, dir, testBuild)
 	sweeper := attach.New(store, conn, dir)
 
 	serve := func(req *http.Request, cookie *http.Cookie) *httptest.ResponseRecorder {

@@ -24,7 +24,7 @@ func pushRouter(t *testing.T, cfg push.Config) (*chi.Mux, *push.Service) {
 	t.Cleanup(func() { _ = conn.Close() })
 	router := chi.NewRouter()
 	service := push.New(conn, cfg, nil)
-	RegisterPush(Register(router), service)
+	RegisterPush(Register(router, testBuild), service)
 	return router, service
 }
 

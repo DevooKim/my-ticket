@@ -1,5 +1,7 @@
 **
 !Dockerfile
+!VERSION
+!CHANGELOG.md
 !server/
 !server/**
 !web/
