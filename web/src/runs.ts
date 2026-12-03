@@ -21,6 +21,16 @@ export const isOpenRun = (run: Row) => !closed.has(String(run.state))
 // starting, running and finishing are the states that count toward the concurrent run limit (SPEC §8.3).
 export const isWorkingRun = (run: Row) => working.has(String(run.state))
 
+// What canceling an issue's run does to its sub-issues (SPEC §9): their open runs end too, and those not yet started go to the backlog.
+export function cancelEffects(issues: readonly Row[], runs: readonly Row[], issueId: unknown): { runs: number; held: number } {
+  const children = issues.filter(issue => issue.parent_id === issueId)
+  const ids = new Set(children.map(issue => String(issue.id)))
+  return {
+    runs: runs.filter(run => ids.has(String(run.issue_id)) && isOpenRun(run)).length,
+    held: children.filter(issue => issue.status === 'todo').length,
+  }
+}
+
 export const runnerQuietMs = 90_000
 
 export function runnerConnected(runner: Row, now: number): boolean {

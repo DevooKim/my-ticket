@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { attachCommand, botSpec, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec, runSummary } from './runs'
+import { attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, runDuration, runnerADEs, runnerConnected, runSpec, runSummary } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -73,4 +73,22 @@ test('summarizes a run by its failure, its summary, or the fix it was asked for'
   expect(runSummary({ state: 'queued', feedback: '빈 목록도' })).toBe('수정 요청 · 빈 목록도')
   expect(runSummary({ state: 'queued', feedback: null })).toBe('')
   expect(runSummary({ state: 'running' })).toBe('')
+})
+
+test('canceling a run ends its sub-issues\' open runs and holds the ones not yet started', () => {
+  const issues = [
+    { id: 'p', parent_id: null, status: 'in_progress' },
+    { id: 'a', parent_id: 'p', status: 'in_progress' },
+    { id: 'b', parent_id: 'p', status: 'todo' },
+    { id: 'c', parent_id: 'p', status: 'todo' },
+    { id: 'd', parent_id: 'p', status: 'done' },
+    { id: 'x', parent_id: 'other', status: 'todo' },
+  ]
+  const runs = [
+    { id: 1, issue_id: 'a', state: 'running' },
+    { id: 2, issue_id: 'd', state: 'succeeded' },
+    { id: 3, issue_id: 'x', state: 'running' },
+  ]
+  expect(cancelEffects(issues, runs, 'p')).toEqual({ runs: 1, held: 2 })
+  expect(cancelEffects(issues, runs, 'a')).toEqual({ runs: 0, held: 0 })
 })
