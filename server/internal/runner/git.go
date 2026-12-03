@@ -99,10 +99,20 @@ func checkRepo(ctx context.Context, path, worktree string) string {
 	return ""
 }
 
+// branchOwner says whose runs a worktree is prepared for: the runner's server,
+// whether it is the default runner, and whether the issue had an attempt
+// before this one.
+type branchOwner struct {
+	server     string
+	legacy     bool
+	prior      bool
+	githubRepo string
+}
+
 // prepareWorktree makes or reuses the run worktree on its branch and returns
 // whether an existing branch (local or fetched from remote) was carried over,
 // plus a failure reason or "" when ready.
-func prepareWorktree(ctx context.Context, repo, worktree, branch, base, githubRepo string) (bool, string) {
+func prepareWorktree(ctx context.Context, repo, worktree, branch, base string, owner branchOwner) (bool, string) {
 	if branch == "" || base == "" {
 		return false, "브랜치 정보 없음"
 	}
@@ -126,25 +136,36 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base, githubRe
 	args := []string{"worktree", "add", worktree, branch}
 	carried := true
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-		// Try carrying over the branch from the project's remote (SPEC §8.4).
-		remote := repoRemote(ctx, repo, githubRepo)
-		if _, fetchErr := git(ctx, repo, "fetch", remote, "refs/heads/"+branch+":refs/heads/"+branch); fetchErr != nil {
+		// Only an issue with an earlier attempt can have code on the project's
+		// remote (SPEC §8.4); a first attempt skips the network.
+		fetched := false
+		if owner.prior {
+			remote := repoRemote(ctx, repo, owner.githubRepo)
+			_, fetchErr := git(ctx, repo, "fetch", remote, "refs/heads/"+branch+":refs/heads/"+branch)
+			fetched = fetchErr == nil
+		}
+		if !fetched {
 			carried = false
 			if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
 				return false, "기준 브랜치 없음: " + base
 			}
 			args = []string{"worktree", "add", "-b", branch, worktree, base}
 		}
-	} else if reason := claimExistingBranch(ctx, repo, worktree, branch); reason != "" {
+	} else if reason := claimBranch(ctx, repo, worktree, branch, owner); reason != "" {
 		return false, reason
 	}
 	if _, err := git(ctx, repo, args...); err != nil {
 		return false, "워크트리 만들기 실패: " + err.Error()
 	}
-	// Recorded so another runner sharing the repository recognizes this worktree;
-	// git drops it with the branch.
+	// Recorded so another runner sharing the repository recognizes this
+	// worktree and its server; git drops both with the branch.
 	if _, err := git(ctx, repo, "config", ownerKey(branch), worktree); err != nil {
 		return false, "브랜치 주인 기록 실패: " + err.Error()
+	}
+	if owner.server != "" {
+		if _, err := git(ctx, repo, "config", serverKey(branch), owner.server); err != nil {
+			return false, "브랜치 주인 기록 실패: " + err.Error()
+		}
 	}
 	return carried, ""
 }
@@ -152,6 +173,54 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base, githubRe
 // ownerKey is the git setting that names the run worktree a branch was made
 // for.
 func ownerKey(branch string) string { return "branch." + branch + ".my-ticket-worktree" }
+
+// serverKey is the git setting that names the server whose issue a branch is
+// for. Two runners on one machine (two profiles) can get the same issue key
+// from different servers, and so the same branch name in a shared repository.
+func serverKey(branch string) string { return "branch." + branch + ".my-ticket-server" }
+
+// claimBranch decides whether an existing branch is this issue's. One made
+// for the same server is the same issue, so it is carried over from another
+// runner; one made for another server never is. A branch with no server
+// record predates 0.4.0 and keeps the earlier rule.
+func claimBranch(ctx context.Context, repo, worktree, branch string, owner branchOwner) string {
+	recorded, _ := git(ctx, repo, "config", "--get", serverKey(branch))
+	switch {
+	case recorded != "" && recorded == owner.server:
+		return claimExistingBranch(ctx, repo, worktree, branch)
+	case recorded != "":
+		return "브랜치가 이미 있음: " + branch + " (다른 서버의 러너가 만든 브랜치)"
+	}
+	return otherOwner(ctx, repo, worktree, branch, owner.legacy)
+}
+
+// otherOwner returns a failure reason when an existing branch made before
+// 0.4.0 is not this runner's: checked out in another worktree, or made for
+// another one. A branch with no record was made before runner profiles, so
+// by the default runner.
+func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool) string {
+	refused := "브랜치가 이미 있음: " + branch
+	list, err := git(ctx, repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "워크트리 목록 실패: " + err.Error()
+	}
+	path := ""
+	for line := range strings.SplitSeq(list, "\n") {
+		if value, ok := strings.CutPrefix(line, "worktree "); ok {
+			path = value
+		} else if line == "branch refs/heads/"+branch && resolved(path) != resolved(worktree) {
+			return refused + " (다른 워크트리: " + path + ")"
+		}
+	}
+	owner, err := git(ctx, repo, "config", "--get", ownerKey(branch))
+	switch {
+	case err == nil && owner != "" && resolved(owner) != resolved(worktree):
+		return refused + " (다른 러너의 워크트리: " + owner + ")"
+	case (err != nil || owner == "") && !legacy:
+		return refused + " (다른 러너가 만든 브랜치일 수 있음)"
+	}
+	return ""
+}
 
 // claimExistingBranch checks whether an existing local branch can be checked
 // out into worktree. If it is not checked out elsewhere it is reused directly.

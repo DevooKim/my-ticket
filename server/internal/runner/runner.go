@@ -128,6 +128,10 @@ func (r *Runner) defaults() {
 	}
 }
 
+func (r *Runner) branchOwner(job Job) branchOwner {
+	return branchOwner{server: r.URL, legacy: r.Profile == "", prior: job.Brief.Previous != nil, githubRepo: job.Brief.GithubRepo}
+}
+
 // WebSocketURL turns the server URL into the runner socket address.
 func WebSocketURL(server string) (string, error) {
 	server = strings.TrimRight(server, "/")
@@ -391,7 +395,7 @@ func (s *session) start(job Job, token string) {
 		fail(reason)
 		return
 	}
-	carriedOver, reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch, job.Brief.GithubRepo)
+	carriedOver, reason := prepareWorktree(s.ctx, job.Repo, worktree, job.Branch, job.BaseBranch, r.branchOwner(job))
 	if reason != "" {
 		fail(reason)
 		return
@@ -932,7 +936,7 @@ func (s *session) approve(job Job) {
 		}
 		s.report(Message{T: TypeState, Run: job.Run, State: "failed", Error: reason})
 	}
-	if _, reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch, job.Brief.GithubRepo); reason != "" {
+	if _, reason := prepareWorktree(s.ctx, job.Repo, file.Worktree, job.Branch, job.BaseBranch, r.branchOwner(job)); reason != "" {
 		fail(reason)
 		return
 	}

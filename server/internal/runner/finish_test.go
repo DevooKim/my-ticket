@@ -27,7 +27,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 func workOn(t *testing.T, repo string, state State, issue string) (worktree, branch string) {
 	t.Helper()
 	worktree, branch = state.Worktree(issue), "mt/"+strings.ToLower(issue)
-	if _, reason := prepareWorktree(t.Context(), repo, worktree, branch, "main", ""); reason != "" {
+	if _, reason := prepareWorktree(t.Context(), repo, worktree, branch, "main", testOwner); reason != "" {
 		t.Fatal(reason)
 	}
 	if err := os.WriteFile(filepath.Join(worktree, strings.ToLower(issue)+".txt"), []byte(issue+"\n"), 0o644); err != nil {
@@ -111,7 +111,7 @@ func TestFinishRefusesAWorktreeOfAnotherRepository(t *testing.T) {
 	if !hasBranch(t, second, branch) || !exists(worktree) {
 		t.Fatal("the other repository's branch or the run worktree was removed")
 	}
-	if _, reason := prepareWorktree(t.Context(), second, worktree, branch, "main", ""); !strings.Contains(reason, "저장소가 바뀜") {
+	if _, reason := prepareWorktree(t.Context(), second, worktree, branch, "main", testOwner); !strings.Contains(reason, "저장소가 바뀜") {
 		t.Fatalf("reuse = %q", reason)
 	}
 }
