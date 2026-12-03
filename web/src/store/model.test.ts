@@ -137,3 +137,17 @@ test('a failure toast after an info toast is not drawn as info', () => {
   expect(toastPatch({ toast: undefined, toastInfo: false })).toEqual({ toast: undefined, toastInfo: false })
   expect(toastPatch({})).toEqual({})
 })
+
+test('repository paths keep or drop trust results like the server, and a trust request shows as pending', () => {
+  const trusted = '[{"ade":"claude","result":"registered"}]'
+  const repo = { id: 'repo', project_id: 'project', runner_id: 'runner', path: '/work/a', trust: trusted, trust_at: '2026-01-01', trust_request: null, deleted_at: null }
+  const base = makeRows({ project_repos: [repo] })
+  const set = (id: string, path: string, trust?: boolean) => pending(id, 'project.repo.set', { id: 'other', project_id: 'project', runner_id: 'runner', path, ...(trust && { trust }) })
+  expect(replay(base, [set('same', '/work/a')]).project_repos.get('repo')).toEqual(repo)
+  const moved = replay(base, [set('move', '/work/b', true)]).project_repos.get('repo')
+  expect(moved).toMatchObject({ path: '/work/b', trust: null, trust_at: null, trust_request: 'move' })
+  expect(moved).not.toHaveProperty('trust', true)
+  expect(replay(base, [set('plain', '/work/b')]).project_repos.get('repo')).toMatchObject({ trust: null, trust_request: null })
+  expect(replay(base, [pending('again', 'project.repo.trust', { id: 'repo' })]).project_repos.get('repo')).toMatchObject({ trust: trusted, trust_request: 'again' })
+  expect(replay(makeRows(), [set('new', '/work/c', true)]).project_repos.get('other')).toMatchObject({ path: '/work/c', trust: null, trust_request: 'new' })
+})

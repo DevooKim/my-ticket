@@ -11,6 +11,7 @@ import { finishWarnings } from './runs'
 import { RunnerSettings, TokenSettings } from './settings-access'
 import { NotificationSettings } from './settings-push'
 import { store, useRows, useStore } from './store/hooks'
+import { trustResults, trustText } from './repo-trust'
 import { uuid7, type Project, type Row } from './store/model'
 
 function ColorInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -111,22 +112,38 @@ function ProjectForm({ project }: { project?: Project }) {
   </form>
 }
 
+function RepoTrust({ repo }: { repo: Row }) {
+  const pending = typeof repo.trust_request === 'string'
+  const results = trustResults(repo)
+  return <div className="repo-trust">
+    {pending
+      ? <span className="text-muted-foreground" role="status">등록 중</span>
+      : results?.map(item => <span key={item.ade} className={item.result === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>{trustText(item)}</span>)}
+    {!pending && <Button type="button" size="lg" variant="outline" onClick={() => { void store.request('project.repo.trust', { id: repo.id }) }}>신뢰 등록</Button>}
+  </div>
+}
+
 function RepoForm({ projectId, runner, repo }: { projectId: string; runner: Row; repo?: Row }) {
   const [busy, setBusy] = useState(false)
   const [path, setPath] = useState(String(repo?.path ?? ''))
+  const [trust, setTrust] = useState(true)
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = new FormData(event.currentTarget).get('path')?.toString().trim() ?? path
     if (!value || value === repo?.path) return
     setBusy(true)
-    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path: value })
+    await store.request('project.repo.set', { id: repo?.id ?? uuid7(), project_id: projectId, runner_id: runner.id, path: value, ...(trust && { trust: true }) })
     setBusy(false)
   }
-  return <form onSubmit={save} className="settings-form">
-    <RepoPathField runner={runner} path={path} onChange={setPath} />
-    <Button type="submit" size="lg" variant="outline" disabled={busy || !path.trim()}>저장</Button>
-    {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}
-  </form>
+  return <div className="grid gap-2">
+    <form onSubmit={save} className="settings-form">
+      <RepoPathField runner={runner} path={path} onChange={setPath} />
+      <label className="check-label"><input type="checkbox" checked={trust} onChange={event => setTrust(event.target.checked)} />ADE에서 신뢰함으로 등록</label>
+      <Button type="submit" size="lg" variant="outline" disabled={busy || !path.trim()}>저장</Button>
+      {repo && <Button type="button" size="lg" variant="ghost" disabled={busy} onClick={() => { void store.request('project.repo.remove', { id: repo.id }) }}>삭제</Button>}
+    </form>
+    {repo && <RepoTrust repo={repo} />}
+  </div>
 }
 
 function LabelForm({ label }: { label?: Row }) {
@@ -173,6 +190,7 @@ export function Settings({ projectId }: { projectId?: string }) {
       {project && <div className="grid gap-3 border-t border-hair pt-4">
         <h3>저장소 경로</h3>
         {!runners.length && <p className="text-muted-foreground">러너 없음</p>}
+        {repos.some(row => row.project_id === project.id) && <p className="text-muted-foreground">경로를 삭제해도 ADE의 신뢰는 그대로 남습니다.</p>}
         {runners.map(runner => {
           const repo = repos.find(row => row.project_id === project.id && row.runner_id === runner.id)
           return <RepoForm key={JSON.stringify([project.id, runner.id, repo?.path])} projectId={project.id} runner={runner} repo={repo} />

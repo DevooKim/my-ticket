@@ -83,7 +83,7 @@ function settledNotice(name: string, args: Row, notice: Row): boolean {
 
 export function replay(base: Rows, pending: Iterable<Pending>): Rows {
   return replace(base, (put, view) => {
-    for (const { request: { name, args }, at } of pending) {
+    for (const { request: { id: requestID, name, args }, at } of pending) {
       if (name === 'setting.set' && typeof args.key === 'string') {
         put('settings', args.key, { key: args.key, value: args.value })
         continue
@@ -97,13 +97,27 @@ export function replay(base: Rows, pending: Iterable<Pending>): Rows {
       let table = optimisticTables.get(kind)
       const id = args.id
       if (!table || typeof id !== 'string') continue
-      if (name === 'label.attach' || name === 'project.repo.set') {
-        const label = name === 'label.attach'
-        const fields = label ? ['issue_id', 'label_id'] : ['project_id', 'runner_id']
-        const links = label ? 'issue_labels' : 'project_repos'
-        const match = [...view(links).values()].find(row => fields.every(field => row[field] === args[field]))
-        const key = match ? rowID(links, match) : id
-        put(links, key, { ...args, id: key, deleted_at: null })
+      if (name === 'label.attach') {
+        const match = [...view('issue_labels').values()].find(row => row.issue_id === args.issue_id && row.label_id === args.label_id)
+        const key = match ? rowID('issue_labels', match) : id
+        put('issue_labels', key, { ...args, id: key, deleted_at: null })
+        continue
+      }
+      if (name === 'project.repo.set') {
+        // Same as the server: the request ID names the trust request, and a new path drops the old results.
+        const { trust, ...fields } = args
+        const match = [...view('project_repos').values()].find(row => row.project_id === args.project_id && row.runner_id === args.runner_id)
+        const key = match ? rowID('project_repos', match) : id
+        const kept = match && live(match) && match.path === args.path ? match : { trust: null, trust_at: null, trust_request: null }
+        put('project_repos', key, {
+          ...match, ...fields, id: key, deleted_at: null, trust: kept.trust ?? null, trust_at: kept.trust_at ?? null,
+          trust_request: trust === true ? requestID : kept.trust_request ?? null,
+        })
+        continue
+      }
+      if (name === 'project.repo.trust') {
+        const prior = view('project_repos').get(id)
+        if (prior && live(prior)) put('project_repos', id, { ...prior, trust_request: requestID })
         continue
       }
       if (name === 'label.detach' || name === 'project.repo.remove') {
