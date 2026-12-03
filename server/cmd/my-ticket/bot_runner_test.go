@@ -172,6 +172,12 @@ func TestSubIssueBotsStayOnTheParentsRunner(t *testing.T) {
 	// A person may take the sub-issue, and a bot on the same runner may too.
 	f.mutate("issue.update", map[string]any{"id": child, "patch": map[string]any{"assignee_id": mutate.SeedActorID}})
 	f.mutate("issue.update", map[string]any{"id": child, "patch": map[string]any{"assignee_id": seedBot}})
+	// Nor can the sub-issue's bot leave for the other runner while the family is open.
+	f.mutate("issue.update", map[string]any{"id": child, "patch": map[string]any{"status": "backlog"}})
+	if res := f.mutateAs(f.human, "bot.update", map[string]any{"id": seedBot, "patch": map[string]any{"runner_id": home.id}}); res.OK ||
+		!strings.HasPrefix(res.Error, "sub-issue bot runs on another runner: claude-opus is on home-server") {
+		t.Fatalf("moving a sub-issue's bot: %+v", res)
+	}
 }
 
 func TestFirstRunnerTakesTheBotsOfANewInstall(t *testing.T) {

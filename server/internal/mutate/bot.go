@@ -72,6 +72,11 @@ func (m *mutation) bot(action string, args object) error {
 		if err := m.updateBot(id, values); err != nil {
 			return err
 		}
+		if _, moved := values["runner_id"]; moved {
+			if err := m.keepFamiliesTogether(id); err != nil {
+				return err
+			}
+		}
 		if rename {
 			if err := m.update("actors", id, map[string]any{"name": name}); err != nil {
 				return err
@@ -160,6 +165,37 @@ func (m *mutation) placeBot(action, id string, values map[string]any) error {
 	// A runner that never reported may still be set up; the run fails later if the ADE is missing.
 	if seen.Valid && len(ades) > 0 && !slices.Contains(ades, ade) {
 		return rejected(fmt.Sprintf("runner has no ADE: %s is not on %s", ade, name))
+	}
+	return nil
+}
+
+// keepFamiliesTogether rejects moving a bot away from the runner of the
+// parent or sub-issues of the open issues it is assigned to (SPEC §9).
+func (m *mutation) keepFamiliesTogether(bot string) error {
+	rows, err := m.tx.QueryContext(m.ctx, `SELECT c.assignee_id, p.assignee_id FROM issues c JOIN issues p ON p.id = c.parent_id
+		WHERE (c.assignee_id = ? OR p.assignee_id = ?) AND c.assignee_id IS NOT NULL AND p.assignee_id IS NOT NULL
+		AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.status NOT IN ('done', 'canceled') AND p.status NOT IN ('done', 'canceled')
+		ORDER BY c.id`, bot, bot)
+	if err != nil {
+		return fmt.Errorf("read the bot's issue families: %w", err)
+	}
+	var pairs [][2]string
+	for rows.Next() {
+		var pair [2]string
+		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan issue family: %w", err)
+		}
+		pairs = append(pairs, pair)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate issue families: %w", err)
+	}
+	for _, pair := range pairs {
+		if err := m.sameRunner(pair[0], pair[1]); err != nil {
+			return err
+		}
 	}
 	return nil
 }
