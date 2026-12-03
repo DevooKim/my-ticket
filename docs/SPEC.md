@@ -545,7 +545,8 @@ queued → starting → running ⇄ waiting(질문 대기)
 
 업무용과 개인용은 봇이 쓰는 Claude, Codex, GitHub 계정도 다르다. 그래서 프로필마다 러너를 따로 띄우고, 러너마다 ADE 계정 환경을 정한다.
 
-- `mt runner register|start|status|install --profile NAME`. 이름 규칙은 `mt` 프로필과 같다(영문 소문자, 숫자, `-`). 러너의 프로필은 `mt` 프로필과 같은 이름을 쓰기를 권하지만 서로의 파일을 읽지 않는다. `--profile`이 없으면 `default`다.
+- `mt runner register|start|status|install --profile NAME`. 이름 규칙은 `mt` 프로필과 같다(영문 소문자, 숫자, `-`). `--profile`이 없거나 `--profile default`면 `default`다.
+  - `register --profile NAME`은 `--token`이 없으면 `mt` 프로필 `NAME`의 로그인으로 러너 토큰을 만든다(`MT_PROFILE`과 폴더 규칙은 보지 않는다). `--profile` 없는 `register`는 기본 프로필의 로그인을 쓴다. 이름을 주지 않으면 러너 이름은 `<호스트>-NAME`이다. 다시 등록해도 `ades`, `command.*`, `idle_after`, `[env]`는 남는다.
 - 프로필마다 따로인 것:
 
   | | `default` (지금과 같다) | 프로필 `NAME` |
@@ -556,8 +557,10 @@ queued → starting → running ⇄ waiting(질문 대기)
   | launchd | `my-ticket.runner` | `my-ticket.runner.NAME` |
   | systemd | `my-ticket-runner.service` | `my-ticket-runner-NAME.service` |
 
-  `MT_CONFIG_DIR`, `MT_STATE_DIR`을 주면 `~/.config/my-ticket`, `~/.local/state/my-ticket` 자리를 바꾼다. 자동 시작 항목은 `--profile NAME`을 붙여 `mt runner start`를 부른다. `default`의 상태 폴더에서 워크트리를 찾을 때 `runners/` 아래는 보지 않는다.
-- 러너 설정의 `[env]`: 에이전트를 띄울 때, 모델을 감지할 때, 폴더 신뢰를 등록할 때, `gh`와 `git`을 부를 때 이 환경을 더한다. 값의 `~`는 홈으로 푼다. 값은 서버로 보내지 않고 로그에도 남기지 않는다. `mt runner status`는 키 이름만 보인다. 신뢰 등록(아래)은 `[env]`의 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`을 따라 그 계정의 설정 파일을 고친다.
+  `MT_CONFIG_DIR`, `MT_STATE_DIR`을 주면 `~/.config/my-ticket`, `~/.local/state/my-ticket` 자리를 바꾼다. 자동 시작 항목은 이 바탕 폴더 둘을 넘기고 `--profile NAME`을 붙여 `mt runner start`를 부른다. `default`의 상태 폴더에서 실행 파일을 읽을 때 `runners/` 아래는 보지 않는다(`runs/`만 읽는다).
+- `mt runner status`는 `--profile`이 없으면 등록된 러너를 모두(`default` 먼저) 보이고, 둘 이상이면 블록마다 `Profile: NAME` 줄이 있다. `--json`은 지금처럼 `default` 러너 하나의 객체에 `profile`, `config`, `env`(키 이름), 그리고 러너가 둘 이상이면 `profiles`(이름 목록)를 더한다. `default`가 없으면 `--json`은 `--profile`을 달라고 실패한다. `--profile NAME`이면 그 러너만 보인다.
+- 지우는 명령은 없다. `mt runner install`이 끝에 지우는 법을 출력한다(macOS `launchctl bootout gui/<uid>/<label> && rm <plist>`, Linux `systemctl --user disable --now <유닛> && rm <유닛 파일>`, `--json`은 `remove`).
+- 러너 설정의 `[env]`: 에이전트를 띄울 때, 모델을 감지할 때, 폴더 신뢰를 등록할 때, `git`과 `gh`, 프로젝트의 테스트·배포 명령을 부를 때 이 환경을 더한다. 러너 프로세스가 물려받은 환경보다 `[env]`가 이긴다. 맨 앞 `~`는 홈으로 풀고, 빈 문자열은 그 변수를 지운다.
 
   ```toml
   tool = "herdr"
@@ -568,9 +571,18 @@ queued → starting → running ⇄ waiting(질문 대기)
   GH_CONFIG_DIR = "~/.config/gh-work"
   ```
 
-  지금의 러너 설정 읽기는 `key = value` 줄만 안다. `[env]` 표를 읽게 넓힌다. 모르는 표는 지금처럼 오류다.
-- 한 기기에 러너가 둘이면 같은 실행 도구(Herdr 코어)를 같이 쓴다. 터미널에 레이블 `runner=<러너 id>`를 더 달고, 끝난 터미널을 찾거나 지울 때(`hc ls --label …`) 이 레이블로도 거른다. 한 러너의 정리가 다른 러너의 터미널을 지우지 않게 하려는 것이다. 터미널 이름(`mt-lib-22`)은 겹쳐도 된다.
-- 워크트리는 상태 폴더가 달라 겹치지 않는다. 같은 저장소를 두 프로필의 러너가 쓰면 브랜치 이름(`mt/<이슈 번호>`)이 겹칠 수 있다. 한 서버 안에서는 프로젝트 키가 하나뿐이라 겹치지 않고, 서버가 다른 두 프로필이 같은 키의 프로젝트에 같은 저장소를 연결했을 때만 겹친다. 러너는 실행을 시작할 때 만들 브랜치가 이미 있고 자기 상태 폴더의 실행 것이 아니면 그 실행을 실패로 올린다("브랜치가 이미 있음: mt/lib-22"). 다른 러너의 브랜치를 쓰거나 지우지 않는다.
+  - 표는 파일 끝에 둔다(TOML처럼 표 뒤의 줄은 모두 표 안이다). 모르는 표, 같은 키 두 번, 따옴표 없는 값은 오류다.
+  - 키는 영문 대문자, 숫자, `_`(숫자로 시작하지 않는다). 러너가 쓰는 `PATH`(에이전트 PATH 맨 앞에 `mt` 폴더를 넣는다), `HOME`(모든 기본 폴더의 바탕), `MT_*`(`mt`의 폴더와 프로필), `HC_*`(Herdr 코어)는 받지 않는다.
+  - 에이전트: Herdr의 `hc run`에는 환경을 넘기는 옵션이 없고 터미널은 Herdr 코어의 환경을 받으므로, ADE 명령을 `env [-u 키] 키=값 … <ADE 명령>`으로 감싼다(`mt` 폴더를 PATH에 넣는 `sh -c` 감싸기 안쪽). 값은 터미널 이름과 레이블, `hc ls`에 나오지 않지만 명령줄이라 `ps`와 `hc get`에는 보인다. 값은 경로라 받아들인다. 토큰 같은 비밀 값은 넣지 않는다(README에 적는다).
+  - 모델 감지는 같은 `env` 감싸기로 ADE에 묻는다. `git`, `gh`, 테스트·배포 명령은 프로세스 환경에 더한다(`git push`의 자격 증명 도우미도 받는다).
+  - 값은 서버로 보내지 않고 로그에도 남기지 않는다. `mt runner status`는 키 이름만 보인다. 도구의 오류나 출력에 값이 섞이면 러너가 서버로 보내는 글(오류, 출력, 모델 감지 오류)과 러너 로그에서 `$키`로 바꾼다.
+  - 신뢰 등록(아래)은 `[env]`의 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`을 따라 그 계정의 설정 파일을 고친다. `[env]`에 없는 키는 러너 프로세스의 값을, 빈 값이면 기본 위치(`~/.claude.json`, `~/.codex/config.toml`)를 쓴다.
+- 한 기기에 러너가 둘이면 같은 실행 도구(Herdr 코어)를 같이 쓴다. 터미널에 레이블 `runner=<러너 id>`를 더 단다. 이슈의 끝난 터미널을 지울 때(`remove`, 성공 뒤 정리) `hc ls --label runner=<id>`로 자기 것만 고른다. 한 러너의 정리가 다른 러너의 터미널을 지우지 않게 하려는 것이다.
+  - 레이블이 없는 터미널(0.2.0 전에 띄운 것)은 `default` 러너의 것으로 본다. `hc ls`는 레이블을 보이지 않으므로 `default` 러너는 나머지 터미널을 `hc get`으로 하나씩 보고 `runner` 레이블이 없는 것만 지운다. 프로필 러너는 레이블이 맞는 것만 지운다. 수정 요청으로 넘겨받는 터미널(`Adopt`)에는 `runner` 레이블을 단다.
+  - `hc`의 터미널 이름은 살아 있는 터미널 사이에서 하나뿐이어야 하고, 서버가 다르면 같은 이슈 번호가 동시에 돌 수 있다. 그래서 프로필 러너의 터미널 이름에는 프로필(앞 16자)을 넣는다(`mt-work-lib-22`). `default`는 지금처럼 `mt-lib-22`다.
+- 워크트리는 상태 폴더가 달라 겹치지 않는다. 같은 저장소를 두 프로필의 러너가 쓰면 브랜치 이름(`mt/<이슈 번호>`)이 겹칠 수 있다. 한 서버 안에서는 프로젝트 키가 하나뿐이라 겹치지 않고, 서버가 다른 두 프로필이 같은 키의 프로젝트에 같은 저장소를 연결했을 때만 겹친다.
+  - 러너는 브랜치를 만들 때 저장소의 git 설정 `branch.<브랜치>.my-ticket-worktree`에 자기 워크트리 경로를 적는다(브랜치를 지우면 git이 같이 지운다).
+  - 만들 브랜치가 이미 있으면: 다른 워크트리에 체크아웃돼 있거나, 적힌 워크트리가 자기 것이 아니거나, 적힌 것이 없는데 자기가 프로필 러너이면 그 실행을 실패로 올린다("브랜치가 이미 있음: mt/lib-22 (…)"). 적힌 것이 없는 브랜치는 0.2.0 전에 `default` 러너가 만든 것으로 보고 `default` 러너만 이어 쓴다. 다른 러너의 브랜치를 쓰거나 지우지 않는다.
 - 실행의 워크트리 안에서 `mt`는 모든 러너 프로필의 상태 폴더(`default`와 `runners/*`)에서 그 워크트리를 찾는다(§8.7).
 - Mac 앱의 내장 러너는 `default`만 띄운다(§12).
 
@@ -605,7 +617,7 @@ Claude Code와 Codex는 처음 보는 저장소에서 "이 폴더를 신뢰합�
 
 ```
 hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
-  --label app=my-ticket --label issue=LIB-22 --label run=<실행 id> \
+  --label app=my-ticket --label issue=LIB-22 --label run=<실행 id> --label runner=<러너 id> \
   <ADE를 띄우는 명령> "<첫 메시지>"
 ```
 
@@ -666,7 +678,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
   - 같은 저장소의 완료 단계는 한 번에 하나씩 한다. 워크트리가 실행을 시작한 저장소의 것이 아니면(그사이 저장소 설정이 바뀜) 합치지도 지우지도 않고 실패로 올린다.
 - **봇이 합쳤을 때**: 러너는 브랜치가 기준 브랜치에 들어갔는지(`git merge-base --is-ancestor`) 확인한 뒤 워크트리와 브랜치를 지운다. 워크트리에 커밋하지 않은 변경이 있으면 둘 다 남기고 실행 기록에 적는다. 들어가지 않았으면 확인함에 실패("mt/lib-22이 main에 머지되지 않음")로 올리고 워크트리를 남긴다. 러너는 이 봇의 프로젝트 명령을 돌리지 않는다.
 - 러너가 하는 단계에서 테스트나 배포가 실패하면 확인함에 실패로 올리고 출력의 끝부분(20줄)을 붙인다. 테스트, push, 배포의 출력(끝 100줄)은 실행 기록에 "실행" 줄로 남는다.
-- **끝난 터미널**: 실행이 성공해 이슈가 완료되면 러너가 그 이슈의 끝난 터미널(레이블 `app=my-ticket`, `issue=<번호>`)을 모두 지운다(`hc rm`).
+- **끝난 터미널**: 실행이 성공해 이슈가 완료되면 러너가 그 이슈의 끝난 터미널(레이블 `app=my-ticket`, `issue=<번호>`, 자기 `runner`, §8.4)을 모두 지운다(`hc rm`).
   - 취소한 실행의 터미널은 바로 지운다. 수정 요청으로 다음 시도가 넘겨받은 터미널은 지우지 않는다.
   - 실패한 실행의 터미널은 화면을 볼 수 있게 kill만 하고 남긴다. 그 이슈가 완료·취소·삭제되거나 다음 시도(재실행)가 생기면 지운다.
   - 서버가 러너에 `remove{run, issue}`를 보내고, 러너는 그 실행의 끝난 터미널(레이블 `run=<실행 id>`까지 맞는 것)만 지운 뒤 `removed{run}`으로 알린다. 서버는 `run_cleanups`(동기화 안 함)에 적고, 알림을 받을 때까지 러너가 다시 붙으면 다시 보낸다. 아직 살아 있는 터미널이면 먼저 닫고, 닫지 못하면 지우지 않고 다음 연결 때 다시 한다.
@@ -756,7 +768,7 @@ hc run --bg --no-parent --name mt-lib-22 --cwd <워크트리> \
 - 고르는 순서: ① 실행의 워크트리 안이면 그 실행의 토큰(`--profile`을 줘도, 없는 이름이어도 같다) → ② `--profile` → ③ `MT_PROFILE` → ④ 폴더 규칙(현재 폴더가 규칙의 경로 아래면 그 프로필, 여럿이면 가장 긴 경로) → ⑤ 기본 프로필. 없는 이름이면 고를 수 있는 이름을 알려 주며 실패한다("없는 프로필: nope. 고를 수 있는 이름: personal, work").
 - **폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓴다.** 프로젝트의 저장소 경로(프로젝트 설정)나 봇이 일하는 폴더와는 상관없다. 없어도 된다. 도움말, 설명서, README에 이 말을 적는다.
 - 에이전트 스킬: `mt skill`(실행 밖)은 프로필이 둘 이상이면 맨 위에 `프로필: work (폴더 규칙 ~/Dev/work)`처럼 지금 프로필과 고른 이유(`--profile`, `MT_PROFILE`, `폴더 규칙 <경로>`, `기본`)를 적는다. 하나뿐이거나 설정이 없으면 그 줄이 없다. 설명서는 사용자가 "업무용에"처럼 프로필을 말하면 `--profile`을 쓰고, 말이 없으면 고르지 않으며(폴더 규칙과 기본을 따른다), 프로필 목록은 `mt profile list`이고, `mt profile use|dir|remove`와 `mt login`은 에이전트가 하지 않는다고 알린다.
-- `mt runner …`의 프로필은 러너 설정과 상태 폴더를 나누는 별개의 이름이다(§8.4). `--profile`이 없는 `mt runner register`가 쓰는 로그인은 기본 프로필이다.
+- `mt runner …`의 `--profile`은 러너 설정과 상태 폴더를 고르는 이름이다(§8.4). 전역 `--profile`처럼 서버를 고르지 않고, `MT_PROFILE`과 폴더 규칙은 보지 않는다. `mt runner register --profile NAME`이 토큰을 만들 때만 `mt` 프로필 `NAME`의 로그인을 쓰고, `--profile`이 없으면 기본 프로필의 로그인을 쓴다.
 
 **첫 메시지**(러너가 조립한다): 이슈 번호와 제목, 설명, 댓글, 부모 이슈 요약, 봇의 `instructions`, 어디까지 할지(§8.6), 그리고 고정 규칙.
 
