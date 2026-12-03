@@ -222,6 +222,13 @@ fn read_loop(
                                 apply(engine, &mut batch, events)?;
                             }
                         }
+                        Some(Incoming::Cursor(seq)) => {
+                            // The changes before the ping come first.
+                            apply(engine, &mut batch, events)?;
+                            if engine.lock().advance(seq)? {
+                                events(SyncEvent::Changed);
+                            }
+                        }
                         Some(Incoming::Resync) => {
                             // Changes still in the batch are part of the view being dropped.
                             batch.clear();

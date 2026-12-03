@@ -1,7 +1,7 @@
 import { accountHeaders, currentAccount, meStore, readMe, setCurrentAccount, withAccount, type Me } from '../account'
 import { countOutbox, deleteCache, enqueue, loadCache, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
 import {
-  applyChanges, isResync, makeRows, object, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
+  applyChanges, isResync, makeRows, object, pingCursor, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
 import { leavePush } from '../push'
@@ -187,6 +187,8 @@ export class LocalStore {
       // Also covers a handshake that never completes.
       silence.touch()
       const inbox: Change[] = []
+      // The furthest cursor a ping carried since the last write; it is saved after the changes before it.
+      let through: number | undefined
       let batch: ReturnType<typeof setTimeout> | undefined
       // Set once the server said resync: this socket's later frames and its close are no longer acted on.
       let resyncing = false
@@ -207,6 +209,7 @@ export class LocalStore {
             resyncing = true
             clearTimeout(batch)
             inbox.length = 0
+            through = undefined
             silence.stop()
             if (this.ws === ws) this.ws = undefined
             this.runEvents.socketClosed()
@@ -215,14 +218,18 @@ export class LocalStore {
             return
           }
           this.runEvents.message(data)
+          const cursor = pingCursor(data)
           const change = readChange(data)
-          if (!change) return
-          inbox.push(change)
+          if (cursor !== undefined) through = Math.max(through ?? 0, cursor)
+          else if (change) inbox.push(change)
+          else return
           batch ??= setTimeout(() => {
             batch = undefined
             const changes = inbox.splice(0)
+            const cursor = through
+            through = undefined
             void this.write(async () => {
-              if (this.ws === ws) await this.receive(changes)
+              if (this.ws === ws) await this.receive(changes, cursor)
             }).catch(() => {})
           }, 16)
         } catch {
@@ -275,18 +282,19 @@ export class LocalStore {
     return run
   }
 
-  private async receive(changes: Change[]) {
+  // receive saves changes and moves the cursor to the last of them, or to a ping's cursor past them.
+  private async receive(changes: Change[], cursor?: number) {
     if (!this.db) return
     const fresh = changes.filter(change => change.seq > (this.lastSeq ?? -1))
-    const last = fresh.at(-1)
-    if (!last) return
-    const settled = [...this.accepted].filter(([, seq]) => seq <= last.seq).map(([id]) => id)
-    await saveChanges(this.db, fresh, last.seq, settled)
+    const last = Math.max(fresh.at(-1)?.seq ?? -1, cursor ?? -1)
+    if (last <= (this.lastSeq ?? -1)) return
+    const settled = [...this.accepted].filter(([, seq]) => seq <= last).map(([id]) => id)
+    await saveChanges(this.db, fresh, last, settled)
     if (this.session.signal.aborted) return
-    this.lastSeq = last.seq
+    this.lastSeq = last
     this.base = applyChanges(this.base, fresh)
-    settle(this.outbox, this.accepted, last.seq)
-    this.publish({}, true)
+    settle(this.outbox, this.accepted, last)
+    if (fresh.length || settled.length) this.publish({}, true)
   }
 
   async request(name: string, args: Row) {

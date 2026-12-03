@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
+import { applyChanges, findIssue, isResync, issueNumber, issueRef, live, makeRows, openBlockers, pingCursor, rebase, rejectionText, relativeTime, replay, settle, toastPatch, uuid7, type Issue, type Pending } from './model'
 
 const issue: Issue = {
   id: 'issue', project_id: 'project', title: '처음', number: 10, status: 'backlog', created_at: '2026-01-01',
@@ -223,4 +223,11 @@ test('a resync drops the rows of a deleted project and keeps what waits to be se
   expect(rows.issues.has('old')).toBe(false)
   expect(rows.comments.size).toBe(0)
   expect(rows.issues.get(issue.id)?.title).toBe('보낼 것')
+})
+
+test('a ping carries the cursor past changes the account does not see (SPEC §7.2)', () => {
+  expect(pingCursor({ t: 'ping', seq: 42 })).toBe(42)
+  expect(pingCursor({ t: 'ping' })).toBeUndefined()
+  expect(pingCursor({ t: 'ping', seq: -1 })).toBeUndefined()
+  expect(pingCursor({ t: 'change', seq: 42 })).toBeUndefined()
 })

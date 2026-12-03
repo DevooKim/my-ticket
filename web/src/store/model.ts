@@ -219,6 +219,12 @@ export function isResync(data: unknown) {
   return object(data) && data.t === 'resync'
 }
 
+// The cursor a ping carries (SPEC §7.2): every change the account sees up to it has been sent before the ping, so
+// the device may move past the ones it does not see.
+export function pingCursor(data: unknown): number | undefined {
+  return object(data) && data.t === 'ping' && sequence(data.seq) ? data.seq : undefined
+}
+
 export type Relation = Row & { readonly id: string; readonly issue_id: string; readonly other_id: string; readonly type: 'blocks' | 'related' }
 
 // Same rule as the server's start check: a blocker only stops blocking once it is done.

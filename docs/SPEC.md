@@ -338,7 +338,7 @@ changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, entity, entity_id, op, row JSON, 
 | `GET /api/sync/changes?since=N&limit=M` | `{changes: [...], seq}` N 뒤의 변경 가운데 이 계정에게 보이는 것. 다시 받아야 하면 `{changes: [], seq: N, resync: true}`(§7.7) |
 | `WS /api/sync/ws?since=N` | 먼저 N 뒤의 변경을 보내고, 그 뒤로 새 변경을 바로 보낸다. 이 계정에게 보이는 것만 |
 
-세 요청 모두 요청한 계정(세션, 토큰)의 범위로 거른다. 웹의 세션은 어느 계정인지 밝혀야 하고(§7.4), WebSocket은 헤더를 붙일 수 없어 `?account=<계정 id>`로 밝힌다. 거르는 쪽에서 `seq`는 건너뛴 변경까지 포함한 마지막 순번이다. 그래야 보이지 않는 변경 뒤로 커서가 나아간다. WebSocket은 보이지 않는 변경에는 아무것도 보내지 않는다. 기기의 `lastSeq`는 다음에 받는 변경에서 나아가고, 다시 붙을 때 서버가 그 사이를 다시 건너뛴다.
+세 요청 모두 요청한 계정(세션, 토큰)의 범위로 거른다. 웹의 세션은 어느 계정인지 밝혀야 하고(§7.4), WebSocket은 헤더를 붙일 수 없어 `?account=<계정 id>`로 밝힌다. 거르는 쪽에서 `seq`는 건너뛴 변경까지 포함한 마지막 순번이다. 그래야 보이지 않는 변경 뒤로 커서가 나아간다. WebSocket은 보이지 않는 변경에는 아무것도 보내지 않는다. 대신 `ping`에 그때까지 읽은 순번(`seq`)을 싣는다. 그 순번까지 이 계정에게 보이는 변경은 이미 모두 보냈으므로, 기기는 받은 변경을 저장한 뒤 `lastSeq`를 그 순번으로 옮긴다.
 
 WebSocket 메시지(서버 → 기기):
 
@@ -348,7 +348,7 @@ WebSocket 메시지(서버 → 기기):
 ```
 
 ```json
-{"t":"ping"}
+{"t":"ping","seq":1042}
 {"t":"resync"}
 ```
 

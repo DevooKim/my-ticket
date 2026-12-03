@@ -109,7 +109,9 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 			return
 		case <-wake:
 		case <-ticker.C:
-			if err := writeMessage(ctx, conn, bareMessage{Type: "ping"}); err != nil {
+			// The cursor moves the device past changes it does not see (SPEC §7.2):
+			// every change it sees up to since has been written before this.
+			if err := writeMessage(ctx, conn, pingMessage{Type: "ping", Seq: since}); err != nil {
 				return
 			}
 			// Waiting here would stall the reader, which has to run for the pong to arrive.
@@ -128,9 +130,14 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 	}
 }
 
-// bareMessage is a message with no body: ping or resync.
+// bareMessage is a message with no body: resync.
 type bareMessage struct {
 	Type string `json:"t"`
+}
+
+type pingMessage struct {
+	Type string `json:"t"`
+	Seq  int64  `json:"seq"`
 }
 
 type watchCommand struct {

@@ -134,6 +134,28 @@ impl Engine {
         Ok(true)
     }
 
+    /// Moves `last_seq` to a ping's cursor, past changes the account does not
+    /// see (SPEC §7.2). Returns whether a waiting request settled.
+    pub fn advance(&mut self, seq: i64) -> Result<bool> {
+        if self.last_seq.is_none_or(|last| seq <= last) {
+            return Ok(false);
+        }
+        let settled: Vec<String> = self
+            .accepted
+            .iter()
+            .filter(|(_, through)| **through <= seq)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.store.save_changes(&[], seq, &settled)?;
+        self.last_seq = Some(seq);
+        settle(&mut self.outbox, &mut self.accepted, seq, None);
+        if settled.is_empty() {
+            return Ok(false);
+        }
+        self.refresh();
+        Ok(true)
+    }
+
     /// Queues a named request (SPEC §7.3) and shows its effect at once.
     /// Fails without a stored copy, as the web does, so nothing is typed into a void.
     pub fn request(&mut self, name: &str, args: Value) -> Result<String> {
@@ -356,6 +378,22 @@ mod tests {
         assert_eq!(engine.pending(), 0);
         drop(engine);
         assert_eq!(Engine::open(&path).unwrap().pending(), 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_ping_moves_the_cursor_forward_only() {
+        let path = temp_path("engine-cursor");
+        let mut engine = Engine::open(&path).unwrap();
+        assert!(!engine.advance(5).unwrap(), "no cursor before a bootstrap");
+        assert_eq!(engine.last_seq(), None);
+        engine.bootstrap(3, &json!({})).unwrap();
+        engine.advance(9).unwrap();
+        assert_eq!(engine.last_seq(), Some(9));
+        engine.advance(4).unwrap();
+        assert_eq!(engine.last_seq(), Some(9));
+        drop(engine);
+        assert_eq!(Engine::open(&path).unwrap().last_seq(), Some(9));
         let _ = std::fs::remove_file(path);
     }
 

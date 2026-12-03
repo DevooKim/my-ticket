@@ -205,7 +205,8 @@ func (s *syncSocket) until(stop func(syncMessage) bool) string {
 
 // leaks checks every way one account's devices sync against the rows of
 // another (SPEC §7.6): bootstrap, the change log from 0, and a WebSocket
-// catching up from 0 and then listening while the other account writes.
+// catching up from 0 and then listening while the other account writes, its
+// cursor still moving (§7.2).
 func (f *ownershipFixture) leaks(me, them *party, mine, theirs secrets) {
 	t := f.t
 	for _, cred := range []credential{viaSession, viaPerson, viaBot, viaRun} {
@@ -254,14 +255,19 @@ func (f *ownershipFixture) leaks(me, them *party, mine, theirs secrets) {
 		if status != http.StatusOK || json.Unmarshal([]byte(out), &page) != nil || len(page.Changes) != 0 || page.Seq < afterThem.Seq {
 			t.Fatalf("changes for %s while %s writes: %s (their last seq %d)", where, them.name, out, afterThem.Seq)
 		}
-		// Everything the socket hears up to this account's next write is its own.
+		// The socket's ping carries the cursor past them, with no change of theirs before it.
+		heard := ws.until(func(m syncMessage) bool { return m.T == "ping" && m.Seq >= afterThem.Seq })
+		// Then everything up to this account's next write is its own.
 		mark := newID(t)
 		f.must(me, "comment.create", map[string]any{"id": mark, "issue_id": me.issue, "body": "확인"})
-		heard := ws.until(func(m syncMessage) bool { return m.ID == mark })
+		heard += ws.until(func(m syncMessage) bool { return m.ID == mark })
 		clean(t, "live WebSocket of "+where, heard, theirs)
-		for _, line := range strings.Split(strings.TrimSpace(heard), "\n") {
+		for _, line := range strings.Split(heard, "\n") {
 			var m syncMessage
-			if json.Unmarshal([]byte(line), &m) != nil || m.Seq <= last {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			if json.Unmarshal([]byte(line), &m) != nil || m.T == "change" && m.Seq <= last {
 				t.Errorf("live WebSocket of %s: %s", where, line)
 			}
 		}
@@ -294,6 +300,8 @@ func (f *ownershipFixture) leaks(me, them *party, mine, theirs secrets) {
 // any way of syncing, in either direction (SPEC §7.6).
 func TestSyncKeepsAccountsApart(t *testing.T) {
 	f, a, b := newOwnershipFixture(t)
+	// No sync socket is open yet; a quick ping shows the cursor moving.
+	f.store.SetPingInterval(100 * time.Millisecond)
 	ofA, ofB := f.secretsOf(a), f.secretsOf(b)
 	t.Run("B from A", func(t *testing.T) { f.t = t; f.leaks(b, a, ofB, ofA) })
 	t.Run("A from B", func(t *testing.T) { f.t = t; f.leaks(a, b, ofA, ofB) })

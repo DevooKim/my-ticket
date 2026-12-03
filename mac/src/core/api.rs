@@ -50,6 +50,9 @@ pub enum Incoming {
     Change(Change),
     /// The account's view changed: drop the rows and bootstrap again (SPEC §7.7).
     Resync,
+    /// A ping's cursor: every change the account sees up to it was sent
+    /// before it, so the device moves past the ones it does not see (SPEC §7.2).
+    Cursor(i64),
 }
 
 /// One WebSocket message. `Ok(None)` for messages the app ignores (ping,
@@ -59,6 +62,13 @@ pub fn parse_message(text: &str) -> Result<Option<Incoming>> {
     match data.get("t").and_then(Value::as_str) {
         Some("change") => {}
         Some("resync") => return Ok(Some(Incoming::Resync)),
+        Some("ping") => {
+            return Ok(data
+                .get("seq")
+                .and_then(Value::as_i64)
+                .filter(|s| *s >= 0)
+                .map(Incoming::Cursor))
+        }
         _ => return Ok(None),
     }
     let entity = data
@@ -234,6 +244,10 @@ mod tests {
         };
         assert_eq!((change.seq, change.entity, change.op), (3, "bots", Op::Put));
         assert_eq!(parse_message(r#"{"t":"ping"}"#).unwrap(), None);
+        assert_eq!(
+            parse_message(r#"{"t":"ping","seq":42}"#).unwrap(),
+            Some(Incoming::Cursor(42))
+        );
         assert_eq!(
             parse_message(r#"{"t":"resync"}"#).unwrap(),
             Some(Incoming::Resync)
