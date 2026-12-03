@@ -370,7 +370,7 @@ func sessionHash(value string) []byte {
 	return h.Sum(nil)
 }
 
-// A 0.1.0 database (migrated to 00019) with data, a browser session, API
+// A 0.1.0 database (the v0.1.0 tag stops at migration 00017) with data, a browser session, API
 // tokens and a runner keeps working on the new server; the first account logs
 // in with the password alone, chooses a login, and uses it after a restart.
 func TestUpgradeFromOneAccountDatabase(t *testing.T) {
@@ -379,7 +379,7 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MigrateTo(t.Context(), old, 19); err != nil {
+	if err := db.MigrateTo(t.Context(), old, 17); err != nil {
 		t.Fatal(err)
 	}
 	const (
