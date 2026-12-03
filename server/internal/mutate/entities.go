@@ -38,7 +38,7 @@ func (m *mutation) entity(kind, action string, args object) error {
 	if kind == "label" && (action == "attach" || action == "detach") {
 		return m.issueLabel(action, args)
 	}
-	if kind == "project" && (action == "repo.set" || action == "repo.remove") {
+	if kind == "project" && (action == "repo.set" || action == "repo.remove" || action == "repo.trust") {
 		return m.projectRepo(action, args)
 	}
 	id, err := args.takeID("id")
@@ -367,7 +367,8 @@ func (m *mutation) issueLabel(action string, args object) error {
 }
 
 func (m *mutation) projectRepo(action string, args object) error {
-	// The runner checks out and runs agents in this path, so bots cannot move it.
+	// The runner checks out and runs agents in this path, and registers it as
+	// trusted in its ADEs, so bots can neither move it nor ask for that.
 	if m.actor != SeedActorID {
 		return rejected("only the human can set repository paths")
 	}
@@ -375,10 +376,23 @@ func (m *mutation) projectRepo(action string, args object) error {
 	if err != nil {
 		return err
 	}
-	if action == "repo.remove" {
+	switch action {
+	case "repo.remove":
+		// The ADEs keep trusting the folder: it may be trusted for other work too.
 		return m.delete("project_repos", id, args)
+	case "repo.trust":
+		if len(args) != 0 {
+			return rejected("unexpected arguments")
+		}
+		if err := m.live("project_repos", id); err != nil {
+			return err
+		}
+		if err := m.update("project_repos", id, map[string]any{"trust_request": m.id}); err != nil {
+			return err
+		}
+		return m.record("project_repos", id, "put")
 	}
-	values, err := args.fields(map[string]field{"project_id": idField, "runner_id": idField, "path": nonempty})
+	values, err := args.fields(map[string]field{"project_id": idField, "runner_id": idField, "path": nonempty, "trust": boolean})
 	if err != nil {
 		return err
 	}
@@ -394,11 +408,25 @@ func (m *mutation) projectRepo(action string, args object) error {
 	if err := m.live("runners", values["runner_id"]); err != nil {
 		return err
 	}
-	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO project_repos (id, project_id, runner_id, path) VALUES (?, ?, ?, ?)
-		ON CONFLICT(project_id, runner_id) DO UPDATE SET path = excluded.path, deleted_at = NULL RETURNING id`,
-		id, values["project_id"], values["runner_id"], values["path"]).Scan(&id)
+	// The mutation's ID names the trust request; the runner answers with it.
+	var request any
+	if trust, _ := values["trust"].(bool); trust {
+		request = m.id
+	}
+	// A new path drops the old path's trust results; the same path keeps them.
+	err = m.tx.QueryRowContext(m.ctx, `INSERT INTO project_repos (id, project_id, runner_id, path, trust_request) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, runner_id) DO UPDATE SET
+			trust_request = COALESCE(excluded.trust_request, CASE WHEN `+samePath+` THEN project_repos.trust_request END),
+			trust = CASE WHEN `+samePath+` THEN project_repos.trust END,
+			trust_at = CASE WHEN `+samePath+` THEN project_repos.trust_at END,
+			path = excluded.path, deleted_at = NULL
+		RETURNING id`,
+		id, values["project_id"], values["runner_id"], values["path"], request).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("set project repository: %w", err)
 	}
 	return m.record("project_repos", id, "put")
 }
+
+// samePath is true in an upsert of project_repos that keeps a live row's path.
+const samePath = `project_repos.path = excluded.path AND project_repos.deleted_at IS NULL`

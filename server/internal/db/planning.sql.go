@@ -485,7 +485,7 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 }
 
 const getProjectRepo = `-- name: GetProjectRepo :one
-SELECT id, project_id, runner_id, path, deleted_at FROM project_repos WHERE id = ?
+SELECT id, project_id, runner_id, path, deleted_at, trust_request, trust, trust_at FROM project_repos WHERE id = ?
 `
 
 func (q *Queries) GetProjectRepo(ctx context.Context, id string) (ProjectRepo, error) {
@@ -497,6 +497,9 @@ func (q *Queries) GetProjectRepo(ctx context.Context, id string) (ProjectRepo, e
 		&i.RunnerID,
 		&i.Path,
 		&i.DeletedAt,
+		&i.TrustRequest,
+		&i.Trust,
+		&i.TrustAt,
 	)
 	return i, err
 }

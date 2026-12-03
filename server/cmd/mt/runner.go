@@ -20,6 +20,7 @@ import (
 	"my-ticket/server/internal/adapter/fake"
 	"my-ticket/server/internal/adapter/herdr"
 	"my-ticket/server/internal/runner"
+	"my-ticket/server/internal/trust"
 )
 
 // newAdapter maps runner.toml's tool to its adapter; each tool adds a case.
@@ -165,11 +166,15 @@ func (c *cli) runnerStart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	files, err := trust.DefaultFiles()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	r := &runner.Runner{
 		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Commands: cfg.Commands,
-		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log,
+		State: runner.State{Dir: c.stateDir}, Adapter: tool, Log: log, Trust: files,
 	}
 	r.Log.Info("runner starting", "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "state", c.stateDir)
 	return r.Run(ctx)

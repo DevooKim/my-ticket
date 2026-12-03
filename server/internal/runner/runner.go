@@ -17,6 +17,7 @@ import (
 	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/brief"
 	"my-ticket/server/internal/github"
+	"my-ticket/server/internal/trust"
 )
 
 // Runner holds one runner's settings. Zero durations take the SPEC defaults.
@@ -31,7 +32,10 @@ type Runner struct {
 	Finish  FinishFunc
 	// GitHub runs gh for pull requests; the zero value uses the gh in PATH.
 	GitHub *github.Client
-	Log    *slog.Logger
+	// Trust names the ADE settings files a repository is trusted in; the zero
+	// value registers nothing.
+	Trust trust.Files
+	Log   *slog.Logger
 	// PingEvery is the heartbeat interval (30s); Timeout is how long the
 	// server may stay silent before the runner reconnects (90s).
 	PingEvery time.Duration
@@ -65,6 +69,8 @@ type Runner struct {
 	// repos serializes the finish steps of runs that share a repository:
 	// they merge into, push and deploy from the same checkout.
 	repos map[string]*sync.Mutex
+	// trusting serializes trust registrations, which edit the same files.
+	trusting sync.Mutex
 	// PollEvery is how often open pull requests are checked on GitHub (60s);
 	// it grows up to MaxPollEvery while GitHub limits the calls.
 	PollEvery    time.Duration
@@ -308,6 +314,8 @@ func (s *session) handle(msg Message) {
 		go s.directories(msg)
 	case TypeDetect:
 		go s.reportModels()
+	case TypeTrust:
+		go s.trust(msg)
 	case TypeError:
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:

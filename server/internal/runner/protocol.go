@@ -8,6 +8,7 @@ import (
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/brief"
+	"my-ticket/server/internal/trust"
 )
 
 // Version is reported to the server on connect.
@@ -65,6 +66,11 @@ const (
 	TypeDirectories = "directories"
 	// TypeTerminalInput sends one human input and returns its result (Body or Error).
 	TypeTerminalInput = "terminal_input"
+	// TypeTrust asks the runner to register a repository as trusted in its
+	// ADEs (Body is the path, ID the request); the runner answers with
+	// TypeTrusted, the same ID and Trust.
+	TypeTrust   = "trust"
+	TypeTrusted = "trusted"
 )
 
 // EventApproval marks an error about an approval the terminal refused.
@@ -101,6 +107,8 @@ type Message struct {
 	PRs []WatchedPR `json:"prs,omitempty"`
 	// Models is the list of a models message, one entry per ADE.
 	Models []ade.Catalog `json:"models,omitempty"`
+	// Trust is each ADE's outcome in a trusted message.
+	Trust []trust.Result `json:"trust,omitempty"`
 }
 
 // WatchedPR is an open pull request the runner checks on GitHub.

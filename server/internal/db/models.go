@@ -148,11 +148,14 @@ type Project struct {
 }
 
 type ProjectRepo struct {
-	ID        string
-	ProjectID string
-	RunnerID  string
-	Path      string
-	DeletedAt sql.NullString
+	ID           string
+	ProjectID    string
+	RunnerID     string
+	Path         string
+	DeletedAt    sql.NullString
+	TrustRequest sql.NullString
+	Trust        sql.NullString
+	TrustAt      sql.NullString
 }
 
 type PushSubscription struct {

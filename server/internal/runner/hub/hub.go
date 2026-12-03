@@ -85,6 +85,9 @@ type session struct {
 	// watching is the pull request list the runner was last sent, so it hears
 	// of changes only; a new connection starts without one.
 	watching string
+	// trusting holds trust requests sent on this connection; a new
+	// connection sends unanswered ones again.
+	trusting map[string]bool
 	seen     time.Time
 	// retries counts the refused deliveries handed over again, by event.
 	retries map[string]int
@@ -249,6 +252,9 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 		if err := s.send(runner.Message{T: runner.TypeOpenPR, Run: w.Run, Job: wireJob(job), Body: w.Summary}); err != nil {
 			h.Log.WarnContext(ctx, "ask runner for pull request", "run", w.Run, "error", err)
 		}
+	}
+	if err := h.askTrust(ctx, s); err != nil {
+		return err
 	}
 	watched, err := mutate.WatchedPullRequests(ctx, h.conn, s.runner)
 	if err != nil {
@@ -483,7 +489,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}}
+	s := &session{runner: id, ws: ws, ctx: ctx, live: map[string]bool{}, finished: map[string]bool{}, answered: map[string]bool{}, approved: map[string]bool{}, opened: map[string]bool{}, retries: map[string]int{}, trusting: map[string]bool{}}
 
 	h.mu.Lock()
 	if old := h.sessions[id]; old != nil {
@@ -646,6 +652,12 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		return nil
 	case runner.TypeModels:
 		return h.models(ctx, s, msg)
+	case runner.TypeTrusted:
+		err := h.service.RunnerTrust(ctx, s.runner, msg.ID, msg.Trust)
+		if mutate.IsRejected(err) {
+			return s.send(runner.Message{T: runner.TypeError, Error: err.Error()})
+		}
+		return err
 	case runner.TypeError:
 		h.Log.WarnContext(ctx, "runner error", "runner", s.runner, "run", msg.Run, "error", msg.Error)
 		if msg.Event != "" {
