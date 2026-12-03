@@ -170,7 +170,7 @@ func TestRunnerInstallWritesSystemdUnitOnLinux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[Unit]\nDescription=my-ticket runner\nWants=network-online.target\nAfter=network-online.target\n\n" +
+	want := "[Unit]\nDescription=my-ticket runner\n\n" +
 		"[Service]\nExecStart=\"/fake/bin/mt\" runner start\n" +
 		"Environment=\"MT_CONFIG_DIR=" + filepath.Dir(c.runnerPath) + "\"\n" +
 		"Environment=\"MT_STATE_DIR=" + c.stateDir + "\"\n" +

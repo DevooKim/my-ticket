@@ -246,6 +246,7 @@ func Plist(program string, env map[string]string, logPath string) []byte {
 
 // Unit builds the systemd user unit for `mt runner start`: the same program
 // and environment as Plist, restarted when it dies. Output goes to the journal.
+// No network target: a user manager has none, and the runner reconnects on its own.
 func Unit(program string, env map[string]string) []byte {
 	// Values sit inside double quotes; % and $ are expanded by systemd, and a
 	// newline would start another directive.
@@ -253,7 +254,7 @@ func Unit(program string, env map[string]string) []byte {
 		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "\n", `\n`).Replace(s)
 	}
 	var b strings.Builder
-	b.WriteString("[Unit]\nDescription=my-ticket runner\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\n")
+	b.WriteString("[Unit]\nDescription=my-ticket runner\n\n[Service]\n")
 	b.WriteString("ExecStart=\"" + strings.ReplaceAll(esc(program), "$", "$$") + "\" runner start\n")
 	keys := make([]string, 0, len(env))
 	for key := range env {
