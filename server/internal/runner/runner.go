@@ -198,7 +198,8 @@ func (r *Runner) session(ctx context.Context) (bool, error) {
 	cancelDial()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return false, errors.New("runner token rejected; run mt runner register")
+			// A disabled account is refused like a deleted runner (SPEC §13.1); registering again does not help then.
+			return false, errors.New("runner token rejected: the runner was deleted or its account is disabled; if it was deleted, run mt runner register")
 		}
 		return false, fmt.Errorf("connect to server: %w", err)
 	}
