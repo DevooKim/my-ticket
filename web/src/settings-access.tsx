@@ -11,7 +11,7 @@ import { DetectButton } from './model-fields'
 import { runnerCatalogs } from './models'
 import { adeName, maxRunning, runnerState } from './runs'
 import { useNow } from './run-block'
-import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type TokenList } from './settings-ui'
+import { AreaHead, Group, RowMenu, monthDay, useSettingsData, type Token, type TokenList } from './settings-ui'
 import { runnerLine, updateNeeded } from './settings-steps'
 import { store, useRows } from './store/hooks'
 import { object, type Row } from './store/model'
@@ -147,11 +147,14 @@ export function RunnerSettings() {
   </div>
 }
 
-type Token = { id: string; actor_id: string }
-
 function readTokens(data: unknown): Token[] {
   if (!Array.isArray(data)) throw new Error('Invalid tokens')
-  return data.filter(object).map(item => ({ id: String(item.id), actor_id: String(item.actor_id) }))
+  return data.filter(object).map(item => ({
+    id: String(item.id),
+    actor_id: String(item.actor_id),
+    scope: item.scope === 'mcp' || item.scope === 'mcp:read' ? item.scope : undefined,
+    client_name: typeof item.client_name === 'string' ? item.client_name : undefined,
+  }))
 }
 
 // Tokens are not synced rows (SPEC §6.1), so the settings frame asks the server once and again after a change.
@@ -225,6 +228,9 @@ function TokenRow({ token, actor }: { token: Token; actor?: Row }) {
   const { reloadTokens } = useSettingsData()
   const [confirm, setConfirm] = useState(false)
   const at = uuid7Time(token.id)
+  const purpose = token.scope
+    ? ['MCP', token.client_name, token.scope === 'mcp:read' && '읽기 전용']
+    : [actor?.kind === 'bot' ? '봇으로 동작' : 'mt login 용']
   async function remove() {
     try {
       await api('DELETE', `/api/tokens/${encodeURIComponent(token.id)}`)
@@ -236,7 +242,7 @@ function TokenRow({ token, actor }: { token: Token; actor?: Row }) {
   return <div className="set-row">
     <div className="set-grow">
       <span>{actor ? <ActorName actor={actor} badge /> : <span className="text-faint">{token.actor_id}</span>}</span>
-      <span className="set-sub">{[actor?.kind === 'bot' ? '봇으로 동작' : 'mt login 용', at ? `${monthDay(at)} 만듦` : ''].filter(Boolean).join(' · ')}</span>
+      <span className="set-sub">{[...purpose, at ? `${monthDay(at)} 만듦` : ''].filter(Boolean).join(' · ')}</span>
     </div>
     <RowMenu label="토큰 메뉴" items={[{ label: '삭제', destructive: true, onSelect: () => setConfirm(true) }]} />
     <Confirm title="토큰을 삭제할까요?" confirmLabel="삭제" open={confirm} onOpenChange={setConfirm} onConfirm={() => void remove()}>

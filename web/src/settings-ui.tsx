@@ -2,6 +2,7 @@ import { createContext, useContext, type FormEvent, type ReactNode } from 'react
 import { Menu } from '@base-ui/react/menu'
 import { Check, Ellipsis } from 'lucide-react'
 import { Button } from './components/ui/button'
+import type { components } from './generated/api'
 import type { usePush } from './push'
 
 // One area's title row: the name, then its main action on the right.
@@ -55,7 +56,8 @@ export function monthDay(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : `${date.getMonth() + 1}월 ${date.getDate()}일`
 }
 
-export type TokenList = { tokens?: readonly { id: string; actor_id: string }[]; tokensFailed: boolean; reloadTokens: () => void }
+export type Token = components['schemas']['TokenSummary']
+export type TokenList = { tokens?: readonly Token[]; tokensFailed: boolean; reloadTokens: () => void }
 // What the settings frame loads once and every area reads: the push state of this device and the API tokens.
 export type SettingsData = TokenList & { push: ReturnType<typeof usePush> }
 export const SettingsContext = createContext<SettingsData | undefined>(undefined)
