@@ -62,7 +62,7 @@ function AccountRow({ account, me, reload, show }: { account: Account; me: boole
     }
   }
   return <div className="set-row">
-    <span className="actor-tag rounded-full">{name.slice(0, 1)}</span>
+    <span className="actor-tag rounded-full account-mark">{name.slice(0, 1)}</span>
     <div className="set-grow">
       <span className="truncate">{name}{me && <span className="text-muted-foreground"> (나)</span>}</span>
       {account.login && <span className="set-sub font-mono">{account.login}</span>}
@@ -91,7 +91,7 @@ function InviteRow({ invite, now, reload }: { invite: Invite; now: number; reloa
     }
   }
   return <div className="set-row">
-    <span className="actor-tag rounded-full"><Mail className="size-3.5" aria-hidden="true" /></span>
+    <span className="actor-tag rounded-full account-mark"><Mail aria-hidden="true" /></span>
     <div className="set-grow"><span>초대 대기</span><span className="set-sub">{inviteExpiry(invite.expires_at, now)}</span></div>
     <RowMenu label="초대 메뉴" items={[{ label: '초대 취소', destructive: true, onSelect: () => void cancel() }]} />
   </div>
@@ -102,6 +102,7 @@ export function AccountsSettings() {
   const me = useMe()
   const now = useNow()
   const [list, setList] = useState<AccountList>()
+  const [loadedAt, setLoadedAt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [version, setVersion] = useState(0)
   const [shown, setShown] = useState<Shown>()
@@ -111,6 +112,8 @@ export function AccountsSettings() {
     let current = true
     api('GET', '/api/accounts').then(data => {
       if (!current) return
+      // The ticking clock may lag a link made a moment ago; it should read 6 days, not 7.
+      setLoadedAt(Date.now())
       setList(readAccounts(data))
       setFailed(false)
     }).catch(() => { if (current) setFailed(true) })
@@ -133,7 +136,7 @@ export function AccountsSettings() {
     </AreaHead>
     <Group>
       {list?.accounts.map(account => <AccountRow key={account.id} account={account} me={account.id === me?.id} reload={reload} show={setShown} />)}
-      {list?.invites.map(item => <InviteRow key={item.id} invite={item} now={now} reload={reload} />)}
+      {list?.invites.map(item => <InviteRow key={item.id} invite={item} now={Math.max(now, loadedAt)} reload={reload} />)}
       {!list && !failed && <p className="set-row text-muted-foreground">불러오는 중</p>}
       {failed && <p role="alert" className="set-row text-destructive">계정을 불러오지 못했습니다</p>}
     </Group>

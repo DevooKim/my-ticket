@@ -104,6 +104,9 @@ select.field option { background: var(--background); }
 .login-layout { display: grid; place-items: center; padding: 16px; }
 .login-panel { display: grid; gap: 16px; width: min(100%, 356px); padding: 20px; border-radius: var(--radius); }
 .login-panel .wordmark { padding: 0; height: auto; min-height: 0; }
+.login-panel p { word-break: keep-all; }
+.account-mark { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; }
+.account-mark svg.lucide { width: 14px; height: 14px; }
 .settings-section .grid { grid-template-columns: minmax(0, 1fr); }
 .settings-stack { max-width: 760px; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .settings-section h2 { font-size: 16px; line-height: 24px; font-weight: 500; }

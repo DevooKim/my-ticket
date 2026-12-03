@@ -169,7 +169,7 @@ function ChangePassword() {
     setBusy(false)
   }
   return <Sheet title="비밀번호 변경" open={open} onOpenChange={change}
-    trigger={<Button type="button" variant="outline" className="mobile-control">비밀번호 변경</Button>}>
+    trigger={<button type="button" className="set-row set-link w-full"><span className="set-grow">비밀번호 변경</span><ChevronRight className="text-faint" /></button>}>
     <form className="grid gap-3" onSubmit={submit}>
       <label className="set-field">지금 비밀번호<input className="field" name="current" type="password" autoComplete="current-password" required /></label>
       <label className="set-field">새 비밀번호 · 8자 이상<input className="field" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
@@ -191,15 +191,17 @@ function AccountGroup() {
   const value = name ?? saved
   const dirty = name !== undefined && name.trim() !== saved && name.trim() !== ''
   if (!me) return null
-  return <Group title="계정" dirty={dirty} onSave={async () => {
-    if (await store.request('account.update', { name: value.trim() })) setName(undefined)
-  }}>
-    <div className="set-row"><span className="set-grow">아이디</span><span className="set-value font-mono">{me.login}</span></div>
-    <div className="set-fields">
-      <label className="set-field">이름<input className="field" value={value} maxLength={40} autoComplete="name" onChange={event => setName(event.target.value)} /></label>
-    </div>
-    <div className="set-row set-divide"><span className="set-grow">비밀번호 변경</span><ChangePassword /></div>
-  </Group>
+  return <>
+    <Group title="계정" dirty={dirty} onSave={async () => {
+      if (await store.request('account.update', { name: value.trim() })) setName(undefined)
+    }}>
+      <div className="set-row"><span className="set-grow">아이디</span><span className="set-value font-mono">{me.login}</span></div>
+      <div className="set-fields">
+        <label className="set-field">이름<input className="field" value={value} maxLength={40} autoComplete="name" onChange={event => setName(event.target.value)} /></label>
+      </div>
+    </Group>
+    <Group><ChangePassword /></Group>
+  </>
 }
 
 export function AccountSettings() {
