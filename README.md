@@ -105,11 +105,12 @@ open bin/my-ticket.app
 ```
 
 - 첫 실행: 서버 주소(`https://…`)와 API 토큰을 넣는다. 토큰은 웹의 설정 > API 토큰에서 사람 계정으로 만든다. 토큰은 macOS 키체인(서비스 `my-ticket`)에, 서버 주소와 동기화한 데이터는 `~/Library/Application Support/my-ticket-mac/`에 둔다.
+- 워크스페이스: 사이드바 맨 아래의 워크스페이스 전환에서 "워크스페이스 추가"로 다른 서버나 같은 서버의 다른 계정에 로그인한다. 모든 워크스페이스가 동기화되어 메뉴 막대 숫자는 합이고 알림에는 워크스페이스 이름이 붙는다. 이름과 색은 목록 줄 끝의 ⋯ 에서 바꾸고, 로그아웃은 지금 워크스페이스 하나만 한다. 빠른 등록 창에서는 ⌘1–⌘9로 워크스페이스를 고른다. 전에 쓰던 로그인은 그대로 첫 워크스페이스가 된다.
 - 전역 단축키 ⌃⌥⌘J로 어디서든 빠른 등록 창이 열린다. 제목을 쓰고 Enter로 등록, Esc로 닫는다. 앱 안에서는 ⌘N.
-- 러너: 앱은 `mt runner register`로 등록된 러너 설정(`~/.config/my-ticket/runner.toml`)으로 러너를 띄우고, 죽으면 다시 띄우고, 앱을 끄면 끝낸다. 터미널은 실행 도구(Herdr)에 남는다. `mt runner install`로 만든 launchd 항목(`my-ticket.runner`)이 켜져 있으면 앱은 러너를 띄우지 않는다. 앱으로 옮기려면 `launchctl bootout gui/$(id -u)/my-ticket.runner`로 끄고, 되돌리려면 `mt runner install`을 다시 실행한다. 러너 출력은 앱 데이터 폴더의 `runner.log`에 쌓인다.
+- 러너: 앱은 `mt runner register`로 등록된 러너 설정을 모두 띄운다(`~/.config/my-ticket/runner.toml`과 워크스페이스 러너 `runners/NAME.toml`). 러너마다 죽으면 다시 띄우고, 앱을 끄면 끝낸다. 터미널은 실행 도구(Herdr)에 남는다. `mt runner install`로 만든 launchd 항목(`my-ticket.runner`, 워크스페이스 러너는 `my-ticket.runner.NAME`)이 켜져 있으면 앱은 그 러너를 띄우지 않는다. 앱으로 옮기려면 `launchctl bootout gui/$(id -u)/<항목>`으로 끄고, 되돌리려면 `mt runner install`(`--workspace NAME`)을 다시 실행한다. 러너 출력은 앱 데이터 폴더의 `runner.log`(워크스페이스 러너는 `runner-NAME.log`)에 쌓인다.
 - 시스템 알림은 `.app`(번들 ID `local.my-ticket.mac`)으로 띄웠을 때만 보낸다. 처음 한 번 macOS가 알림 허용을 묻는다.
-- 검사: `make mac-check`(포맷, clippy, 단위 테스트). 서버와 함께 돌리는 시험은 `make build` 뒤 `python3 mac/scripts/server_test.py`(동기화)와 `(cd mac && cargo build) && python3 mac/scripts/app_e2e.py`(앱, 러너, 빠른 등록). 둘 다 `127.0.0.1:18048`에 임시 서버를 띄우고, 러너는 임시 폴더와 `tool = "fake"`로 돌리며, 키체인과 알림은 쓰지 않는다.
-- 시험용 환경 변수: `MT_MAC_DIR`(데이터 폴더), `MT_SERVER`와 `MT_TOKEN`(키체인 대신), `MT_SECRETS=memory`, `MT_BIN`(mt 경로), `MT_NO_RUNNER`, `MT_LAUNCHD_LABEL`, `MT_NO_NOTIFY`, 그리고 화면 없이 확인하는 `MT_DEBUG_DRAW`, `MT_DEBUG_QUICK`, `MT_DEBUG_SIGN_IN`, `MT_DEBUG_QUIT_FILE`, `MT_DEBUG_EXIT_SECS`(설명은 `mac/src/main.rs`).
+- 검사: `make mac-check`(포맷, clippy, 단위 테스트). 서버와 함께 돌리는 시험은 `make build` 뒤 `python3 mac/scripts/server_test.py`(동기화)와 `(cd mac && cargo build) && python3 mac/scripts/app_e2e.py`(앱, 러너, 빠른 등록). 둘 다 `127.0.0.1:18048`과 `127.0.0.1:18049`(`MT_TEST_ADDR`, `MT_TEST_ADDR2`)에 임시 서버를 띄우고, 러너는 임시 폴더와 `tool = "fake"`로 돌리며, 키체인과 알림은 쓰지 않는다.
+- 시험용 환경 변수: `MT_MAC_DIR`(데이터 폴더), `MT_SERVER`와 `MT_TOKEN`(키체인 대신), `MT_SECRETS=memory`, `MT_BIN`(mt 경로), `MT_NO_RUNNER`, `MT_LAUNCHD_LABEL`, `MT_NO_NOTIFY`, 그리고 화면 없이 확인하는 `MT_DEBUG_DRAW`, `MT_DEBUG_QUICK`, `MT_DEBUG_SIGN_IN`, `MT_DEBUG_STEPS`, `MT_DEBUG_QUIT_FILE`, `MT_DEBUG_EXIT_SECS`(설명은 `mac/src/main.rs`).
 
 ## Docker
 
@@ -149,7 +150,7 @@ systemctl --user start my-ticket
 
 다른 계정은 관리자가 설정 > 계정 관리의 "초대 링크 만들기"로 만든 링크(7일, 한 번만)로 만든다. 링크는 만들 때 한 번만 보인다. 비밀번호를 잊은 계정에는 같은 화면에서 비밀번호 재설정 링크(1일, 한 번만)를 만들어 보낸다. 사용 중지한 계정은 로그인, API 토큰, 러너가 모두 막히고 데이터는 남는다. 이미 돌던 실행은 그 상태로 남고(그 사람 기기의 터미널도 그대로) 다시 사용하게 하면 이어진다.
 
-한 브라우저에서 계정 여럿을 쓰려면 사이드바 왼쪽 아래(폰은 머리줄)의 워크스페이스 전환에서 "워크스페이스 추가"로 다른 계정에 로그인한다. 탭마다 다른 워크스페이스를 쓸 수 있고, 로그아웃은 그 탭의 워크스페이스 하나만 한다. `mt`는 위의 "mt 워크스페이스", 봇이 쓸 계정까지 나누려면 "러너"의 워크스페이스별 러너를 본다.
+웹은 서버마다 주소를 따로 연다(로그인, 기기 안 데이터, 알림이 주소마다 따로다). 서버를 넘나들며 한 화면에서 바꾸는 것은 Mac 앱과 `mt`의 워크스페이스다. 한 브라우저에서 같은 서버의 계정 여럿을 쓰려면 사이드바 왼쪽 아래(폰은 머리줄)의 워크스페이스 전환에서 "워크스페이스 추가"로 다른 계정에 로그인한다. 탭마다 다른 워크스페이스를 쓸 수 있고, 로그아웃은 그 탭의 워크스페이스 하나만 한다. `mt`는 위의 "mt 워크스페이스", 봇이 쓸 계정까지 나누려면 "러너"의 워크스페이스별 러너를 본다.
 
 관리자는 재설정 링크를 만들어 직접 쓰면 그 계정으로 로그인할 수 있다(그 계정의 세션은 모두 끝나 본인이 알게 된다). 서버를 가진 사람은 DB도 볼 수 있으므로(아래) 관리자를 믿을 수 있는 서버에만 다른 사람을 초대한다.
 
