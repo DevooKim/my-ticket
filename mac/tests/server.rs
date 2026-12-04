@@ -371,3 +371,194 @@ fn run_settings_reach_the_mac_as_finish_steps() {
     drop(sync);
     let _ = std::fs::remove_file(path);
 }
+
+struct Workspaces {
+    a: Env,
+    /// Another account on the first server.
+    b: (String, String, String),
+    /// Another server.
+    two: (String, String, String),
+}
+
+fn workspaces_env() -> Option<Workspaces> {
+    let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    Some(Workspaces {
+        a: env()?,
+        b: (
+            get("MT_TEST_TOKEN_B")?,
+            get("MT_TEST_COOKIE_B")?,
+            get("MT_TEST_PROJECT_B")?,
+        ),
+        two: (
+            get("MT_TEST_SERVER2")?,
+            get("MT_TEST_TOKEN2")?,
+            get("MT_TEST_PROJECT2")?,
+        ),
+    })
+}
+
+fn call_as(server: &str, cookie: &str, method: &str, path: &str) -> Value {
+    ureq::request(method, &format!("{server}{path}"))
+        .set("Cookie", cookie)
+        .call()
+        .expect("call")
+        .into_json::<Value>()
+        .unwrap_or(Value::Null)
+}
+
+/// Three workspaces on one Mac (MY-104): two accounts on one server and one on
+/// another. Each syncs on its own; what one creates never shows in the others;
+/// a token refused for one leaves the other two syncing.
+#[test]
+fn workspaces_sync_apart_and_one_refused_token_stops_only_itself() {
+    use mtcore::secrets::{Memory, Secrets};
+    use mtcore::workspace::{Events, Hub, SignedIn};
+    use std::sync::{Arc, Mutex};
+
+    let Some(w) = workspaces_env() else {
+        eprintln!("skipped: the workspace servers are not set");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("mt-mac-it-ws-{}", uuid7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let secrets: Arc<dyn Secrets> = Arc::new(Memory::default());
+    let seen: Arc<Mutex<Vec<(String, SyncEvent)>>> = Arc::default();
+    let log = seen.clone();
+    let events: Events = Arc::new(move |id: &str, e| log.lock().unwrap().push((id.into(), e)));
+    let mut hub = Hub::open(&dir, secrets.clone(), events).unwrap();
+
+    let sign_in = |hub: &mut Hub, server: &str, token: &str| {
+        let me = Client::new(server, token).me().expect("me");
+        match hub.sign_in(server, token, &me).unwrap() {
+            SignedIn::Added(id) => id,
+            other => panic!("{other:?}"),
+        }
+    };
+    let a = sign_in(&mut hub, &w.a.server, &w.a.token);
+    let b = sign_in(&mut hub, &w.a.server, &w.b.0);
+    let two = sign_in(&mut hub, &w.two.0, &w.two.1);
+    let secret = |id: &str| hub.workspace(id).unwrap().secret.clone();
+    assert_ne!(secret(&a), secret(&b), "one Keychain item per account");
+    assert_eq!(
+        secrets.get(&secret(&b)).unwrap().as_deref(),
+        Some(w.b.0.as_str())
+    );
+
+    let engine = |hub: &Hub, id: &str| hub.session(id).unwrap().engine.clone();
+    for id in [&a, &b, &two] {
+        let e = engine(&hub, id);
+        wait_until("bootstrapped", Duration::from_secs(10), || e.lock().ready());
+    }
+    // An issue in each workspace's own project.
+    let mut made = Vec::new();
+    for (id, project, title) in [
+        (&a, &w.a.project, "업무 서버 첫 계정"),
+        (&b, &w.b.2, "업무 서버 둘째 계정"),
+        (&two, &w.two.2, "다른 서버"),
+    ] {
+        let (name, args) = view::req::create_issue(title, project, "backlog", None).unwrap();
+        let issue = args["id"].as_str().unwrap().to_string();
+        engine(&hub, id).lock().request(name, args).unwrap();
+        hub.session(id).unwrap().flush();
+        made.push((id.clone(), issue));
+    }
+    for (id, issue) in &made {
+        let e = engine(&hub, id);
+        wait_until("numbered", Duration::from_secs(10), || {
+            e.lock()
+                .view()
+                .get("issues", issue)
+                .is_some_and(|i| i["number"].is_i64())
+        });
+        // Changing its status goes to its own server too.
+        let (name, args) = view::req::set_status(issue, "todo");
+        e.lock().request(name, args).unwrap();
+        hub.session(id).unwrap().flush();
+        wait_until("sent", Duration::from_secs(10), || e.lock().pending() == 0);
+    }
+    // Never mixed: no workspace sees another's issue, on the device or on its server.
+    for (id, _) in &made {
+        let rows = engine(&hub, id).lock().view();
+        for (other, issue) in &made {
+            assert_eq!(
+                rows.get("issues", issue).is_some(),
+                other == id,
+                "{id} sees {issue}"
+            );
+        }
+    }
+    assert!(find(&server_rows(&w.a), "issues", &made[1].1).is_none());
+    assert!(find(&server_rows(&w.a), "issues", &made[2].1).is_none());
+
+    // The second account's token is taken away: only that workspace stops.
+    let tokens = call_as(&w.a.server, &w.b.1, "GET", "/api/tokens");
+    for t in tokens.as_array().into_iter().flatten() {
+        let id = text(t, "id");
+        let _ = ureq::delete(&format!("{}/api/tokens/{id}", w.a.server))
+            .set("Cookie", &w.b.1)
+            .call();
+    }
+    let reached = |id: &str, want: &SyncEvent| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|(i, e)| i == id && e == want)
+    };
+    // The open connection notices at its next request; make one.
+    let (name, args) = view::req::set_status(&made[1].1, "backlog");
+    engine(&hub, &b).lock().request(name, args).unwrap();
+    hub.session(&b).unwrap().flush();
+    wait_until("refused", Duration::from_secs(20), || {
+        reached(&b, &SyncEvent::Unauthorized)
+    });
+    hub.on_event(&b, &SyncEvent::Unauthorized);
+    assert!(hub.session(&b).unwrap().expired);
+    assert!(
+        engine(&hub, &b)
+            .lock()
+            .view()
+            .get("issues", &made[1].1)
+            .is_some(),
+        "data kept"
+    );
+
+    // The others still sync: a change on their servers reaches them.
+    for (id, env_server, cookie, issue) in [(
+        &a,
+        w.a.server.clone(),
+        w.a.cookie.clone(),
+        made[0].1.clone(),
+    )] {
+        let result = ureq::post(&format!("{env_server}/api/mutations"))
+            .set("Cookie", &cookie)
+            .send_json(json!({"mutations": [{"id": uuid7(), "name": "issue.update", "args": {"id": issue, "patch": {"title": "여전히 동기화"}}}]}))
+            .unwrap()
+            .into_json::<Value>()
+            .unwrap();
+        assert_eq!(result["results"][0]["ok"], true);
+        let e = engine(&hub, id);
+        wait_until("still syncing", Duration::from_secs(5), || {
+            e.lock()
+                .view()
+                .get("issues", &issue)
+                .is_some_and(|i| text(i, "title") == "여전히 동기화")
+        });
+    }
+    assert!(!hub.session(&a).unwrap().expired && !hub.session(&two).unwrap().expired);
+    let e = engine(&hub, &two);
+    let (name, args) = view::req::set_status(&made[2].1, "in_progress");
+    e.lock().request(name, args).unwrap();
+    hub.session(&two).unwrap().flush();
+    wait_until(
+        "the other server still takes requests",
+        Duration::from_secs(10),
+        || e.lock().pending() == 0,
+    );
+
+    // The request it could not send keeps it from being signed out.
+    assert_eq!(engine(&hub, &b).lock().pending(), 1);
+    assert!(hub.sign_out(&b).is_err());
+    hub.stop_all();
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&dir);
+}
