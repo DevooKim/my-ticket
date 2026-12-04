@@ -27,16 +27,16 @@ function load(windows: { url: string; postMessage: ReturnType<typeof vi.fn>; foc
     handlers.get(type)?.({ ...event, waitUntil: (promise: Promise<unknown>) => waits.push(promise) })
     await Promise.all(waits)
   }
-  async function seedProfiles(profiles: { id: string; name: string; label?: string; inbox: number; expired?: boolean }[]) {
-    const request = indexedDB.open('my-ticket-profiles', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('profiles', { keyPath: 'id' })
+  async function seedWorkspaces(workspaces: { id: string; name: string; label?: string; inbox: number; expired?: boolean }[]) {
+    const request = indexedDB.open('my-ticket-workspaces', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('workspaces', { keyPath: 'id' })
     const db = await result(request)
-    const tx = db.transaction('profiles', 'readwrite')
-    for (const profile of profiles) tx.objectStore('profiles').put(profile)
+    const tx = db.transaction('workspaces', 'readwrite')
+    for (const workspace of workspaces) tx.objectStore('workspaces').put(workspace)
     await committed(tx)
     db.close()
   }
-  return { dispatch, shown, badge, opened, seedProfiles }
+  return { dispatch, shown, badge, opened, seedWorkspaces }
 }
 
 const payload = (data: unknown) => ({ data: { json: () => data } })
@@ -91,9 +91,9 @@ test('a click opens a window when the app is closed', async () => {
   expect(worker.opened).toEqual(['/issue/WEB-43'])
 })
 
-test('prefixes each account and sums badges for signed-in profiles only', async () => {
+test('prefixes each account and sums badges for signed-in workspaces only', async () => {
   const worker = load()
-  await worker.seedProfiles([
+  await worker.seedWorkspaces([
     { id: 'a', name: '서연', label: '업무용', inbox: 0 }, { id: 'b', name: '민지', inbox: 2 },
     { id: 'expired', name: '만료', inbox: 9, expired: true },
   ])
@@ -105,9 +105,9 @@ test('prefixes each account and sums badges for signed-in profiles only', async 
   expect(worker.badge.set.mock.calls).toEqual([[5], [4], [4]])
 })
 
-test('does not prefix a single profile', async () => {
+test('does not prefix a single workspace', async () => {
   const worker = load()
-  await worker.seedProfiles([{ id: 'a', name: '서연', inbox: 0 }])
+  await worker.seedWorkspaces([{ id: 'a', name: '서연', inbox: 0 }])
   await worker.dispatch('push', payload({ title: '리뷰 요청', account: 'a', count: 1 }))
   expect(worker.shown[0]?.title).toBe('리뷰 요청')
 })

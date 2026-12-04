@@ -5,8 +5,8 @@ import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
 import { ChooseLogin, JoinPage, Login, ResetPage } from './account-pages'
 import { currentAccount, useMe } from './account'
-import { ProfileSwitcher } from './profile-switcher'
-import { refreshProfiles, touchProfile, updateInbox, useCurrentProfile } from './profiles'
+import { WorkspaceSwitcher } from './workspace-switcher'
+import { refreshWorkspaces, touchWorkspace, updateInbox, useCurrentWorkspace } from './workspaces'
 import { ConnectionStatus, MutationToast, UpdatePrompt } from './session-ui'
 import { ProjectName, usePhone } from './issue-ui'
 import { QuickCreate } from './quick-create'
@@ -71,16 +71,16 @@ export function App() {
     return () => clearTimeout(timer)
   }, [ready])
   const phone = usePhone()
-  const profile = useCurrentProfile()
+  const workspace = useCurrentWorkspace()
   const me = useMe()
   useEffect(() => {
-    const refresh = () => { void refreshProfiles().catch(() => {}) }
+    const refresh = () => { void refreshWorkspaces().catch(() => {}) }
     const visible = () => {
       if (document.visibilityState !== 'visible') return
-      void touchProfile().catch(() => {})
+      void touchWorkspace().catch(() => {})
       refresh()
     }
-    const used = () => { void touchProfile().catch(() => {}) }
+    const used = () => { void touchWorkspace().catch(() => {}) }
     refresh()
     const timer = setInterval(refresh, 60_000)
     document.addEventListener('visibilitychange', visible)
@@ -94,8 +94,8 @@ export function App() {
     }
   }, [])
   useEffect(() => {
-    if (!loginRequired && profile?.expired) store.requireLogin()
-  }, [loginRequired, profile?.expired])
+    if (!loginRequired && workspace?.expired) store.requireLogin()
+  }, [loginRequired, workspace?.expired])
   useEffect(() => {
     const id = currentAccount()
     if (id && ready && online) void updateInbox(id, count).catch(() => {})
@@ -105,7 +105,7 @@ export function App() {
   if (pathname === '/join') return <><JoinPage /><MutationToast /></>
   if (pathname === '/reset') return <><ResetPage /><MutationToast /></>
   if (pathname === '/login') return <><Login adding /><UpdatePrompt /><MutationToast /></>
-  if (loginRequired || profile?.expired) return <><Login /><UpdatePrompt /><MutationToast /></>
+  if (loginRequired || workspace?.expired) return <><Login /><UpdatePrompt /><MutationToast /></>
   if (me?.login === null) return <><ChooseLogin me={me} /><UpdatePrompt /><MutationToast /></>
   return <div className="app-layout" data-detail={issueRef === undefined ? undefined : ''}>
     <aside className="app-sidebar bg-sidebar" data-slot="sidebar-inner">
@@ -124,7 +124,7 @@ export function App() {
         <RunnerStatus />
         <ConnectionStatus />
         <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
-        {!phone && <ProfileSwitcher phone={false} />}
+        {!phone && <WorkspaceSwitcher phone={false} />}
       </div>
     </aside>
     <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || projectForm || botForm || undefined}>
@@ -139,7 +139,7 @@ export function App() {
         <div className="mobile-header-actions">
           <Button render={<Link to="/settings" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="설정"><Settings /></Button>
           <Button render={<Link to="/search" />} nativeButton={false} size="icon-lg" variant="outline" aria-label="검색"><Search /></Button>
-          {phone && tabs.some(tab => pathname === tab.to) && <ProfileSwitcher phone />}
+          {phone && tabs.some(tab => pathname === tab.to) && <WorkspaceSwitcher phone />}
         </div>
         {ready && <QuickCreate open={createOpen} onOpenChange={setCreateOpen} preferredProject={project?.id} onCreated={() => setListVersion(version => version + 1)} trigger={<Button className="quick-trigger" aria-label="새 이슈"><Plus /><span>새 이슈</span><kbd className="kbd">C</kbd></Button>} />}
       </header>

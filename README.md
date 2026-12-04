@@ -40,17 +40,17 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 `--dir DIR`로 `DIR/mt/SKILL.md`만 쓸 수도 있다.
 
-## mt 프로필
+## mt 워크스페이스
 
-서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --profile work --url … --token …`(또는 토큰 대신 `--login <아이디>`를 주고 비밀번호를 입력)으로 저장하고, `mt profile list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. `--profile` 없이 `mt login`을 하면 지금의 기본 프로필을 그 로그인으로 바꾼다. 어느 프로필을 쓸지는 `--profile NAME`, `MT_PROFILE`, 폴더 규칙(`mt profile dir ~/Dev/work work`), 기본 프로필 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 프로필로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 프로필 없이 쓰던 설정 파일은 `default` 프로필로 읽는다.
+서버 주소와 계정을 이름으로 저장해 두고 골라 쓴다. `mt login --workspace work --url … --token …`(또는 토큰 대신 `--login <아이디>`를 주고 비밀번호를 입력)으로 저장하고, `mt workspace list|use NAME|dir PATH NAME|remove NAME`으로 관리한다. `--workspace` 없이 `mt login`을 하면 지금의 기본 워크스페이스를 그 로그인으로 바꾼다. 어느 워크스페이스를 쓸지는 `--workspace NAME`, `MT_WORKSPACE`, 폴더 규칙(`mt workspace dir ~/Dev/work work`), 기본 워크스페이스 순으로 정한다. 봇 실행의 워크트리 안에서는 그 실행의 토큰을 쓴다. 폴더 규칙은 `mt`가 어느 워크스페이스로 요청을 보낼지 고르는 데만 쓰고, 프로젝트의 저장소 경로나 봇이 일하는 폴더와는 상관없다. 워크스페이스 없이 쓰던 설정 파일은 `default` 워크스페이스로 읽는다.
 
 ## 러너
 
 봇이 일하는 기기에서 `mt runner register --url … --token …`(또는 `mt login` 뒤 `mt runner register`)로 등록하고 `mt runner start`로 띄운다. `mt runner install`은 macOS에서 launchd 항목을, Linux에서 systemd 사용자 유닛을 만든다.
 
-**프로필별 러너.** 업무용과 개인용처럼 봇이 쓰는 계정까지 나누려면 한 기기에 프로필마다 러너를 하나씩 둔다. `mt runner register|start|status|install --profile work`는 따로 된 파일을 쓰고, `register --profile work`는 mt 프로필 `work`의 로그인으로 러너 토큰을 만든다. 프로필을 주지 않으면 예전과 같은 이름을 쓴다(`--profile default`도 같다).
+**워크스페이스별 러너.** 업무용과 개인용처럼 봇이 쓰는 계정까지 나누려면 한 기기에 워크스페이스마다 러너를 하나씩 둔다. `mt runner register|start|status|install --workspace work`는 따로 된 파일을 쓰고, `register --workspace work`는 mt 워크스페이스 `work`의 로그인으로 러너 토큰을 만든다. 워크스페이스를 주지 않으면 예전과 같은 이름을 쓴다(`--workspace default`도 같다).
 
-| | 프로필 없음 | `--profile work` |
+| | 워크스페이스 없음 | `--workspace work` |
 |---|---|---|
 | 설정 | `~/.config/my-ticket/runner.toml` | `~/.config/my-ticket/runners/work.toml` |
 | 상태 폴더(워크트리, 실행 파일, 로그) | `~/.local/state/my-ticket/` | `~/.local/state/my-ticket/runners/work/` |
@@ -60,14 +60,14 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 업무용 러너를 더하는 순서:
 
 ```sh
-mt login --profile work --login <업무 계정 아이디> --url https://<서버>   # 비밀번호를 묻는다
-mt runner register --profile work                                     # 러너 이름은 <호스트>-work
+mt login --workspace work --login <업무 계정 아이디> --url https://<서버>   # 비밀번호를 묻는다
+mt runner register --workspace work                                     # 러너 이름은 <호스트>-work
 $EDITOR ~/.config/my-ticket/runners/work.toml                         # 아래 [env]를 넣는다
 CLAUDE_CONFIG_DIR=~/.claude-work claude                                # 그 폴더로 ADE에 한 번 로그인
-mt runner install --profile work                                      # 또는 mt runner start --profile work
+mt runner install --workspace work                                      # 또는 mt runner start --workspace work
 ```
 
-`mt runner status`는 등록된 러너를 모두 보이고, `--profile`을 주면 그것만 보인다. 자동 시작 항목을 지우는 명령은 `mt runner install`이 출력한다. macOS는 `launchctl bootout gui/$(id -u)/my-ticket.runner.work && rm ~/Library/LaunchAgents/my-ticket.runner.work.plist`, Linux는 `systemctl --user disable --now my-ticket-runner-work.service` 뒤 유닛 파일을 지운다.
+`mt runner status`는 등록된 러너를 모두 보이고, `--workspace`를 주면 그것만 보인다. 자동 시작 항목을 지우는 명령은 `mt runner install`이 출력한다. macOS는 `launchctl bootout gui/$(id -u)/my-ticket.runner.work && rm ~/Library/LaunchAgents/my-ticket.runner.work.plist`, Linux는 `systemctl --user disable --now my-ticket-runner-work.service` 뒤 유닛 파일을 지운다.
 
 **ADE 계정 `[env]`.** 러너 설정 끝에 `[env]` 표를 두면 그 러너의 에이전트, 모델 감지, 폴더 신뢰 등록, `git`과 `gh`, 테스트·배포 명령이 이 환경으로 돈다. 러너가 물려받은 환경보다 이 값이 이긴다.
 
@@ -83,7 +83,7 @@ GH_CONFIG_DIR = "~/.config/gh-work"
 - 값은 서버로 보내지 않고 러너 로그에도 남기지 않는다. 다만 에이전트를 띄우는 명령줄(`ps`, `hc get`)에는 보인다. **토큰 같은 비밀 값은 넣지 않는다.**
 - 각 계정은 그 폴더로 미리 로그인해 둔다(예: `CLAUDE_CONFIG_DIR=~/.claude-work claude`, `GH_CONFIG_DIR=~/.config/gh-work gh auth login`).
 
-한 기기의 러너들은 같은 Herdr 코어를 쓴다. 터미널에 `runner=<러너 id>` 레이블이 붙어 한 러너의 정리가 다른 러너의 터미널을 지우지 않고, 프로필 러너의 터미널 이름에는 프로필이 들어간다(`mt-work-lib-22`). 서버가 다른 두 프로필이 같은 저장소를 쓰다가 `mt/<이슈 번호>` 브랜치가 겹치면 나중 실행은 남의 브랜치를 쓰지 않고 실패로 올라온다. 같은 서버의 이슈를 다른 러너가 이어받을 때는 그 브랜치를 이어 쓴다.
+한 기기의 러너들은 같은 Herdr 코어를 쓴다. 터미널에 `runner=<러너 id>` 레이블이 붙어 한 러너의 정리가 다른 러너의 터미널을 지우지 않고, 워크스페이스 러너의 터미널 이름에는 워크스페이스가 들어간다(`mt-work-lib-22`). 서버가 다른 두 워크스페이스가 같은 저장소를 쓰다가 `mt/<이슈 번호>` 브랜치가 겹치면 나중 실행은 남의 브랜치를 쓰지 않고 실패로 올라온다. 같은 서버의 이슈를 다른 러너가 이어받을 때는 그 브랜치를 이어 쓴다.
 
 ## MCP
 
@@ -149,7 +149,7 @@ systemctl --user start my-ticket
 
 다른 계정은 관리자가 설정 > 계정 관리의 "초대 링크 만들기"로 만든 링크(7일, 한 번만)로 만든다. 링크는 만들 때 한 번만 보인다. 비밀번호를 잊은 계정에는 같은 화면에서 비밀번호 재설정 링크(1일, 한 번만)를 만들어 보낸다. 사용 중지한 계정은 로그인, API 토큰, 러너가 모두 막히고 데이터는 남는다. 이미 돌던 실행은 그 상태로 남고(그 사람 기기의 터미널도 그대로) 다시 사용하게 하면 이어진다.
 
-한 브라우저에서 계정 여럿을 쓰려면 사이드바 왼쪽 아래(폰은 머리줄)의 프로필 전환에서 "프로필 추가"로 다른 계정에 로그인한다. 탭마다 다른 프로필을 쓸 수 있고, 로그아웃은 그 탭의 프로필 하나만 한다. `mt`는 위의 "mt 프로필", 봇이 쓸 계정까지 나누려면 "러너"의 프로필별 러너를 본다.
+한 브라우저에서 계정 여럿을 쓰려면 사이드바 왼쪽 아래(폰은 머리줄)의 워크스페이스 전환에서 "워크스페이스 추가"로 다른 계정에 로그인한다. 탭마다 다른 워크스페이스를 쓸 수 있고, 로그아웃은 그 탭의 워크스페이스 하나만 한다. `mt`는 위의 "mt 워크스페이스", 봇이 쓸 계정까지 나누려면 "러너"의 워크스페이스별 러너를 본다.
 
 관리자는 재설정 링크를 만들어 직접 쓰면 그 계정으로 로그인할 수 있다(그 계정의 세션은 모두 끝나 본인이 알게 된다). 서버를 가진 사람은 DB도 볼 수 있으므로(아래) 관리자를 믿을 수 있는 서버에만 다른 사람을 초대한다.
 

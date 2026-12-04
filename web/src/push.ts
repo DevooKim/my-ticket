@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { currentAccount } from './account'
-import { listProfiles } from './profiles'
+import { listWorkspaces } from './workspaces'
 import { object, type Row } from './store/model'
 
 // Notice kinds that can be pushed, in the order the settings screen lists them (SPEC §11).
@@ -114,7 +114,7 @@ export function usePush() {
       if (subscription) {
         // Tell the server first: a failed unsubscribe in the browser must not leave the server sending.
         await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint })
-        if (!(await listProfiles()).some(profile => profile.id !== currentAccount())) await subscription.unsubscribe()
+        if (!(await listWorkspaces()).some(workspace => workspace.id !== currentAccount())) await subscription.unsubscribe()
       }
       setState({ kind: 'ready', on: false, busy: false })
       return true
@@ -149,7 +149,7 @@ export async function dropSubscription(worker: PushWorker | undefined, call: typ
 export async function leavePush(): Promise<boolean> {
   if (!supported()) return true
   try {
-    const shared = (await listProfiles()).some(profile => profile.id !== currentAccount())
+    const shared = (await listWorkspaces()).some(workspace => workspace.id !== currentAccount())
     return await dropSubscription(await navigator.serviceWorker.getRegistration(), api, shared)
   } catch {
     return false

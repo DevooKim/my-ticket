@@ -48,9 +48,9 @@ type Config struct {
 	Commands  map[string][]string
 	IdleAfter time.Duration
 	Env       ade.Env
-	// Profile is the runner profile the file belongs to, "" for the default
+	// Workspace is the runner workspace the file belongs to, "" for the default
 	// one. mt sets it; it is not stored in the file.
-	Profile string
+	Workspace string
 }
 
 // LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
@@ -235,14 +235,14 @@ const LaunchdLabel = "my-ticket.runner"
 // SystemdUnit names the systemd user unit that does the same on Linux.
 const SystemdUnit = "my-ticket-runner.service"
 
-// ServiceNames are the launchd label and systemd unit of a runner profile.
-// The default profile ("") keeps the names runners were installed under
-// before profiles existed.
-func ServiceNames(profile string) (label, unit string) {
-	if profile == "" {
+// ServiceNames are the launchd label and systemd unit of a runner workspace.
+// The default workspace ("") keeps the names runners were installed under
+// before workspaces existed.
+func ServiceNames(workspace string) (label, unit string) {
+	if workspace == "" {
 		return LaunchdLabel, SystemdUnit
 	}
-	return LaunchdLabel + "." + profile, "my-ticket-runner-" + profile + ".service"
+	return LaunchdLabel + "." + workspace, "my-ticket-runner-" + workspace + ".service"
 }
 
 // Plist builds the launchd agent label that runs program with args. env
@@ -305,7 +305,7 @@ func Unit(program string, args []string, env map[string]string) []byte {
 	}
 	var b strings.Builder
 	b.WriteString("[Unit]\nDescription=my-ticket runner\n\n[Service]\n")
-	// The arguments are mt's own words and profile names, which need no quoting.
+	// The arguments are mt's own words and workspace names, which need no quoting.
 	b.WriteString("ExecStart=\"" + strings.ReplaceAll(esc(program), "$", "$$") + "\" " + strings.Join(args, " ") + "\n")
 	keys := make([]string, 0, len(env))
 	for key := range env {

@@ -42,11 +42,11 @@ type Adapter struct {
 	// Runner is the runner's ID, labeled on its terminals so it removes only
 	// its own. Empty labels nothing and removes any app terminal.
 	Runner string
-	// Profile is the runner profile, "" for the default one. It names the
+	// Workspace is the runner workspace, "" for the default one. It names the
 	// terminals apart, and the default runner also owns the terminals
 	// started before runners were labeled.
-	Profile string
-	Log     *slog.Logger
+	Workspace string
+	Log       *slog.Logger
 	// Retry is the first wait before following events again after hc
 	// stopped answering; it doubles up to MaxRetry.
 	Retry    time.Duration
@@ -75,12 +75,12 @@ func New(commands map[string][]string, log *slog.Logger) *Adapter {
 
 // Name is the hc terminal name of an issue's run. hc names are unique among
 // live terminals and at most 32 characters; issue keys are at most 11, and
-// the same key can come from two servers, so a profile runner adds its name.
-func Name(profile, issue string) string {
-	if profile == "" {
+// the same key can come from two servers, so a workspace runner adds its name.
+func Name(workspace, issue string) string {
+	if workspace == "" {
 		return "mt-" + strings.ToLower(issue)
 	}
-	return "mt-" + profile[:min(len(profile), 16)] + "-" + strings.ToLower(issue)
+	return "mt-" + workspace[:min(len(workspace), 16)] + "-" + strings.ToLower(issue)
 }
 
 // Error is a failure hc reported on stderr as {error: {kind, message}}.
@@ -164,7 +164,7 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	}
 	argv = withTools(a.Tools, a.Env, argv)
 	args := []string{
-		"run", "--json", "--bg", "--no-parent", "--name", Name(a.Profile, job.Issue), "--cwd", job.Worktree,
+		"run", "--json", "--bg", "--no-parent", "--name", Name(a.Workspace, job.Issue), "--cwd", job.Worktree,
 		"--label", "app=my-ticket", "--label", "issue=" + job.Issue, "--label", "run=" + job.Run,
 	}
 	if a.Runner != "" {
@@ -409,7 +409,7 @@ func (a *Adapter) own(ctx context.Context, args []string, all []terminalInfo) ([
 	if err != nil {
 		return nil, err
 	}
-	if a.Profile != "" {
+	if a.Workspace != "" {
 		return mine, nil
 	}
 	for _, t := range all {

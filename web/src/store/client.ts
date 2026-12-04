@@ -1,6 +1,6 @@
 import { accountHeaders, readMe, withAccount, type Me } from '../account'
 import { countOutbox, deleteCache, enqueue, loadCache, migrateOutbox, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
-import { forgetProfile, listProfiles, logoutKey, rememberProfile, selectProfile, type Profile } from '../profiles'
+import { forgetWorkspace, listWorkspaces, logoutKey, rememberWorkspace, selectWorkspace, type Workspace } from '../workspaces'
 import {
   applyChanges, isResync, makeRows, object, pingCursor, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
@@ -112,13 +112,13 @@ export class LocalStore {
     for (const listener of this.listeners) listener()
   }
 
-  async start(profile?: Profile) {
+  async start(workspace?: Workspace) {
     const { signal } = this.session
-    if (!profile || profile.expired || localStorage.getItem(logoutKey(profile.id))) {
+    if (!workspace || workspace.expired || localStorage.getItem(logoutKey(workspace.id))) {
       this.stop(true)
       return
     }
-    const account = profile.id
+    const account = workspace.id
     this.account = account
     window.addEventListener('storage', event => {
       if (event.key === logoutKey(account) && event.newValue !== null) this.stop(true)
@@ -137,7 +137,7 @@ export class LocalStore {
       if (signal.aborted) { db.close(); return }
       this.db = db
       db.onversionchange = () => this.stop(true)
-      await migrateOutbox(account, profile.admin, db)
+      await migrateOutbox(account, workspace.admin, db)
       if (signal.aborted) return
       const { lastSeq, outbox, rows } = await loadCache(db)
       if (signal.aborted) return
@@ -401,8 +401,8 @@ export class LocalStore {
       this.stop(true)
       try {
         await deleteCache(account)
-        await forgetProfile(account)
-        selectProfile((await listProfiles())[0]?.id)
+        await forgetWorkspace(account)
+        selectWorkspace((await listWorkspaces())[0]?.id)
       } catch {
         this.publish({ toast: storageError })
       }
@@ -420,6 +420,6 @@ export async function login(name: string, password: string): Promise<SignIn> {
   if (!response.ok) return { status: response.status, reason: (await response.text().catch(() => '')).trim() }
   const me = readMe(await response.json())
   if (!me) return { status: 500, reason: '' }
-  await rememberProfile(me)
+  await rememberWorkspace(me)
   return { me }
 }

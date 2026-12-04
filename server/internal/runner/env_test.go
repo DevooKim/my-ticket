@@ -388,7 +388,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 // testOwner is a default runner of one server preparing a later attempt.
 var testOwner = branchOwner{server: "http://mt.test", legacy: true, prior: true}
 
-// Two profiles on one machine can get the same issue key from two servers
+// Two workspaces on one machine can get the same issue key from two servers
 // (SPEC §8.4): a branch made for one server's issue is never carried over by
 // the other's runner, while a branch made before 0.4.0 keeps the earlier rule.
 func TestBranchOfAnotherServer(t *testing.T) {
@@ -422,12 +422,12 @@ func TestBranchOfAnotherServer(t *testing.T) {
 	}
 
 	// A branch with no server record (made before 0.4.0) is the default
-	// runner's; a profile runner refuses it as before.
+	// runner's; a workspace runner refuses it as before.
 	if _, err := git(ctx, repo, "branch", "mt/lib-2", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if _, reason := prepareWorktree(ctx, repo, home.Worktree("LIB-2"), "mt/lib-2", "main", homeOwner); !strings.Contains(reason, "다른 러너가 만든 브랜치일 수 있음") {
-		t.Fatalf("legacy branch on a profile runner: %q", reason)
+		t.Fatalf("legacy branch on a workspace runner: %q", reason)
 	}
 	legacy := branchOwner{server: "http://home.test", legacy: true, prior: true}
 	if _, reason := prepareWorktree(ctx, repo, home.Worktree("LIB-2"), "mt/lib-2", "main", legacy); reason != "" {

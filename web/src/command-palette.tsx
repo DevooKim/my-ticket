@@ -9,8 +9,8 @@ import { ProjectName, StatusIcon, type Choice } from './issue-ui'
 import { shortcutList } from './keys'
 import { readRecent } from './recent'
 import { currentAccount } from './account'
-import { profileName, selectProfile, useProfiles } from './profiles'
-import { ProfileDot } from './profile-switcher'
+import { workspaceName, selectWorkspace, useWorkspaces } from './workspaces'
+import { WorkspaceDot } from './workspace-switcher'
 import { assigneeLockReason, cancelEffects, isOpenRun, reassignConfirm, type ReassignPrompt } from './runs'
 import { buildIndex, search } from './search'
 import { select } from './selection'
@@ -40,7 +40,7 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp, onConfirmRea
   const runs = useRows('runs')
   const places = useBotPlaces()
   const members = useRows('project_members')
-  const profiles = useProfiles()
+  const workspaces = useWorkspaces()
   const [text, setText] = useState('')
   // Hangul is composed jamo by jamo; results follow finished text only, so the list does not jump under the cursor.
   const [query, setQuery] = useState('')
@@ -120,8 +120,8 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp, onConfirmRea
     { label: '봇', icon: <Bot />, to: '/bots' as const }, { label: '검색', icon: <Search />, to: '/search' as const },
     { label: '설정', icon: <Settings />, to: '/settings' as const },
   ].filter(command => matches(command.label))
-  const otherProfiles = profiles.filter(profile => profile.id !== currentAccount() &&
-    (matches('프로필 전환') || matches(profileName(profile)) || matches(profile.login ?? '')))
+  const otherWorkspaces = workspaces.filter(workspace => workspace.id !== currentAccount() &&
+    (matches('워크스페이스 전환') || matches(workspaceName(workspace)) || matches(workspace.login ?? '')))
   const projectList = projects.filter(project => matches(project.name) || matches(project.key))
   const commands = [
     { label: '새 이슈', icon: <Plus />, run: onCreate, keys: hint('새 이슈') },
@@ -142,11 +142,11 @@ function Palette({ mode, target, onMode, onClose, onCreate, onHelp, onConfirmRea
       {nav.length > 0 && <Command.Group heading="이동">
         {nav.map(command => <Item key={command.to} value={`nav:${command.to}`} onSelect={go(command.to)}>{command.icon}{command.label}</Item>)}
       </Command.Group>}
-      {(otherProfiles.length > 0 || matches('프로필 추가') || matches('프로필 전환')) && <Command.Group heading="프로필 전환">
-        {otherProfiles.map(profile => <Item key={profile.id} value={`profile:${profile.id}`} onSelect={() => selectProfile(profile.id)}>
-          <ProfileDot color={profile.color} />{profileName(profile)}{profile.expired && <span className="ml-auto text-faint">로그인 필요</span>}
+      {(otherWorkspaces.length > 0 || matches('워크스페이스 추가') || matches('워크스페이스 전환')) && <Command.Group heading="워크스페이스 전환">
+        {otherWorkspaces.map(workspace => <Item key={workspace.id} value={`workspace:${workspace.id}`} onSelect={() => selectWorkspace(workspace.id)}>
+          <WorkspaceDot color={workspace.color} />{workspaceName(workspace)}{workspace.expired && <span className="ml-auto text-faint">로그인 필요</span>}
         </Item>)}
-        {(matches('프로필 추가') || matches('프로필 전환')) && <Item value="profile:add" onSelect={() => location.assign('/login')}><Plus />프로필 추가</Item>}
+        {(matches('워크스페이스 추가') || matches('워크스페이스 전환')) && <Item value="workspace:add" onSelect={() => location.assign('/login')}><Plus />워크스페이스 추가</Item>}
       </Command.Group>}
       {commands.length > 0 && <Command.Group heading="명령">
         {commands.map(command => <Item key={command.label} value={`cmd:${command.label}`} keys={command.keys} onSelect={() => { onClose(); command.run() }}>{command.icon}{command.label}</Item>)}

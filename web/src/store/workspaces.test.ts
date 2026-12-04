@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
-import { listProfiles, rememberProfile, type Profile } from '../profiles'
+import { listWorkspaces, rememberWorkspace, type Workspace } from '../workspaces'
 import { pushRecent, readRecent } from '../recent'
 import { committed, enqueue, loadCache, openCache, result, saveBootstrap } from './cache'
 import { LocalStore } from './client'
 import { tables, type Mutation } from './model'
 
-const a: Profile = { id: 'a', login: 'first', name: 'First', admin: true, color: '--brand', last_used_at: 1, expired: false, inbox: 0 }
-const b: Profile = { ...a, id: 'b', login: 'second', name: 'Second', admin: false }
+const a: Workspace = { id: 'a', login: 'first', name: 'First', admin: true, color: '--brand', last_used_at: 1, expired: false, inbox: 0 }
+const b: Workspace = { ...a, id: 'b', login: 'second', name: 'Second', admin: false }
 const storage = () => {
   const data = new Map<string, string>()
   return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value), removeItem: (key: string) => data.delete(key) }
@@ -59,10 +59,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function start(profile: Profile) {
+async function start(workspace: Workspace) {
   const store = new LocalStore()
   stores.push(store)
-  await store.start(profile)
+  await store.start(workspace)
   await vi.waitFor(() => expect(store.getSnapshot().ready).toBe(true))
   return store
 }
@@ -116,8 +116,8 @@ test.each([1, 2])('version %d of the legacy database migrates only its outbox to
 })
 
 test('logout checks other tabs’ pending writes and removes only its own data', async () => {
-  await rememberProfile(a)
-  await rememberProfile(b)
+  await rememberWorkspace(a)
+  await rememberWorkspace(b)
   const [tabA, tabB] = await Promise.all([start(a), start(b)])
   pushRecent('issue-a', a.id)
   pushRecent('issue-b', b.id)
@@ -130,7 +130,7 @@ test('logout checks other tabs’ pending writes and removes only its own data',
   await committed(tx)
   otherA.close()
   await tabA.logout()
-  expect((await listProfiles()).map(profile => profile.id)).toEqual(['b'])
+  expect((await listWorkspaces()).map(workspace => workspace.id)).toEqual(['b'])
   expect((await indexedDB.databases()).map(db => db.name)).not.toContain('my-ticket:a')
   const cacheB = await openCache(b.id)
   expect((await loadCache(cacheB)).lastSeq).toBe(0)

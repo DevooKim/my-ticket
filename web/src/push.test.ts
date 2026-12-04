@@ -27,7 +27,7 @@ test('leaving push at logout tells the server first, then the browser', async ()
   expect(calls).toEqual(['POST /api/push/unsubscribe {"endpoint":"https://push.example/abc"}', 'browser'])
 })
 
-test('leaving one of several profiles keeps the browser endpoint', async () => {
+test('leaving one of several workspaces keeps the browser endpoint', async () => {
   const unsubscribe = vi.fn(async () => true)
   const call = vi.fn(async () => undefined)
   expect(await dropSubscription(worker({ endpoint: 'https://push.example/abc', unsubscribe }), call, true)).toBe(true)

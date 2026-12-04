@@ -8,6 +8,8 @@
 
 ### 변경
 
+- 프로필을 워크스페이스로 바꿨습니다. `mt profile`, `--profile`, `MT_PROFILE` 대신 `mt workspace`, `--workspace`, `MT_WORKSPACE`를 씁니다. 설정 파일의 `[profiles.…]`를 `[workspaces.…]`로 고쳐 쓰거나 다시 로그인하세요. 웹에서도 워크스페이스 목록을 다시 채우려면 로그인하세요.
+
 ### 수정
 
 ## 0.4.0 (2026-12-04)

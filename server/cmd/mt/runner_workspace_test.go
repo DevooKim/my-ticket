@@ -18,8 +18,8 @@ import (
 	"my-ticket/server/internal/trust"
 )
 
-// profileServer mints a runner per login token: work-token's runner is r2.
-func profileServer(t *testing.T) (*httptest.Server, *[]string) {
+// workspaceServer mints a runner per login token: work-token's runner is r2.
+func workspaceServer(t *testing.T) (*httptest.Server, *[]string) {
 	var mu sync.Mutex
 	var names []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,24 +45,24 @@ func profileServer(t *testing.T) (*httptest.Server, *[]string) {
 	return server, &names
 }
 
-func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
-	server, names := profileServer(t)
+func TestRunnerWorkspacesKeepTheirOwnFiles(t *testing.T) {
+	server, names := workspaceServer(t)
 	c, out := runnerCLI(t, server)
 	c.home = t.TempDir()
 	ctx := context.Background()
-	if err := c.saveProfile("personal", config{URL: server.URL, Token: "personal-token"}); err != nil {
+	if err := c.saveWorkspace("personal", config{URL: server.URL, Token: "personal-token"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.saveProfile("work", config{URL: server.URL, Token: "work-token"}); err != nil {
+	if err := c.saveWorkspace("work", config{URL: server.URL, Token: "work-token"}); err != nil {
 		t.Fatal(err)
 	}
-	// MT_PROFILE and folder rules pick other commands' profile, not a runner's.
-	t.Setenv("MT_PROFILE", "work")
+	// MT_WORKSPACE and folder rules pick other commands' workspace, not a runner's.
+	t.Setenv("MT_WORKSPACE", "work")
 
 	if err := c.run(ctx, []string{"runner", "register"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.run(ctx, []string{"runner", "register", "--profile", "work"}); err != nil {
+	if err := c.run(ctx, []string{"runner", "register", "--workspace", "work"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*names) != 2 || strings.HasSuffix((*names)[0], "-work") || !strings.HasSuffix((*names)[1], "-work") {
@@ -80,14 +80,14 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 	if info, err := os.Stat(workPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("runners/work.toml mode: %v %v", info, err)
 	}
-	if err := c.run(ctx, []string{"runner", "register", "--profile", "nope"}); err == nil || !strings.Contains(err.Error(), "nope") {
-		t.Fatalf("unknown login profile: %v", err)
+	if err := c.run(ctx, []string{"runner", "register", "--workspace", "nope"}); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("unknown login workspace: %v", err)
 	}
-	if err := c.run(ctx, []string{"runner", "start", "--profile", "Bad"}); err == nil || !strings.Contains(err.Error(), "프로필 이름") {
-		t.Fatalf("bad profile name: %v", err)
+	if err := c.run(ctx, []string{"runner", "start", "--workspace", "Bad"}); err == nil || !strings.Contains(err.Error(), "워크스페이스 이름") {
+		t.Fatalf("bad workspace name: %v", err)
 	}
-	if err := c.run(ctx, []string{"runner", "start", "--profile", "home"}); err == nil || !strings.Contains(err.Error(), "mt runner register --profile home") {
-		t.Fatalf("unregistered profile: %v", err)
+	if err := c.run(ctx, []string{"runner", "start", "--workspace", "home"}); err == nil || !strings.Contains(err.Error(), "mt runner register --workspace home") {
+		t.Fatalf("unregistered workspace: %v", err)
 	}
 
 	// [env] written by hand survives registering again.
@@ -95,7 +95,7 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 	if err := runner.SaveConfig(workPath, work); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.run(ctx, []string{"runner", "register", "--profile", "work", "--url", server.URL, "--token", "runner-work-token"}); err != nil {
+	if err := c.run(ctx, []string{"runner", "register", "--workspace", "work", "--url", server.URL, "--token", "runner-work-token"}); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := runner.LoadConfig(workPath); err != nil || again.Env["CLAUDE_CONFIG_DIR"] != "~/.claude-work" || len(again.Env) != 2 {
@@ -111,7 +111,7 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"Profile: default\nRunner: mac\n", "State: " + c.stateDir + "\n", "Profile: work\nRunner: mac-work\n",
+	for _, want := range []string{"Workspace: default\nRunner: mac\n", "State: " + c.stateDir + "\n", "Workspace: work\nRunner: mac-work\n",
 		"State: " + filepath.Join(c.stateDir, "runners", "work") + "\n", "Env: CLAUDE_CONFIG_DIR, GH_CONFIG_DIR\n", "WORK-1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status lacks %q:\n%s", want, text)
@@ -125,16 +125,16 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var status struct {
-		Name     string   `json:"name"`
-		Profile  string   `json:"profile"`
-		Profiles []string `json:"profiles"`
-		Env      []string `json:"env"`
+		Name       string   `json:"name"`
+		Workspace  string   `json:"workspace"`
+		Workspaces []string `json:"workspaces"`
+		Env        []string `json:"env"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.Name != "mac" || status.Profile != "default" || !slices.Equal(status.Profiles, []string{"default", "work"}) {
+	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.Name != "mac" || status.Workspace != "default" || !slices.Equal(status.Workspaces, []string{"default", "work"}) {
 		t.Fatalf("status json %s %v", out.String(), err)
 	}
 	out.Reset()
-	if err := c.run(ctx, []string{"runner", "status", "--profile", "work", "--json"}); err != nil {
+	if err := c.run(ctx, []string{"runner", "status", "--workspace", "work", "--json"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.Name != "mac-work" || !slices.Equal(status.Env, []string{"CLAUDE_CONFIG_DIR", "GH_CONFIG_DIR"}) {
@@ -145,15 +145,15 @@ func TestRunnerProfilesKeepTheirOwnFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := c.run(ctx, []string{"runner", "status"}); err != nil || !strings.Contains(out.String(), "Profile: work") {
+	if err := c.run(ctx, []string{"runner", "status"}); err != nil || !strings.Contains(out.String(), "Workspace: work") {
 		t.Fatalf("status of a work runner alone: %v %s", err, out.String())
 	}
-	if err := c.run(ctx, []string{"runner", "status", "--json"}); err == nil || !strings.Contains(err.Error(), "--profile") {
+	if err := c.run(ctx, []string{"runner", "status", "--json"}); err == nil || !strings.Contains(err.Error(), "--workspace") {
 		t.Fatalf("json status without the default runner: %v", err)
 	}
 }
 
-func TestRunnerInstallPerProfile(t *testing.T) {
+func TestRunnerInstallPerWorkspace(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	c, out := runnerCLI(t, server)
@@ -169,11 +169,11 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	}
 	t.Setenv("PATH", "/fake/ade/bin:/usr/bin")
 	ctx := context.Background()
-	if err := c.run(ctx, []string{"runner", "install", "--profile", "work"}); err != nil {
+	if err := c.run(ctx, []string{"runner", "install", "--workspace", "work"}); err != nil {
 		t.Fatal(err)
 	}
-	// "default" is the runner without a profile.
-	if err := c.run(ctx, []string{"runner", "install", "--profile", "default"}); err != nil {
+	// "default" is the runner without a workspace.
+	if err := c.run(ctx, []string{"runner", "install", "--workspace", "default"}); err != nil {
 		t.Fatal(err)
 	}
 	workState := filepath.Join(c.stateDir, "runners", "work")
@@ -184,8 +184,8 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<string>my-ticket.runner.work</string>",
-		"<string>runner</string>\n\t\t<string>start</string>\n\t\t<string>--profile</string>\n\t\t<string>work</string>\n\t</array>",
-		// The base folders: --profile finds the profile's files inside them.
+		"<string>runner</string>\n\t\t<string>start</string>\n\t\t<string>--workspace</string>\n\t\t<string>work</string>\n\t</array>",
+		// The base folders: --workspace finds the workspace's files inside them.
 		"<key>MT_STATE_DIR</key>\n\t\t<string>" + c.stateDir + "</string>",
 		"<key>MT_CONFIG_DIR</key>\n\t\t<string>" + filepath.Dir(c.runnerPath) + "</string>",
 		"<string>" + filepath.Join(workState, "runner.log") + "</string>",
@@ -205,7 +205,7 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	if !slices.EqualFunc(calls, want, slices.Equal) {
 		t.Fatalf("launchctl calls %q", calls)
 	}
-	if def, err := os.ReadFile(filepath.Join(c.agentsDir, runner.LaunchdLabel+".plist")); err != nil || strings.Contains(string(def), "--profile") {
+	if def, err := os.ReadFile(filepath.Join(c.agentsDir, runner.LaunchdLabel+".plist")); err != nil || strings.Contains(string(def), "--workspace") {
 		t.Fatalf("default plist: %v\n%s", err, def)
 	}
 	if !strings.Contains(out.String(), "To remove it: launchctl bootout "+domain+"/my-ticket.runner.work && rm "+plist) {
@@ -213,11 +213,11 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 	}
 
 	c.goos = "linux"
-	if err := c.run(ctx, []string{"runner", "install", "--profile", "work"}); err != nil {
+	if err := c.run(ctx, []string{"runner", "install", "--workspace", "work"}); err != nil {
 		t.Fatal(err)
 	}
 	unit, err := os.ReadFile(filepath.Join(c.unitsDir, "my-ticket-runner-work.service"))
-	if err != nil || !strings.Contains(string(unit), "ExecStart=\"/fake/bin/mt\" runner start --profile work\n") ||
+	if err != nil || !strings.Contains(string(unit), "ExecStart=\"/fake/bin/mt\" runner start --workspace work\n") ||
 		!strings.Contains(string(unit), "Environment=\"MT_STATE_DIR="+c.stateDir+"\"\n") {
 		t.Fatalf("unit %v:\n%s", err, unit)
 	}
@@ -231,7 +231,7 @@ func TestRunnerInstallPerProfile(t *testing.T) {
 
 // Trust and model detection look where [env] points, not where the runner
 // process's own environment does.
-func TestRunnerEnvPointsTrustAtTheProfileFolders(t *testing.T) {
+func TestRunnerEnvPointsTrustAtTheWorkspaceFolders(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	c, _ := runnerCLI(t, server)
@@ -281,8 +281,8 @@ func TestRunnerEnvPointsTrustAtTheProfileFolders(t *testing.T) {
 	}
 }
 
-// mt finds the run of a worktree made by any profile's runner.
-func TestRunFoundInEveryProfileState(t *testing.T) {
+// mt finds the run of a worktree made by any workspace's runner.
+func TestRunFoundInEveryWorkspaceState(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer run-token" {
 			http.Error(w, "unauthorized", 401)
@@ -295,7 +295,7 @@ func TestRunFoundInEveryProfileState(t *testing.T) {
 	run := "0193a000-0000-7000-8000-000000000001"
 	work := runner.State{Dir: filepath.Join(c.stateDir, "runners", "work")}
 	// One worktree where a runner puts it, one an older runner left elsewhere:
-	// only the profile's state folder knows that one.
+	// only the workspace's state folder knows that one.
 	for _, worktree := range []string{work.Worktree("WORK-1"), filepath.Join(t.TempDir(), "elsewhere")} {
 		if err := os.MkdirAll(worktree, 0o755); err != nil {
 			t.Fatal(err)

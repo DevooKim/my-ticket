@@ -27,9 +27,9 @@ type Runner struct {
 	Name  string
 	Tool  string
 	ADEs  []string
-	// Profile is the runner profile, "" for the default runner, which owns
+	// Workspace is the runner workspace, "" for the default runner, which owns
 	// the branches made before branch owners were recorded.
-	Profile string
+	Workspace string
 	// Env is runner.toml's [env] with ~ expanded. The agents, model
 	// detection, trust registration, git, gh and the project commands of this
 	// runner see it; it never reaches the server or the log.
@@ -129,7 +129,7 @@ func (r *Runner) defaults() {
 }
 
 func (r *Runner) branchOwner(job Job) branchOwner {
-	return branchOwner{server: r.URL, legacy: r.Profile == "", prior: job.Brief.Previous != nil, githubRepo: job.Brief.GithubRepo, wait: 10 * time.Second}
+	return branchOwner{server: r.URL, legacy: r.Workspace == "", prior: job.Brief.Previous != nil, githubRepo: job.Brief.GithubRepo, wait: 10 * time.Second}
 }
 
 // WebSocketURL turns the server URL into the runner socket address.

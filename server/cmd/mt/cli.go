@@ -25,27 +25,27 @@ import (
 )
 
 type config struct {
-	URL     string
-	Token   string
-	Profile string
+	URL       string
+	Token     string
+	Workspace string
 }
 type cli struct {
-	in             io.Reader
-	out            io.Writer
-	errout         io.Writer
-	client         *http.Client
-	profileTimeout time.Duration
-	configPath     string
-	runnerPath     string
-	stateDir       string
-	agentsDir      string
-	home           string
-	unitsDir       string
-	goos           string
-	newAdapter     func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
-	launchctl      func(ctx context.Context, args ...string) error
-	systemctl      func(ctx context.Context, args ...string) error
-	executable     func() (string, error)
+	in               io.Reader
+	out              io.Writer
+	errout           io.Writer
+	client           *http.Client
+	workspaceTimeout time.Duration
+	configPath       string
+	runnerPath       string
+	stateDir         string
+	agentsDir        string
+	home             string
+	unitsDir         string
+	goos             string
+	newAdapter       func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
+	launchctl        func(ctx context.Context, args ...string) error
+	systemctl        func(ctx context.Context, args ...string) error
+	executable       func() (string, error)
 }
 
 func newCLI() (*cli, error) {
@@ -113,8 +113,8 @@ func (c *cli) call(ctx context.Context, cfg config, method, path string, body an
 		return nil, resp, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode == 401 {
-		if cfg.Profile != "" {
-			return nil, resp, fmt.Errorf("authentication failed (profile %s); run mt login --profile %s", cfg.Profile, cfg.Profile)
+		if cfg.Workspace != "" {
+			return nil, resp, fmt.Errorf("authentication failed (workspace %s); run mt login --workspace %s", cfg.Workspace, cfg.Workspace)
 		}
 		return nil, resp, errors.New("authentication failed; run mt login")
 	}
@@ -163,15 +163,18 @@ func parse(args []string) ([]string, map[string]string, bool, error) {
 	}
 	return positional, opts, jsonOut, nil
 }
+
+const loginUsage = "usage: mt login [--workspace NAME] [--login ID] [--url URL] [--token TOKEN]"
+
 func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) error {
 	for k := range opts {
-		if k != "url" && k != "token" && k != "profile" && k != "login" {
+		if k != "url" && k != "token" && k != "workspace" && k != "login" {
 			return fmt.Errorf("unknown option --%s", k)
 		}
 	}
-	name := opts["profile"]
-	if _, ok := opts["profile"]; ok && !validProfileName(name) {
-		return errors.New("프로필 이름은 영문 소문자, 숫자, -만 쓴다")
+	name := opts["workspace"]
+	if _, ok := opts["workspace"]; ok && !validWorkspaceName(name) {
+		return errors.New("워크스페이스 이름은 영문 소문자, 숫자, -만 쓴다")
 	}
 	r := bufio.NewReader(c.in)
 	cfg := config{URL: opts["url"], Token: opts["token"]}
@@ -261,7 +264,7 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 		}
 		cfg.Token = token.Token
 	}
-	if err := c.saveProfile(name, cfg); err != nil {
+	if err := c.saveWorkspace(name, cfg); err != nil {
 		return err
 	}
 	if jsonOut {
@@ -270,7 +273,42 @@ func (c *cli) login(ctx context.Context, opts map[string]string, jsonOut bool) e
 	fmt.Fprintln(c.out, "Logged in.")
 	return nil
 }
+
+// Inside a run's worktree the bot acts as itself, regardless of the selected workspace.
+func (c *cli) commandConfig(workspaceFlag string) (cfg config, runID, workspace string, err error) {
+	file, findErr := c.findRun()
+	switch {
+	case findErr == nil:
+		cfg, runID = config{URL: file.URL, Token: file.Token}, file.Run
+	case inRunWorktree():
+		return config{}, "", "", errRunGone
+	default:
+		choice, err := c.pick(workspaceFlag)
+		if err != nil {
+			return config{}, "", "", err
+		}
+		cfg, workspace = choice.Config, choice.Name
+	}
+	if !validURL(cfg.URL) {
+		return config{}, "", "", errors.New("invalid server URL; run mt login")
+	}
+	return cfg, runID, workspace, nil
+}
+
 func (c *cli) run(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[1] == "--help" {
+		switch args[0] {
+		case "workspace":
+			_, err := fmt.Fprintln(c.out, workspaceUsage)
+			return err
+		case "runner":
+			_, err := fmt.Fprintln(c.out, runnerUsage)
+			return err
+		case "login":
+			_, err := fmt.Fprintln(c.out, loginUsage)
+			return err
+		}
+	}
 	p, opts, jsonOut, err := parse(args)
 	if err != nil {
 		return err
@@ -280,53 +318,36 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	}
 	if p[0] == "login" {
 		if len(p) != 1 {
-			return errors.New("usage: mt login [--profile NAME] --url URL --token TOKEN")
+			return errors.New(loginUsage)
 		}
 		return c.login(ctx, opts, jsonOut)
 	}
-	if p[0] == "profile" {
-		return c.profileCommand(ctx, p, opts, jsonOut)
+	if p[0] == "workspace" {
+		return c.workspaceCommand(ctx, p, opts, jsonOut)
 	}
-	// MY-87 gives mt runner its own --profile.
+	// Runner selection is independent of board commands.
 	if p[0] == "runner" {
 		return c.runnerCommand(ctx, p, opts, jsonOut)
 	}
-	// --profile works before or after any command. A run's worktree ignores
+	// --workspace works before or after any command. A run's worktree ignores
 	// it: there the run's own token decides.
-	profileFlag, hasProfile := opts["profile"]
-	delete(opts, "profile")
-	if hasProfile && profileFlag == "" {
-		return errors.New("--profile needs a profile name")
+	workspaceFlag, hasWorkspace := opts["workspace"]
+	delete(opts, "workspace")
+	if hasWorkspace && workspaceFlag == "" {
+		return errors.New("--workspace needs a workspace name")
 	}
 	if p[0] == "skill" {
-		return c.skillCommand(p, opts, jsonOut, profileFlag)
+		return c.skillCommand(p, opts, jsonOut, workspaceFlag)
 	}
 	if agentCommands[p[0]] {
 		return c.agent(ctx, p, opts, jsonOut)
 	}
-	// Inside a run's worktree the bot acts as itself (SPEC §8.7): what it
-	// creates is the bot's, and it reviews the sub-issues it makes.
-	var cfg config
-	var inRun, pickedProfile string
-	file, findErr := c.findRun()
-	switch {
-	case findErr == nil:
-		cfg = config{URL: file.URL, Token: file.Token}
-		inRun = file.Run
-	case inRunWorktree():
-		return errRunGone
-	default:
-		choice, err := c.pick(profileFlag)
+	if p[0] == "project" && len(p) >= 2 && p[1] == "repo" {
+		cfg, _, workspace, err := c.commandConfig(workspaceFlag)
 		if err != nil {
 			return err
 		}
-		cfg, pickedProfile = choice.Config, choice.Name
-	}
-	if !validURL(cfg.URL) {
-		return errors.New("invalid server URL; run mt login")
-	}
-	if p[0] == "project" && len(p) >= 2 && p[1] == "repo" {
-		return c.projectRepo(ctx, cfg, pickedProfile, p, opts, jsonOut)
+		return c.projectRepo(ctx, cfg, workspace, p, opts, jsonOut)
 	}
 	method, path := "GET", ""
 	var body any
@@ -431,10 +452,6 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	case len(p) >= 2 && p[0] == "bot" && p[1] == "list", len(p) >= 2 && p[0] == "project" && p[1] == "list", p[0] == "inbox":
 		n = 2
 		if p[0] == "inbox" {
-			// The inbox is the person's. A bot in a run reads its own task with mt context.
-			if inRun != "" {
-				return errors.New("확인함은 사람의 것이다. 봇 실행 안에서는 mt context로 할 일을 본다")
-			}
 			n = 1
 		}
 		path = "/api/sync/bootstrap"
@@ -448,6 +465,13 @@ func (c *cli) run(ctx context.Context, args []string) error {
 		if !allowed[k] {
 			return fmt.Errorf("unknown option --%s", k)
 		}
+	}
+	cfg, inRun, _, err := c.commandConfig(workspaceFlag)
+	if err != nil {
+		return err
+	}
+	if p[0] == "inbox" && inRun != "" {
+		return errors.New("확인함은 사람의 것이다. 봇 실행 안에서는 mt context로 할 일을 본다")
 	}
 	outcome := ""
 	if p[0] == "approve" && !jsonOut {

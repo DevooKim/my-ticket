@@ -179,7 +179,7 @@ func prepareWorktree(ctx context.Context, repo, worktree, branch, base string, o
 func ownerKey(branch string) string { return "branch." + branch + ".my-ticket-worktree" }
 
 // serverKey is the git setting that names the server whose issue a branch is
-// for. Two runners on one machine (two profiles) can get the same issue key
+// for. Two runners on one machine (two workspaces) can get the same issue key
 // from different servers, and so the same branch name in a shared repository.
 func serverKey(branch string) string { return "branch." + branch + ".my-ticket-server" }
 
@@ -200,7 +200,7 @@ func claimBranch(ctx context.Context, repo, worktree, branch string, owner branc
 
 // otherOwner returns a failure reason when an existing branch made before
 // 0.4.0 is not this runner's: checked out in another worktree, or made for
-// another one. A branch with no record was made before runner profiles, so
+// another one. A branch with no record was made before runner workspaces, so
 // by the default runner.
 func otherOwner(ctx context.Context, repo, worktree, branch string, legacy bool) string {
 	refused := "브랜치가 이미 있음: " + branch

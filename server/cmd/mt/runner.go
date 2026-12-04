@@ -29,7 +29,7 @@ func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
 	switch cfg.Tool {
 	case "herdr":
 		tool := herdr.New(cfg.Commands, log)
-		tool.Env, tool.Runner, tool.Profile = cfg.Env, cfg.ID, cfg.Profile
+		tool.Env, tool.Runner, tool.Workspace = cfg.Env, cfg.ID, cfg.Workspace
 		// Agents call mt from their terminal, whose PATH comes from the hc core.
 		if exe, err := os.Executable(); err == nil {
 			if exe, err := filepath.EvalSymlinks(exe); err == nil {
@@ -58,38 +58,38 @@ func runTool(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
-// runnerPaths is where one runner profile keeps its files (SPEC §8.4). The
-// default runner ("") keeps the names it had before profiles, so a runner
+// runnerPaths is where one runner workspace keeps its files (SPEC §8.4). The
+// default runner ("") keeps the names it had before workspaces, so a runner
 // installed then starts the same after mt is replaced.
 type runnerPaths struct {
-	profile string
-	config  string
-	state   string
-	label   string
-	unit    string
+	workspace string
+	config    string
+	state     string
+	label     string
+	unit      string
 }
 
-func (c *cli) runnerPaths(profile string) runnerPaths {
-	p := runnerPaths{profile: profile, config: c.runnerPath, state: c.stateDir}
-	if profile != "" {
-		p.config = filepath.Join(filepath.Dir(c.runnerPath), "runners", profile+".toml")
-		p.state = filepath.Join(c.stateDir, "runners", profile)
+func (c *cli) runnerPaths(workspace string) runnerPaths {
+	p := runnerPaths{workspace: workspace, config: c.runnerPath, state: c.stateDir}
+	if workspace != "" {
+		p.config = filepath.Join(filepath.Dir(c.runnerPath), "runners", workspace+".toml")
+		p.state = filepath.Join(c.stateDir, "runners", workspace)
 	}
-	p.label, p.unit = runner.ServiceNames(profile)
+	p.label, p.unit = runner.ServiceNames(workspace)
 	return p
 }
 
 // flag is how a command names this runner.
 func (p runnerPaths) flag() string {
-	if p.profile == "" {
+	if p.workspace == "" {
 		return ""
 	}
-	return " --profile " + p.profile
+	return " --workspace " + p.workspace
 }
 
-// runnerProfiles lists the registered runners: "" for the default one
-// first, then the profiles by name.
-func (c *cli) runnerProfiles() []string {
+// runnerWorkspaces lists the registered runners: "" for the default one
+// first, then the workspaces by name.
+func (c *cli) runnerWorkspaces() []string {
 	var names []string
 	if _, err := os.Stat(c.runnerPath); err == nil {
 		names = append(names, "")
@@ -97,21 +97,23 @@ func (c *cli) runnerProfiles() []string {
 	files, _ := filepath.Glob(filepath.Join(filepath.Dir(c.runnerPath), "runners", "*.toml"))
 	for _, file := range files {
 		name := strings.TrimSuffix(filepath.Base(file), ".toml")
-		if validProfileName(name) && name != "default" {
+		if validWorkspaceName(name) && name != "default" {
 			names = append(names, name)
 		}
 	}
 	return names
 }
 
+const runnerUsage = "usage: mt runner register|start|status|install [--workspace NAME]"
+
 func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
-	usage := errors.New("usage: mt runner register|start|status|install [--profile NAME]")
+	usage := errors.New(runnerUsage)
 	if len(p) != 2 {
 		return usage
 	}
 	allowed := map[string][]string{
-		"register": {"url", "token", "name", "tool", "profile"},
-		"start":    {"profile"}, "status": {"profile"}, "install": {"profile"},
+		"register": {"url", "token", "name", "tool", "workspace"},
+		"start":    {"workspace"}, "status": {"workspace"}, "install": {"workspace"},
 	}
 	keys, ok := allowed[p[1]]
 	if !ok {
@@ -122,19 +124,19 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 			return fmt.Errorf("unknown option --%s", k)
 		}
 	}
-	profile, named := opts["profile"]
-	delete(opts, "profile")
-	if named && !validProfileName(profile) {
-		return errors.New("프로필 이름은 영문 소문자, 숫자, -만 쓴다")
+	workspace, named := opts["workspace"]
+	delete(opts, "workspace")
+	if named && !validWorkspaceName(workspace) {
+		return errors.New("워크스페이스 이름은 영문 소문자, 숫자, -만 쓴다")
 	}
-	// The runner of profile default is the one that had no profile.
-	paths := c.runnerPaths(profile)
-	if profile == "default" {
+	// The runner of workspace default is the one that had no workspace.
+	paths := c.runnerPaths(workspace)
+	if workspace == "default" {
 		paths = c.runnerPaths("")
 	}
 	switch p[1] {
 	case "register":
-		return c.runnerRegister(ctx, paths, profile, opts, jsonOut)
+		return c.runnerRegister(ctx, paths, workspace, opts, jsonOut)
 	case "start":
 		return c.runnerStart(ctx, paths)
 	case "status":
@@ -148,7 +150,7 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 }
 
 // runnerRegister writes the runner file of paths. login names the mt
-// profile whose login creates the token; without it, the default profile.
+// workspace whose login creates the token; without it, the default workspace.
 func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login string, opts map[string]string, jsonOut bool) error {
 	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
 	if previous, err := runner.LoadConfig(paths.config); err == nil {
@@ -165,7 +167,7 @@ func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login strin
 		human, err := c.load()
 		if login != "" {
 			if human, err = c.loginOf(login); err != nil {
-				return fmt.Errorf("pass --token, or run mt login --profile %s first to create one: %w", login, err)
+				return fmt.Errorf("pass --token, or run mt login --workspace %s first to create one: %w", login, err)
 			}
 		}
 		if err != nil {
@@ -184,8 +186,8 @@ func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login strin
 				host = "runner"
 			}
 			name = strings.TrimSuffix(host, ".local")
-			if paths.profile != "" {
-				name += "-" + paths.profile
+			if paths.workspace != "" {
+				name += "-" + paths.workspace
 			}
 		}
 		data, _, err := c.call(ctx, human, "POST", "/api/runners", map[string]string{"name": name}, nil)
@@ -214,33 +216,33 @@ func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login strin
 		return err
 	}
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"id": cfg.ID, "name": cfg.Name, "tool": cfg.Tool, "profile": profileName(paths.profile), "config": paths.config})
+		return json.NewEncoder(c.out).Encode(map[string]string{"id": cfg.ID, "name": cfg.Name, "tool": cfg.Tool, "workspace": workspaceName(paths.workspace), "config": paths.config})
 	}
-	fmt.Fprintf(c.out, "Registered runner %s (tool: %s, profile: %s).\n", cfg.Name, cfg.Tool, profileName(paths.profile))
+	fmt.Fprintf(c.out, "Registered runner %s (tool: %s, workspace: %s).\n", cfg.Name, cfg.Tool, workspaceName(paths.workspace))
 	return nil
 }
 
-// loginOf is the login of the mt profile name, without the folder rules and
-// MT_PROFILE that pick other commands' profile.
+// loginOf is the login of the mt workspace name, without the folder rules and
+// environment variable that pick other commands’ workspace.
 func (c *cli) loginOf(name string) (config, error) {
-	f, err := c.readProfiles()
+	f, err := c.readWorkspaces()
 	if err != nil {
 		return config{}, err
 	}
-	p, err := f.pickProfile(name, "", "", c.homeDir())
+	p, err := f.pickWorkspace(name, "", "", c.homeDir())
 	return p.Config, err
 }
 
-func profileName(profile string) string {
-	if profile == "" {
+func workspaceName(workspace string) string {
+	if workspace == "" {
 		return "default"
 	}
-	return profile
+	return workspace
 }
 
 func (c *cli) runnerConfig(paths runnerPaths) (runner.Config, error) {
-	if _, err := os.Stat(paths.config); err != nil && paths.profile != "" {
-		return runner.Config{}, fmt.Errorf("runner of profile %s not registered; run mt runner register%s", paths.profile, paths.flag())
+	if _, err := os.Stat(paths.config); err != nil && paths.workspace != "" {
+		return runner.Config{}, fmt.Errorf("runner of workspace %s not registered; run mt runner register%s", paths.workspace, paths.flag())
 	}
 	cfg, err := runner.LoadConfig(paths.config)
 	if err != nil {
@@ -252,7 +254,7 @@ func (c *cli) runnerConfig(paths runnerPaths) (runner.Config, error) {
 	if cfg.ADEs == nil {
 		cfg.ADEs = runner.DetectADEs(cfg.Commands)
 	}
-	cfg.Profile, cfg.Env = paths.profile, cfg.Env.Expand(c.homeDir())
+	cfg.Workspace, cfg.Env = paths.workspace, cfg.Env.Expand(c.homeDir())
 	return cfg, nil
 }
 
@@ -275,21 +277,21 @@ func (c *cli) runnerStart(ctx context.Context, paths runnerPaths) error {
 	defer stop()
 	r := &runner.Runner{
 		URL: cfg.URL, Token: cfg.Token, Name: cfg.Name, Tool: cfg.Tool, ADEs: cfg.ADEs, Version: version.Current().String(), Commands: cfg.Commands, IdleAfter: cfg.IdleAfter,
-		Profile: paths.profile, Env: cfg.Env, State: runner.State{Dir: paths.state}, Adapter: tool, Log: log, Trust: files,
+		Workspace: paths.workspace, Env: cfg.Env, State: runner.State{Dir: paths.state}, Adapter: tool, Log: log, Trust: files,
 	}
 	// Only the [env] names: the values stay out of the log.
-	r.Log.Info("runner starting", "profile", profileName(paths.profile), "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "env", strings.Join(cfg.Env.Keys(), ","), "state", paths.state)
+	r.Log.Info("runner starting", "workspace", workspaceName(paths.workspace), "tool", cfg.Tool, "ades", strings.Join(cfg.ADEs, ","), "env", strings.Join(cfg.Env.Keys(), ","), "state", paths.state)
 	return r.Run(ctx)
 }
 
 // runnerStatusAll shows every runner registered on this machine. The JSON
-// stays the default runner's object, as before profiles, and lists the
-// profiles beside it.
+// stays the default runner's object, as before workspaces, and lists the
+// workspaces beside it.
 func (c *cli) runnerStatusAll(ctx context.Context, jsonOut bool) error {
-	names := c.runnerProfiles()
+	names := c.runnerWorkspaces()
 	if len(names) == 0 || jsonOut && names[0] != "" {
 		if len(names) > 0 {
-			return fmt.Errorf("default runner not registered; registered profiles: %s; pass --profile NAME", strings.Join(names, ", "))
+			return fmt.Errorf("default runner not registered; registered workspaces: %s; pass --workspace NAME", strings.Join(names, ", "))
 		}
 		_, err := c.runnerConfig(c.runnerPaths(""))
 		return err
@@ -309,7 +311,7 @@ func (c *cli) runnerStatusAll(ctx context.Context, jsonOut bool) error {
 }
 
 // runnerStatus prints one runner. many says other runners exist, so its
-// profile is named.
+// workspace is named.
 func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many bool) error {
 	cfg, err := c.runnerConfig(paths)
 	if err != nil {
@@ -322,14 +324,14 @@ func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many
 	env := cfg.Env.Keys()
 	status := map[string]any{
 		"name": cfg.Name, "id": cfg.ID, "url": cfg.URL, "tool": cfg.Tool, "ades": cfg.ADEs, "state": paths.state,
-		"profile": profileName(paths.profile), "config": paths.config, "env": env,
+		"workspace": workspaceName(paths.workspace), "config": paths.config, "env": env,
 	}
 	if many {
-		profiles := []string{}
-		for _, name := range c.runnerProfiles() {
-			profiles = append(profiles, profileName(name))
+		workspaces := []string{}
+		for _, name := range c.runnerWorkspaces() {
+			workspaces = append(workspaces, workspaceName(name))
 		}
-		status["profiles"] = profiles
+		status["workspaces"] = workspaces
 	}
 	var server struct {
 		Connected  bool    `json:"connected"`
@@ -354,8 +356,8 @@ func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many
 		enc.SetIndent("", "  ")
 		return enc.Encode(status)
 	}
-	if many || paths.profile != "" {
-		fmt.Fprintf(c.out, "Profile: %s\n", profileName(paths.profile))
+	if many || paths.workspace != "" {
+		fmt.Fprintf(c.out, "Workspace: %s\n", workspaceName(paths.workspace))
 	}
 	fmt.Fprintf(c.out, "Runner: %s\nServer: %s\nTool: %s\nADEs: %s\nState: %s\n", cfg.Name, cfg.URL, cfg.Tool, strings.Join(cfg.ADEs, ", "), paths.state)
 	if len(env) > 0 {
@@ -404,15 +406,15 @@ func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool
 		return fmt.Errorf("create state folder: %w", err)
 	}
 	// The folders travel under mt's own names. XDG_* is not forwarded because hc reads it too and would find another Herdr core.
-	// They are the base folders: --profile finds the profile's files inside them.
+	// They are the base folders: --workspace finds the workspace's files inside them.
 	env := map[string]string{
 		"PATH":       os.Getenv("PATH"),
 		configDirEnv: filepath.Dir(c.runnerPath),
 		stateDirEnv:  c.stateDir,
 	}
 	args := []string{"runner", "start"}
-	if paths.profile != "" {
-		args = append(args, "--profile", paths.profile)
+	if paths.workspace != "" {
+		args = append(args, "--workspace", paths.workspace)
 	}
 	if c.goos == "linux" {
 		return c.installUnit(ctx, paths, program, args, env, jsonOut)
@@ -481,7 +483,7 @@ func liveRows(rows []map[string]any) []map[string]any {
 	return out
 }
 
-func (c *cli) projectRepo(ctx context.Context, cfg config, profile string, p []string, opts map[string]string, jsonOut bool) error {
+func (c *cli) projectRepo(ctx context.Context, cfg config, workspace string, p []string, opts map[string]string, jsonOut bool) error {
 	usage := errors.New("usage: mt project repo set KEY [PATH] [--runner NAME] | mt project repo remove KEY [--runner NAME]")
 	if len(p) < 4 || (p[2] != "set" && p[2] != "remove") || (p[2] == "set" && len(p) > 5) || (p[2] == "remove" && len(p) != 4) {
 		return usage
@@ -512,9 +514,9 @@ func (c *cli) projectRepo(ctx context.Context, cfg config, profile string, p []s
 	var target map[string]any
 	want := opts["runner"]
 	if want == "" {
-		// Prefer the runner config matching the chosen mt profile, if any.
-		if profile != "" && profile != defaultProfile {
-			if local, err := runner.LoadConfig(c.runnerPaths(profile).config); err == nil && local.ID != "" {
+		// Prefer the runner config matching the chosen mt workspace, if any.
+		if workspace != "" && workspace != defaultWorkspace {
+			if local, err := runner.LoadConfig(c.runnerPaths(workspace).config); err == nil && local.ID != "" {
 				want = local.ID
 			}
 		}

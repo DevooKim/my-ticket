@@ -33,22 +33,22 @@ function setBadge(count) {
   return (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge()).catch(() => undefined)
 }
 
-// This schema is also opened by profiles.ts. Update only the pushed account's count.
-function readProfiles(message) {
+// This schema is also opened by workspaces.ts. Update only the pushed account's count.
+function readWorkspaces(message) {
   return new Promise((resolve, reject) => {
-    const request = self.indexedDB.open('my-ticket-profiles', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('profiles', { keyPath: 'id' })
+    const request = self.indexedDB.open('my-ticket-workspaces', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('workspaces', { keyPath: 'id' })
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
       const db = request.result
-      const tx = db.transaction('profiles', 'readwrite')
-      const store = tx.objectStore('profiles')
+      const tx = db.transaction('workspaces', 'readwrite')
+      const store = tx.objectStore('workspaces')
       const all = store.getAll()
       all.onsuccess = () => {
-        const profile = all.result.find(item => item.id === message.account)
-        if (profile && !profile.expired && message.count >= 0) {
-          profile.inbox = message.count
-          store.put(profile)
+        const workspace = all.result.find(item => item.id === message.account)
+        if (workspace && !workspace.expired && message.count >= 0) {
+          workspace.inbox = message.count
+          store.put(workspace)
         }
       }
       tx.oncomplete = () => { db.close(); resolve(all.result) }
@@ -58,11 +58,11 @@ function readProfiles(message) {
 }
 
 async function show(message) {
-  const profiles = message.account ? await readProfiles(message).catch(() => []) : []
-  const profile = profiles.find(item => item.id === message.account)
-  const name = profile?.label ?? profile?.name ?? message.accountName
-  const title = profiles.length > 1 && name ? `${name} · ${message.title}` : message.title
-  const count = message.account ? profiles.reduce((sum, item) => sum + (item.expired ? 0 : item.inbox), 0) : message.count
+  const workspaces = message.account ? await readWorkspaces(message).catch(() => []) : []
+  const workspace = workspaces.find(item => item.id === message.account)
+  const name = workspace?.label ?? workspace?.name ?? message.accountName
+  const title = workspaces.length > 1 && name ? `${name} · ${message.title}` : message.title
+  const count = message.account ? workspaces.reduce((sum, item) => sum + (item.expired ? 0 : item.inbox), 0) : message.count
   // Always show something: Safari drops the subscription of a site that receives silent pushes.
   await Promise.all([
     self.registration.showNotification(title, {

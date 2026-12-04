@@ -11,13 +11,13 @@ import (
 	"my-ticket/server/internal/ade"
 )
 
-// Two runners on one machine (profiles default and work) share the Herdr
+// Two runners on one machine (workspaces default and work) share the Herdr
 // core: each labels its terminals and touches only its own.
 func TestStartLabelsTheRunnerAndAppliesEnv(t *testing.T) {
 	const wrap = `PATH="$0${PATH:+:$PATH}"; export PATH; exec "$@"`
 	for _, tc := range []struct {
-		name, profile, tools string
-		want                 []string
+		name, workspace, tools string
+		want                   []string
 	}{
 		{"default runner", "", "/opt/mt", append([]string{"--name", "mt-my-7"},
 			"--cwd", "/work/my-7", "--label", "app=my-ticket", "--label", "issue=MY-7", "--label", "run="+job.Run, "--label", "runner=r1", "--",
@@ -30,7 +30,7 @@ func TestStartLabelsTheRunnerAndAppliesEnv(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hc, a := newFake(t)
-			a.Tools, a.Runner, a.Profile = tc.tools, "r1", tc.profile
+			a.Tools, a.Runner, a.Workspace = tc.tools, "r1", tc.workspace
 			a.Env = ade.Env{"CLAUDE_CONFIG_DIR": "/home/u/.claude-work", "GH_CONFIG_DIR": ""}
 			hc.set("run.out", `{"address":"t42","state":"live"}`)
 			if _, err := a.Start(t.Context(), job); err != nil {
@@ -63,14 +63,14 @@ func TestStartLabelsTheRunnerAndAppliesEnv(t *testing.T) {
 }
 
 func TestNameFitsHC(t *testing.T) {
-	for _, tc := range []struct{ profile, issue, want string }{
+	for _, tc := range []struct{ workspace, issue, want string }{
 		{"", "LIB-22", "mt-lib-22"},
 		{"work", "LIB-22", "mt-work-lib-22"},
-		{"a-very-long-profile-name", "ABCDE-99999", "mt-a-very-long-prof-abcde-99999"},
+		{"a-very-long-workspace-name", "ABCDE-99999", "mt-a-very-long-work-abcde-99999"},
 	} {
-		got := Name(tc.profile, tc.issue)
+		got := Name(tc.workspace, tc.issue)
 		if got != tc.want || len(got) > 32 {
-			t.Errorf("Name(%q, %q) = %q, want %q", tc.profile, tc.issue, got, tc.want)
+			t.Errorf("Name(%q, %q) = %q, want %q", tc.workspace, tc.issue, got, tc.want)
 		}
 	}
 }
@@ -112,9 +112,9 @@ func TestRemoveLeavesOtherRunnersTerminals(t *testing.T) {
 			t.Fatalf("calls %q", f.calls())
 		}
 	})
-	t.Run("profile runner takes only its own", func(t *testing.T) {
+	t.Run("workspace runner takes only its own", func(t *testing.T) {
 		f, a := newFake(t)
-		a.Runner, a.Profile = "r2", "work"
+		a.Runner, a.Workspace = "r2", "work"
 		f.set("ls.1.out", issue)
 		f.set("ls.2.out", `{"terminals":[{"address":"t2","state":"finished"}]}`)
 		if err := a.Remove(context.Background(), "LIB-22", ""); err != nil {
@@ -195,7 +195,7 @@ func TestEvictClosesLiveTerminalsOfTheRun(t *testing.T) {
 	})
 	t.Run("only this runner's terminal", func(t *testing.T) {
 		f, a := newFake(t)
-		a.Runner, a.Profile = "r2", "work"
+		a.Runner, a.Workspace = "r2", "work"
 		f.set("ls.1.out", `{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}`)
 		f.set("ls.2.out", `{"terminals":[{"address":"t9","state":"live"}]}`)
 		f.set("ls.3.out", `{"terminals":[]}`)

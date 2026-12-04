@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 export const accountKey = 'mt.account'
 export const accountHeader = 'X-MT-Account'
 
-// A document never changes accounts. Old async handlers cannot pick up a new profile's session.
+// A document never changes accounts. Old async handlers cannot pick up a new workspace's session.
 let account: string | undefined
 export const currentAccount = () => account
 
@@ -53,7 +53,7 @@ export function useMe(): Me | undefined {
   return useSyncExternalStore(meStore.subscribe, meStore.get, meStore.get)
 }
 
-// null means the session ended, while a network failure must leave the profile alone.
+// null means the session ended, while a network failure must leave the workspace alone.
 export async function readSession(id = currentAccount()): Promise<Me | null> {
   const response = await fetch('/api/me', { cache: 'no-store', headers: accountHeaders(id), signal: AbortSignal.timeout(15_000) })
   if (response.status === 401) return null

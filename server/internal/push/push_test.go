@@ -139,7 +139,7 @@ func TestNotifySendsEncryptedPayload(t *testing.T) {
 	}
 }
 
-func TestProfilesShareAnEndpointWithoutSharingPushState(t *testing.T) {
+func TestWorkspacesShareAnEndpointWithoutSharingPushState(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	issue := f.issue("Example issue", "")

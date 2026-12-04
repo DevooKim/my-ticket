@@ -12,9 +12,12 @@ const fixtures: Partial<Record<Table, readonly object[]>> = {
   bots: [{ id: 'b1', actor_id: 'b1', ade: 'claude' }],
   labels: [{ id: 'l1', project_id: 'p1', name: '정리', color: 'blue' }, { id: 'l2', project_id: 'p2', name: '다른 라벨', color: 'red' }],
 }
-const { account } = vi.hoisted(() => ({ account: vi.fn(() => 'a1') }))
+const { account, workspaces } = vi.hoisted(() => ({
+  account: vi.fn(() => 'a1'),
+  workspaces: vi.fn<() => import('./workspaces').Workspace[]>(() => []),
+}))
 vi.mock('./account', async importOriginal => ({ ...await importOriginal<typeof import('./account')>(), currentAccount: account, useMe: () => undefined }))
-vi.mock('./profiles', async importOriginal => ({ ...await importOriginal<typeof import('./profiles')>(), useProfiles: () => [], useCurrentProfile: () => undefined }))
+vi.mock('./workspaces', async importOriginal => ({ ...await importOriginal<typeof import('./workspaces')>(), useWorkspaces: workspaces, useCurrentWorkspace: () => workspaces()[0] }))
 vi.mock('./run-block', async importOriginal => ({ ...await importOriginal<typeof import('./run-block')>(), useNow: () => 0 }))
 vi.mock('./pwa', async importOriginal => ({ ...await importOriginal<typeof import('./pwa')>(), useUpdateReady: () => false }))
 vi.mock('./store/hooks', () => ({
@@ -78,6 +81,21 @@ test('members can manage labels but accounts without a project role see locked f
     expect(locked).not.toContain('정리 메뉴')
   } finally {
     account.mockReturnValue('a1')
+  }
+})
+
+test('workspace settings, switching and add-login use the workspace wording', async () => {
+  workspaces.mockReturnValue([{ id: 'a1', name: '업무용', login: 'work', admin: false, color: '--workspace-mint', last_used_at: 0, expired: false, inbox: 0 }])
+  try {
+    expect(await render('/')).toContain('aria-label="워크스페이스 전환 · 업무용"')
+    const settings = await render('/settings/account')
+    expect(settings).toContain('워크스페이스 · 이 기기')
+    expect(settings).toContain('워크스페이스 이름')
+    const login = await render('/login')
+    expect(login).toContain('>워크스페이스 추가</h1>')
+    expect(login).toContain('>취소</button>')
+  } finally {
+    workspaces.mockReset()
   }
 })
 

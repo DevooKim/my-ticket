@@ -12,7 +12,7 @@ func TestCheckEnvKey(t *testing.T) {
 	}{
 		{"CLAUDE_CONFIG_DIR", true}, {"CODEX_HOME", true}, {"GH_CONFIG_DIR", true}, {"_X1", true},
 		{"lower", false}, {"1ST", false}, {"A-B", false}, {"", false}, {"A B", false},
-		{"PATH", false}, {"HOME", false}, {"MT_STATE_DIR", false}, {"MT_PROFILE", false}, {"HC_SOCKET", false},
+		{"PATH", false}, {"HOME", false}, {"MT_STATE_DIR", false}, {"MT_WORKSPACE", false}, {"HC_SOCKET", false},
 	} {
 		if err := CheckEnvKey(tc.key); (err == nil) != tc.ok {
 			t.Errorf("CheckEnvKey(%q) = %v, want ok %v", tc.key, err, tc.ok)

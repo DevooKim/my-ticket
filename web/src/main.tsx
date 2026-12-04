@@ -7,7 +7,7 @@ import { store } from './store/hooks'
 import { Inbox } from './inbox'
 import { watchOpenUrl } from './push'
 import { currentAccount } from './account'
-import { initializeProfile, takeAccountQuery } from './profiles'
+import { initializeWorkspace, takeAccountQuery } from './workspaces'
 import { registerServiceWorker } from './pwa'
 import { routeTree } from './router'
 import { viewTransition } from './transitions'
@@ -23,9 +23,9 @@ declare module '@tanstack/react-router' {
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 const requested = takeAccountQuery()
-void initializeProfile(requested).then(profile => {
+void initializeWorkspace(requested).then(workspace => {
   if (location.pathname === '/login') return
-  void store.start(profile)
+  void store.start(workspace)
   watchOpenUrl(() => store.getSnapshot().loginRequired || ['/join', '/reset'].includes(location.pathname) ? undefined : currentAccount(), path => router.history.push(path))
 }).catch(() => {
   store.requireLogin()

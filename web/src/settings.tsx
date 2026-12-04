@@ -9,8 +9,8 @@ import { Markdown } from './markdown'
 import { Confirm } from './confirm'
 import { usePhone } from './issue-ui'
 import { usePush } from './push'
-import { logoutDescription, ProfileDot } from './profile-switcher'
-import { profileColors, saveProfile, useCurrentProfile } from './profiles'
+import { logoutDescription, WorkspaceDot } from './workspace-switcher'
+import { workspaceColors, saveWorkspace, useCurrentWorkspace } from './workspaces'
 import { useNow } from './run-block'
 import { runnerGroup } from './bot-runners'
 import { useTokenList } from './settings-access'
@@ -204,26 +204,26 @@ function AccountGroup() {
   </>
 }
 
-function ProfileGroup() {
-  const profile = useCurrentProfile()
+function WorkspaceGroup() {
+  const workspace = useCurrentWorkspace()
   const [label, setLabel] = useState<string>()
   const [color, setColor] = useState<string>()
-  if (!profile) return null
-  const picked = color ?? profile.color
-  const dirty = (label !== undefined && label.trim() !== (profile.label ?? '')) || picked !== profile.color
-  return <Group title="프로필 · 이 기기" dirty={dirty} onSave={async () => {
+  if (!workspace) return null
+  const picked = color ?? workspace.color
+  const dirty = (label !== undefined && label.trim() !== (workspace.label ?? '')) || picked !== workspace.color
+  return <Group title="워크스페이스 · 이 기기" dirty={dirty} onSave={async () => {
     try {
-      await saveProfile(profile.id, label ?? profile.label ?? '', picked)
+      await saveWorkspace(workspace.id, label ?? workspace.label ?? '', picked)
       setLabel(undefined)
       setColor(undefined)
     } catch { store.notify('기기 저장소를 사용할 수 없습니다') }
   }}>
     <div className="set-fields">
-      <label className="set-field">프로필 이름<input className="field" value={label ?? profile.label ?? profile.name} maxLength={40} onChange={event => setLabel(event.target.value)} /></label>
-      <fieldset className="set-field"><legend>색</legend><div className="profile-colors">
-        {profileColors.map((option, index) => <label key={option} className="profile-color">
-          <input className="sr-only" type="radio" name="profile-color" aria-label={`색 ${index + 1}`} checked={picked === option} onChange={() => setColor(option)} />
-          <ProfileDot color={option} />
+      <label className="set-field">워크스페이스 이름<input className="field" value={label ?? workspace.label ?? workspace.name} maxLength={40} onChange={event => setLabel(event.target.value)} /></label>
+      <fieldset className="set-field"><legend>색</legend><div className="workspace-colors">
+        {workspaceColors.map((option, index) => <label key={option} className="workspace-color">
+          <input className="sr-only" type="radio" name="workspace-color" aria-label={`색 ${index + 1}`} checked={picked === option} onChange={() => setColor(option)} />
+          <WorkspaceDot color={option} />
         </label>)}
       </div></fieldset>
     </div>
@@ -235,7 +235,7 @@ export function AccountSettings() {
   const [busy, setBusy] = useState(false)
   return <div className="settings-stack">
     <AreaHead title="계정" />
-    <ProfileGroup />
+    <WorkspaceGroup />
     <AccountGroup />
     <Group>
       <div className="set-row">
