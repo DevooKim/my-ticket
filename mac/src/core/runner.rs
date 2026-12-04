@@ -4,6 +4,10 @@
 //!
 //! The launchd job `mt runner install` makes is the other way to run it; the
 //! two must not run together, so a loaded job keeps the embedded one off.
+//!
+//! Every runner registered on this Mac runs (SPEC §8.4): `default`
+//! (`runner.toml`) and each workspace runner (`runners/NAME.toml`), each
+//! watched on its own, each kept off by its own launchd job.
 
 use std::fs;
 use std::io::Write;
@@ -60,14 +64,37 @@ impl Dirs {
         }
     }
 
-    pub fn registered(&self) -> bool {
-        self.config.join("runner.toml").is_file()
+    /// The registered workspace runners besides `default`, by name (the
+    /// names `mt` accepts: lowercase letters, digits and `-`).
+    pub fn workspaces(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.config.join("runners"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry
+                    .file_name()
+                    .to_string_lossy()
+                    .strip_suffix(".toml")?
+                    .to_string();
+                let valid = !name.is_empty()
+                    && name != "default"
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                (valid && entry.path().is_file()).then_some(name)
+            })
+            .collect();
+        names.sort();
+        names
     }
 }
 
 /// What the app starts: the `mt` binary, folders, PATH and the log file.
 #[derive(Clone, Debug)]
 pub struct Plan {
+    /// The workspace runner; None for `default`.
+    pub workspace: Option<String>,
     pub mt: Option<PathBuf>,
     pub dirs: Dirs,
     pub path: String,
@@ -79,13 +106,55 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The same plan for a workspace runner: its own settings file, launchd
+    /// label (§8.4 table), log and pid file.
+    pub fn for_workspace(&self, name: &str) -> Plan {
+        let beside = |path: &Path| {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let ext = path
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+            path.with_file_name(format!("{stem}-{name}{ext}"))
+        };
+        Plan {
+            workspace: Some(name.to_string()),
+            log: beside(&self.log),
+            pid_file: beside(&self.pid_file),
+            launchd_label: format!("{}.{name}", self.launchd_label),
+            ..self.clone()
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.workspace.as_deref().unwrap_or("default")
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        match &self.workspace {
+            Some(name) => self
+                .dirs
+                .config
+                .join("runners")
+                .join(format!("{name}.toml")),
+            None => self.dirs.config.join("runner.toml"),
+        }
+    }
+
+    pub fn registered(&self) -> bool {
+        self.config_file().is_file()
+    }
+
     /// The child's command. Folders travel under mt's own names and XDG_* is
     /// dropped, as `mt runner install` does: hc reads XDG_* too and would find
     /// another Herdr core.
     pub fn command(&self, mt: &Path) -> Command {
         let mut cmd = Command::new(mt);
-        cmd.args(["runner", "start"])
-            .env("PATH", &self.path)
+        cmd.args(["runner", "start"]);
+        if let Some(name) = &self.workspace {
+            cmd.args(["--workspace", name]);
+        }
+        cmd.env("PATH", &self.path)
             .env("MT_CONFIG_DIR", &self.dirs.config)
             .env("MT_STATE_DIR", &self.dirs.state)
             .env_remove("XDG_CONFIG_HOME")
@@ -178,6 +247,71 @@ impl Drop for Supervisor {
     }
 }
 
+/// Every registered runner, each under its own supervisor. Runners
+/// registered while the app runs are picked up at the next look.
+pub struct Fleet {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+pub type Launchd = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type Report = Arc<dyn Fn(&str, Status) + Send + Sync>;
+
+impl Fleet {
+    /// `plan` is the `default` runner's; `status` hears each runner by name.
+    pub fn start(plan: Plan, launchd: Launchd, status: Report) -> Fleet {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = thread::spawn(move || {
+            let mut running: Vec<(String, Supervisor)> = Vec::new();
+            while !flag.load(Ordering::SeqCst) {
+                let names =
+                    std::iter::once(None).chain(plan.dirs.workspaces().into_iter().map(Some));
+                for name in names {
+                    let plan = match &name {
+                        Some(name) => plan.for_workspace(name),
+                        None => plan.clone(),
+                    };
+                    if running.iter().any(|(n, _)| n == plan.name()) {
+                        continue;
+                    }
+                    let (launchd, status, tag) =
+                        (launchd.clone(), status.clone(), plan.name().to_string());
+                    let supervisor = Supervisor::start(
+                        plan.clone(),
+                        move |label| launchd(label),
+                        move |s| status(&tag, s),
+                    );
+                    running.push((plan.name().to_string(), supervisor));
+                }
+                sleep_unless(&flag, plan.recheck);
+            }
+            // Supervisors end their children as they drop, all at once.
+            for (_, supervisor) in &running {
+                supervisor.stop.store(true, Ordering::SeqCst);
+            }
+            drop(running);
+        });
+        Fleet {
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Fleet {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 fn sleep_unless(stop: &AtomicBool, total: Duration) {
     let until = Instant::now() + total;
     while !stop.load(Ordering::SeqCst) && Instant::now() < until {
@@ -211,7 +345,7 @@ fn supervise(
             sleep_unless(stop, plan.recheck);
             continue;
         };
-        if !plan.dirs.registered() {
+        if !plan.registered() {
             report(Status::NotRegistered);
             sleep_unless(stop, plan.recheck);
             continue;
@@ -414,6 +548,7 @@ mod tests {
     #[test]
     fn child_gets_mt_folders_and_no_xdg() {
         let plan = Plan {
+            workspace: None,
             mt: None,
             dirs: Dirs {
                 config: "/c".into(),
@@ -445,6 +580,20 @@ mod tests {
             assert!(envs.contains(&want), "{want:?} in {envs:?}");
         }
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["runner", "start"]);
+
+        let work = plan.for_workspace("work");
+        assert_eq!(
+            work.command(Path::new("/bin/mt"))
+                .get_args()
+                .collect::<Vec<_>>(),
+            ["runner", "start", "--workspace", "work"]
+        );
+        assert_eq!(work.launchd_label, "my-ticket.runner.work");
+        assert_eq!(work.config_file(), Path::new("/c/runners/work.toml"));
+        assert_eq!(work.pid_file, Path::new("/pid-work"));
+        assert_eq!(work.log, Path::new("/l-work"));
+        assert_eq!(plan.config_file(), Path::new("/c/runner.toml"));
+        assert!(is_our_runner("/x/mt runner start --workspace work"));
     }
 
     #[test]
@@ -485,6 +634,7 @@ mod tests {
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("runner.toml"), "").unwrap();
         Plan {
+            workspace: None,
             mt: Some(mt),
             dirs: Dirs {
                 config,
@@ -606,6 +756,91 @@ mod tests {
         );
         wait_for(&statuses, |s| *s == Status::NotRegistered);
         sup.stop();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_registered_runner_runs_and_one_dying_leaves_the_rest() {
+        let dir = temp_dir("fleet");
+        let plan = fake_plan(
+            &dir,
+            "#!/bin/sh\necho \"$3 $4\" >> \"$MT_STATE_DIR.args\"\nexec sleep 30\n",
+        );
+        let runners = plan.dirs.config.join("runners");
+        fs::create_dir_all(&runners).unwrap();
+        fs::write(runners.join("work.toml"), "").unwrap();
+        fs::write(runners.join("Bad_Name.toml"), "").unwrap();
+        fs::write(runners.join("notes.txt"), "").unwrap();
+        assert_eq!(plan.dirs.workspaces(), ["work"]);
+
+        let statuses = Arc::new(Mutex::new(Vec::<(String, Status)>::new()));
+        let log = statuses.clone();
+        // launchd runs `home`'s job: that one stays off.
+        let mut fleet = Fleet::start(
+            plan.clone(),
+            Arc::new(|label: &str| label == "test.none.home"),
+            Arc::new(move |name: &str, s| log.lock().unwrap().push((name.into(), s))),
+        );
+        let pid_of = |name: &str| {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let found = statuses
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find_map(|(n, s)| match s {
+                        Status::Running { pid } if n == name => Some(*pid),
+                        _ => None,
+                    });
+                if let Some(pid) = found {
+                    return pid;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "{name} not running: {:?}",
+                    statuses.lock().unwrap()
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let (default, work) = (pid_of("default"), pid_of("work"));
+        assert!(dir.join("runner-work.pid").exists());
+
+        // Registered while the app runs: picked up at the next look.
+        fs::write(runners.join("late.toml"), "").unwrap();
+        fs::write(runners.join("home.toml"), "").unwrap();
+        let late = pid_of("late");
+        let until = Instant::now() + Duration::from_secs(10);
+        while !statuses
+            .lock()
+            .unwrap()
+            .contains(&("home".into(), Status::Launchd))
+        {
+            assert!(Instant::now() < until, "home not left to launchd");
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // One dies: it starts again, the others keep running.
+        unsafe { libc::kill(work as libc::pid_t, libc::SIGKILL) };
+        let until = Instant::now() + Duration::from_secs(10);
+        while pid_of("work") == work {
+            assert!(Instant::now() < until, "work not restarted");
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(alive(default) && alive(late));
+        let second = pid_of("work");
+
+        fleet.stop();
+        for pid in [default, late, second] {
+            assert!(!alive(pid), "every runner ends with the app");
+        }
+        let args = fs::read_to_string(dir.join("state.args")).unwrap();
+        assert!(args.lines().any(|l| l == "--workspace work"), "{args}");
+        assert!(
+            args.lines().any(|l| l.trim().is_empty()),
+            "default has no flag: {args}"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
