@@ -1,28 +1,30 @@
-//! The app's state on the main thread: the engine's rows as the screens read
-//! them, the connection, the embedded runner and the sign-in.
+//! The app's state on the main thread: every workspace (SPEC §12) with the
+//! current one's rows as the screens read them, the embedded runners and the
+//! sign-in.
 
 use std::sync::Arc;
 
 use gpui::Context;
 use mtcore::api::{self, Client};
-use mtcore::engine::Shared;
 use mtcore::model::Rows;
+use mtcore::notify::Note;
 use mtcore::runner;
-use mtcore::secrets::{self, Secrets};
-use mtcore::sync::{self, SyncEvent};
+use mtcore::sync::SyncEvent;
 use mtcore::view::{self, InboxItem};
+use mtcore::workspace::{Hub, SignOut, Workspace};
 use mtcore::Error;
 use serde_json::Value;
 
-/// Things other threads tell the main thread.
+/// Things other threads tell the main thread. Workspaces are named by their id.
 pub enum AppEvent {
-    Sync(SyncEvent),
-    Runner(runner::Status),
+    Sync(String, SyncEvent),
+    /// An embedded runner by its name (`default` or a workspace runner).
+    Runner(String, runner::Status),
     Hotkey,
-    /// The menu bar list: open the inbox at this item, or just the window.
-    OpenInbox(Option<String>),
-    /// A notification was clicked: open this issue.
-    OpenIssue(String),
+    /// The menu bar list: open the inbox at this workspace's item, or just the window.
+    OpenInbox(Option<(String, String)>),
+    /// A notification was clicked: open this workspace's issue.
+    OpenIssue(String, String),
     Quit,
 }
 
@@ -32,128 +34,223 @@ pub enum Target {
     Issue(String),
 }
 
+/// What the sign-in screen shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Login {
+    /// The address to fill in.
+    pub server: Option<String>,
+    /// The account to sign in again ("<아이디>로 로그인하세요").
+    pub login: Option<String>,
+    /// Another workspace can be shown instead: "취소".
+    pub cancel: bool,
+}
+
 pub struct Model {
-    pub engine: Shared,
+    pub hub: Hub,
+    /// The current workspace's rows and their reading, for the screens.
     pub rows: Arc<Rows>,
     pub inbox: Vec<InboxItem>,
     pub online: bool,
     pub pending: usize,
     pub toast: Option<String>,
-    pub runner: runner::Status,
-    pub server: Option<String>,
-    /// No usable token: the first-run screen is shown.
-    pub needs_login: bool,
+    /// The embedded runners by name, `default` first.
+    pub runners: Vec<(String, runner::Status)>,
+    /// "워크스페이스 추가" opened the sign-in screen.
+    pub adding: bool,
     pub login_failed: bool,
     pub signing_in: bool,
-    sync: Option<sync::Sync>,
-    secrets: Arc<dyn Secrets>,
-    events: async_channel::Sender<AppEvent>,
+    /// Grows each time the sign-in screen opens for another workspace, so the
+    /// window fills its fields again.
+    pub login_epoch: u64,
     pub launchd_label: String,
 }
 
 const STORAGE_ERROR: &str = "기기 저장소를 사용할 수 없습니다";
 
 impl Model {
-    pub fn new(
-        engine: Shared,
-        secrets: Arc<dyn Secrets>,
-        events: async_channel::Sender<AppEvent>,
-        launchd_label: String,
-    ) -> Self {
-        let rows = engine.lock().view();
+    pub fn new(hub: Hub, launchd_label: String) -> Self {
         let mut model = Self {
-            rows,
-            engine,
+            hub,
+            rows: Arc::new(Rows::default()),
             inbox: Vec::new(),
             online: false,
             pending: 0,
             toast: None,
-            runner: runner::Status::Stopped,
-            server: None,
-            needs_login: true,
+            runners: Vec::new(),
+            adding: false,
             login_failed: false,
             signing_in: false,
-            sync: None,
-            secrets,
-            events,
+            login_epoch: 0,
             launchd_label,
         };
         model.reload();
         model
     }
 
-    /// Reads the engine again after a change.
+    /// Starts every workspace with a token and asks each server who the token is.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.hub.start_all();
+        for w in self.hub.workspaces() {
+            self.refresh_me(&w.id, cx);
+        }
+        self.reload();
+    }
+
+    pub fn current(&self) -> Option<&Workspace> {
+        self.hub.current().map(|s| &s.workspace)
+    }
+
+    pub fn current_id(&self) -> Option<String> {
+        self.current().map(|w| w.id.clone())
+    }
+
+    /// Reads the current workspace again after a change.
     pub fn reload(&mut self) {
-        let engine = self.engine.lock();
-        self.rows = engine.view();
-        self.pending = engine.pending();
-        drop(engine);
+        match self.hub.current() {
+            Some(session) => {
+                let engine = session.engine.lock();
+                self.rows = engine.view();
+                self.pending = engine.pending();
+                drop(engine);
+                self.online = session.online;
+            }
+            None => {
+                self.rows = Arc::new(Rows::default());
+                self.pending = 0;
+                self.online = false;
+            }
+        }
         self.inbox = view::inbox_items(&self.rows);
     }
 
-    /// Starts syncing with a known sign-in: `MT_SERVER`/`MT_TOKEN` when given
-    /// (tests; the Keychain is not touched), else the stored server and its Keychain token.
-    pub fn resume(&mut self, env_server: Option<String>, env_token: Option<String>) {
-        let stored = self.engine.lock().meta("server").ok().flatten();
-        let (server, token) = match (env_server, env_token) {
-            (Some(server), Some(token)) => (Some(server), Some(token)),
-            (env_server, _) => {
-                let server = env_server.or(stored);
-                let token = server.as_deref().and_then(|s| {
-                    secrets::load(self.secrets.as_ref(), s)
-                        .map_err(|err| eprintln!("[mt] {err}"))
-                        .ok()
-                        .flatten()
-                        .map(|c| c.token)
-                });
-                (server, token)
-            }
-        };
-        self.server = server.clone();
-        match (server, token) {
-            (Some(server), Some(token)) => self.start_sync(&server, &token),
-            _ => self.needs_login = true,
+    /// The sign-in screen, when it is up: adding a workspace, none yet, or the
+    /// current one's token was refused.
+    pub fn login(&self) -> Option<Login> {
+        let current = self.hub.current();
+        let others = self
+            .hub
+            .sessions()
+            .iter()
+            .any(|s| !s.expired && Some(&s.workspace.id) != current.map(|c| &c.workspace.id));
+        match current {
+            None => Some(Login {
+                server: None,
+                login: None,
+                cancel: false,
+            }),
+            Some(s) if self.adding => Some(Login {
+                server: Some(s.workspace.server.clone()),
+                login: None,
+                cancel: true,
+            }),
+            Some(s) if s.expired => Some(Login {
+                server: Some(s.workspace.server.clone()),
+                login: s.workspace.login.clone(),
+                cancel: others,
+            }),
+            Some(_) => None,
         }
     }
 
-    fn start_sync(&mut self, server: &str, token: &str) {
-        let events = self.events.clone();
-        self.sync = Some(sync::start(
-            Client::new(server, token),
-            self.engine.clone(),
-            move |event| {
-                let _ = events.send_blocking(AppEvent::Sync(event));
-            },
-        ));
-        self.needs_login = false;
+    pub fn needs_login(&self) -> bool {
+        self.login().is_some()
     }
 
-    pub fn on_sync(&mut self, event: SyncEvent, cx: &mut Context<Self>) {
-        match event {
-            SyncEvent::Changed => self.reload(),
-            SyncEvent::Online(online) => self.online = online,
-            SyncEvent::Rejected(reasons) => self.toast = Some(reasons.join("\n")),
-            SyncEvent::Unauthorized => {
-                self.sync = None;
-                self.online = false;
-                self.needs_login = true;
-                self.login_failed = true;
+    /// Shows another workspace. One whose token was refused opens its sign-in.
+    pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.current_id().as_deref() != Some(id) {
+            if let Err(err) = self.hub.select(id) {
+                eprintln!("[mt] select workspace: {err}");
+                return;
             }
+            self.login_epoch += 1;
         }
+        self.adding = false;
+        self.login_failed = false;
+        self.reload();
         cx.notify();
     }
 
-    /// Queues a request, shows it at once and asks the sender to push it.
-    /// False when the device store refused it; the caller keeps what was typed.
-    pub fn request(&mut self, (name, args): (&str, Value), cx: &mut Context<Self>) -> bool {
-        let result = self.engine.lock().request(name, args);
+    pub fn add_workspace(&mut self, cx: &mut Context<Self>) {
+        self.adding = true;
+        self.login_failed = false;
+        self.login_epoch += 1;
+        cx.notify();
+    }
+
+    /// "취소" on the sign-in screen: back to the workspace shown before, or
+    /// for a refused one, the latest one that still syncs.
+    pub fn cancel_login(&mut self, cx: &mut Context<Self>) {
+        if self.adding {
+            self.adding = false;
+        } else if let Some(next) = self
+            .hub
+            .sessions()
+            .iter()
+            .filter(|s| !s.expired)
+            .max_by_key(|s| s.workspace.last_used_at)
+            .map(|s| s.workspace.id.clone())
+        {
+            let _ = self.hub.select(&next);
+        }
+        self.login_failed = false;
+        self.login_epoch += 1;
+        self.reload();
+        cx.notify();
+    }
+
+    /// A sync event of one workspace. Returns the notifications it brought.
+    pub fn on_sync(&mut self, id: &str, event: SyncEvent, cx: &mut Context<Self>) -> Vec<Note> {
+        if !self.hub.on_event(id, &event) {
+            return Vec::new();
+        }
+        let current = self.current_id().as_deref() == Some(id);
+        let notes = match &event {
+            SyncEvent::Changed => self.hub.notes(id),
+            SyncEvent::Rejected(reasons) if current => {
+                self.toast = Some(reasons.join("\n"));
+                Vec::new()
+            }
+            SyncEvent::Unauthorized if current => {
+                self.login_failed = true;
+                self.login_epoch += 1;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        if current {
+            self.reload();
+        }
+        cx.notify();
+        notes
+    }
+
+    /// Queues a request in the current workspace.
+    pub fn request(&mut self, request: (&str, Value), cx: &mut Context<Self>) -> bool {
+        match self.current_id() {
+            Some(id) => self.request_in(&id, request, cx),
+            None => false,
+        }
+    }
+
+    /// Queues a request in a workspace, shows it at once and asks its sender
+    /// to push it. False when the device store refused it; the caller keeps
+    /// what was typed.
+    pub fn request_in(
+        &mut self,
+        id: &str,
+        (name, args): (&str, Value),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.hub.session(id) else {
+            return false;
+        };
+        let result = session.engine.lock().request(name, args);
         let kept = result.is_ok();
         match result {
             Ok(_) => {
+                session.flush();
                 self.reload();
-                if let Some(sync) = &self.sync {
-                    sync.flush();
-                }
             }
             Err(err) => {
                 eprintln!("[mt] request {name}: {err}");
@@ -164,18 +261,33 @@ impl Model {
         kept
     }
 
+    /// The rows of a workspace (the quick entry may show another one).
+    pub fn rows_of(&self, id: &str) -> Arc<Rows> {
+        self.hub
+            .session(id)
+            .map(|s| s.engine.lock().view())
+            .unwrap_or_default()
+    }
+
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         self.toast = None;
         cx.notify();
     }
 
-    pub fn set_runner(&mut self, status: runner::Status, cx: &mut Context<Self>) {
-        self.runner = status;
+    pub fn set_runner(&mut self, name: String, status: runner::Status, cx: &mut Context<Self>) {
+        match self.runners.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = status,
+            None => {
+                self.runners.push((name, status));
+                self.runners
+                    .sort_by_key(|(n, _)| (n != "default", n.clone()));
+            }
+        }
         cx.notify();
     }
 
-    /// First run: checks the address and token with one bootstrap, then keeps
-    /// the token in the Keychain and the address in the local db.
+    /// Checks the address and token with `GET /api/me`, then keeps the token
+    /// in the Keychain: a new workspace, or the account's own with a new token.
     pub fn sign_in(&mut self, server_input: &str, token_input: &str, cx: &mut Context<Self>) {
         let (Some(server), token) = (
             api::normalize_server(server_input),
@@ -194,13 +306,18 @@ impl Model {
         self.login_failed = false;
         cx.notify();
         let client = Client::new(&server, &token);
-        let fetched = off_main(move || client.bootstrap());
+        let fetched = off_main(move || client.me());
         cx.spawn(async move |this, cx| {
             let fetched = fetched.await;
             let _ = this.update(cx, |model, cx| {
                 model.signing_in = false;
-                match model.finish_sign_in(&server, &token, fetched) {
-                    Ok(()) => model.reload(),
+                match fetched.and_then(|me| model.hub.sign_in(&server, &token, &me)) {
+                    Ok(signed) => {
+                        eprintln!("[mt] signed in {signed:?}");
+                        model.adding = false;
+                        model.login_epoch += 1;
+                        model.reload();
+                    }
                     Err(err) => {
                         eprintln!("[mt] sign in: {err}");
                         model.login_failed = true;
@@ -212,30 +329,62 @@ impl Model {
         .detach();
     }
 
-    fn finish_sign_in(
-        &mut self,
-        server: &str,
-        token: &str,
-        fetched: mtcore::Result<(i64, Value)>,
-    ) -> mtcore::Result<()> {
-        let (seq, rows) = fetched?;
-        secrets::save(self.secrets.as_ref(), server, token)?;
-        let mut engine = self.engine.lock();
-        // Another server's rows and queued requests do not belong to this one.
-        if engine.meta("server")?.as_deref() != Some(server) {
-            engine.reset()?;
+    /// Signs the current workspace out, unless requests still wait to be
+    /// sent; then the latest other workspace, or the sign-in screen.
+    pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current_id() else {
+            return;
+        };
+        match self.hub.sign_out(&id) {
+            Ok(()) => {
+                eprintln!("[mt] signed out workspace {id}");
+                self.adding = false;
+                self.login_failed = false;
+                self.login_epoch += 1;
+            }
+            Err(SignOut::Pending(n)) => self.toast = Some(format!("전송 대기 {n}개")),
+            Err(SignOut::Failed(err)) => {
+                eprintln!("[mt] sign out: {err}");
+                self.toast = Some(STORAGE_ERROR.into());
+            }
         }
-        engine.set_meta("server", server)?;
-        engine.bootstrap(seq, &rows)?;
-        drop(engine);
-        self.server = Some(server.to_string());
-        self.login_failed = false;
-        self.start_sync(server, token);
-        Ok(())
+        self.reload();
+        cx.notify();
+    }
+
+    pub fn rename(&mut self, id: &str, label: &str, color: &str, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.rename(id, label, color) {
+            eprintln!("[mt] rename workspace: {err}");
+            self.toast = Some(STORAGE_ERROR.into());
+        }
+        cx.notify();
+    }
+
+    /// Fills a workspace's account, login and name from its server.
+    fn refresh_me(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(client) = self.hub.client(id) else {
+            return;
+        };
+        let id = id.to_string();
+        let fetched = off_main(move || client.me());
+        cx.spawn(async move |this, cx| {
+            let me = fetched.await;
+            let _ = this.update(cx, |model, cx| match me {
+                Ok(me) => {
+                    if let Err(err) = model.hub.update_me(&id, &me) {
+                        eprintln!("[mt] update workspace: {err}");
+                    }
+                    cx.notify();
+                }
+                // A refused token shows through the sync; offline keeps the last names.
+                Err(err) => eprintln!("[mt] me {id}: {err}"),
+            });
+        })
+        .detach();
     }
 
     pub fn stop_sync(&mut self) {
-        self.sync = None;
+        self.hub.stop_all();
     }
 }
 

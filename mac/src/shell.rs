@@ -7,8 +7,9 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use mtcore::model::text;
 use mtcore::notify::Note;
-use mtcore::view::{kind_label, InboxItem};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use mtcore::view::kind_label;
+use mtcore::workspace::{Hub, TrayItem};
+use tray_icon::menu::{IconMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::app::AppEvent;
@@ -39,22 +40,19 @@ impl Shell {
         }
     }
 
-    /// The count beside the icon and the inbox list under it (SPEC §12).
-    pub fn update(&mut self, items: &[InboxItem]) {
+    /// The count beside the icon, the sum over every signed-in workspace, and
+    /// the inbox list under it (SPEC §12). With two workspaces or more an item
+    /// carries its workspace's color and name.
+    pub fn update(&mut self, hub: &Hub) {
         let Some(tray) = &self.tray else {
             return;
         };
+        let items = hub.tray();
+        let several = hub.sessions().len() > 1;
         let lines: Vec<String> = items
             .iter()
             .take(MENU_ITEMS)
-            .map(|i| {
-                format!(
-                    "{} · {}  {}",
-                    kind_label(i.kind()),
-                    i.key,
-                    text(&i.issue, "title")
-                )
-            })
+            .map(|t| format!("{} {}", t.color, item_label(t, several)))
             .chain(std::iter::once(items.len().to_string()))
             .collect();
         if lines == self.shown {
@@ -67,28 +65,58 @@ impl Shell {
         } else {
             Some(items.len().to_string())
         });
-        tray.set_menu(Some(Box::new(inbox_menu(items))));
+        tray.set_menu(Some(Box::new(inbox_menu(&items, several))));
     }
 }
 
-fn inbox_menu(items: &[InboxItem]) -> Menu {
+fn item_label(t: &TrayItem, several: bool) -> String {
+    let item = &t.item;
+    let line = format!(
+        "{} · {}  {}",
+        kind_label(item.kind()),
+        item.key,
+        text(&item.issue, "title")
+    );
+    if several {
+        format!("{} · {line}", t.title)
+    } else {
+        line
+    }
+}
+
+/// A 12px dot in the workspace's color for the menu row.
+fn dot(color: &str) -> Option<tray_icon::menu::Icon> {
+    let rgb = crate::theme::workspace_color(color);
+    let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    let size = 12u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (dx, dy) = (x as f32 - 5.5, y as f32 - 5.5);
+            let alpha = if (dx * dx + dy * dy).sqrt() <= 4.0 {
+                255
+            } else {
+                0
+            };
+            rgba.extend_from_slice(&[r, g, b, alpha]);
+        }
+    }
+    tray_icon::menu::Icon::from_rgba(rgba, size, size).ok()
+}
+
+fn inbox_menu(items: &[TrayItem], several: bool) -> Menu {
     let menu = Menu::new();
     if items.is_empty() {
         let _ = menu.append(&MenuItem::new("확인할 것이 없습니다", false, None));
     }
-    for item in items.iter().take(MENU_ITEMS) {
-        let label = format!(
-            "{} · {}  {}",
-            kind_label(item.kind()),
-            item.key,
-            text(&item.issue, "title")
-        );
-        let _ = menu.append(&MenuItem::with_id(
-            format!("notice:{}", item.id()),
-            truncate(&label, 60),
-            true,
-            None,
-        ));
+    for t in items.iter().take(MENU_ITEMS) {
+        let id = format!("notice:{}:{}", t.workspace, t.item.id());
+        let label = truncate(&item_label(t, several), 60);
+        let _ = if several {
+            menu.append(&IconMenuItem::with_id(id, label, true, dot(&t.color), None))
+        } else {
+            menu.append(&MenuItem::with_id(id, label, true, None))
+        };
     }
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id("open", "확인함", true, None));
@@ -149,8 +177,10 @@ fn build_tray(events: async_channel::Sender<AppEvent>) -> Option<TrayIcon> {
         let message = match id {
             "open" => AppEvent::OpenInbox(None),
             "quit" => AppEvent::Quit,
-            _ => match id.strip_prefix("notice:") {
-                Some(notice) => AppEvent::OpenInbox(Some(notice.to_string())),
+            _ => match id.strip_prefix("notice:").and_then(|n| n.split_once(':')) {
+                Some((workspace, notice)) => {
+                    AppEvent::OpenInbox(Some((workspace.to_string(), notice.to_string())))
+                }
                 None => return,
             },
         };
@@ -160,7 +190,7 @@ fn build_tray(events: async_channel::Sender<AppEvent>) -> Option<TrayIcon> {
     match TrayIconBuilder::new()
         .with_icon_templated(icon)
         .with_tooltip("my-ticket")
-        .with_menu(Box::new(inbox_menu(&[])))
+        .with_menu(Box::new(inbox_menu(&[], false)))
         .with_menu_on_left_click(true)
         .build()
     {
@@ -185,12 +215,12 @@ pub fn can_notify() -> bool {
     std::env::var_os("MT_NO_NOTIFY").is_none() && bundle_id().as_deref() == Some(BUNDLE_ID)
 }
 
-/// Posts one notification; a click opens its issue (SPEC §11).
-pub fn post(note: Note, events: async_channel::Sender<AppEvent>) {
+/// Posts one notification; a click opens its issue in its workspace (SPEC §11).
+pub fn post(workspace: String, note: Note, events: async_channel::Sender<AppEvent>) {
     if !can_notify() {
         eprintln!(
-            "[mt] notification not posted outside the app bundle: {}",
-            note.title
+            "[mt] notification not posted outside the app bundle: {} workspace={workspace} issue={}",
+            note.title, note.issue_id
         );
         return;
     }
@@ -216,7 +246,7 @@ pub fn post(note: Note, events: async_channel::Sender<AppEvent>) {
             .send();
         match response {
             Ok(mac_notification_sys::NotificationResponse::Click) => {
-                let _ = events.send_blocking(AppEvent::OpenIssue(note.issue_id));
+                let _ = events.send_blocking(AppEvent::OpenIssue(workspace, note.issue_id));
             }
             Ok(_) => {}
             Err(err) => eprintln!("[mt] notification failed: {err}"),

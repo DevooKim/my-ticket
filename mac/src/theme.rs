@@ -47,6 +47,19 @@ pub fn ca(color: u32) -> Rgba {
     rgba(color)
 }
 
+/// A workspace's color (web `--profile-*`: oklch(0.74 0.1 hue)).
+pub fn workspace_color(name: &str) -> u32 {
+    let hue = match name {
+        "blue" => 250.,
+        "amber" => 75.,
+        "violet" => 300.,
+        "rose" => 15.,
+        "teal" => 205.,
+        _ => 166.,
+    };
+    oklch(0.74, 0.1, hue)
+}
+
 pub fn status_color(status: &str) -> u32 {
     match status {
         "in_review" => BRAND,

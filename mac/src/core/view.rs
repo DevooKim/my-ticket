@@ -730,6 +730,73 @@ pub mod req {
     }
 }
 
+/// A runner the server knows, as the sidebar shows it (web `runnerLines`, §10.6).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunnerLine {
+    pub name: String,
+    pub text: String,
+    pub connected: bool,
+    /// Only with one runner, as the web.
+    pub tool: Option<String>,
+}
+
+const RUNNER_QUIET_MS: i64 = 90_000;
+const RUNNER_LINES_MAX: usize = 3;
+
+/// 0 connected, 1 never connected, 2 dropped out.
+fn runner_state(runner: &Value, now: i64) -> usize {
+    match time::parse(text(runner, "last_seen_at")) {
+        Some(seen) if now - seen <= RUNNER_QUIET_MS => 0,
+        Some(_) => 2,
+        None => 1,
+    }
+}
+
+const RUNNER_STATE_TEXT: [&str; 3] = ["연결됨", "연결 대기", "연결 끊김"];
+
+/// The account's runners under the sidebar: one line each while there are
+/// few, else one line with the worst state among them.
+pub fn runner_lines(rows: &Rows, now: i64) -> Vec<RunnerLine> {
+    let mut runners: Vec<&Value> = rows.live("runners").collect();
+    runners.sort_by(|a, b| text(a, "id").cmp(text(b, "id")));
+    if runners.len() > RUNNER_LINES_MAX {
+        let states: Vec<usize> = runners.iter().map(|r| runner_state(r, now)).collect();
+        let worst = states.iter().copied().max().unwrap_or(0);
+        let text = if worst == 0 {
+            RUNNER_STATE_TEXT[0].to_string()
+        } else {
+            let n = states.iter().filter(|s| **s == worst).count();
+            format!("{} {n}개", RUNNER_STATE_TEXT[worst])
+        };
+        return vec![RunnerLine {
+            name: format!("러너 {}개", runners.len()),
+            text,
+            connected: worst == 0,
+            tool: None,
+        }];
+    }
+    let one = runners.len() == 1;
+    runners
+        .iter()
+        .map(|r| {
+            let state = runner_state(r, now);
+            let tool = text(r, "tool");
+            RunnerLine {
+                name: text(r, "name").to_string(),
+                text: RUNNER_STATE_TEXT[state].to_string(),
+                connected: state == 0,
+                tool: (one && !tool.is_empty()).then(|| {
+                    if tool == "herdr" {
+                        "Herdr".to_string()
+                    } else {
+                        tool.to_string()
+                    }
+                }),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,5 +1170,51 @@ mod tests {
             assert_eq!(line(run).as_deref(), Some(want));
         }
         assert_eq!(line(json!({"issue_id": "gone"})), None);
+    }
+
+    #[test]
+    fn runner_lines_follow_the_web() {
+        let now = time::parse("2026-12-04T10:00:00Z").unwrap();
+        let rows = |runners: Value| Rows::from_snapshot(&json!({ "runners": runners }));
+        let one = rows(
+            json!([{"id": "r1", "name": "mac", "tool": "herdr", "last_seen_at": "2026-12-04T09:59:30Z"}]),
+        );
+        assert_eq!(
+            runner_lines(&one, now),
+            [RunnerLine {
+                name: "mac".into(),
+                text: "연결됨".into(),
+                connected: true,
+                tool: Some("Herdr".into())
+            }]
+        );
+        let two = rows(json!([
+            {"id": "r2", "name": "server", "tool": "herdr", "last_seen_at": "2026-12-04T09:00:00Z"},
+            {"id": "r1", "name": "mac", "tool": "herdr", "last_seen_at": ""},
+        ]));
+        let lines = runner_lines(&two, now);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|l| (l.name.as_str(), l.text.as_str(), l.tool.is_none()))
+                .collect::<Vec<_>>(),
+            [("mac", "연결 대기", true), ("server", "연결 끊김", true)]
+        );
+        let many = rows(json!([
+            {"id": "r1", "name": "a", "last_seen_at": "2026-12-04T09:59:30Z"},
+            {"id": "r2", "name": "b", "last_seen_at": "2026-12-04T09:00:00Z"},
+            {"id": "r3", "name": "c", "last_seen_at": "2026-12-04T09:00:00Z"},
+            {"id": "r4", "name": "d", "last_seen_at": "2026-12-04T09:59:30Z"},
+        ]));
+        assert_eq!(
+            runner_lines(&many, now),
+            [RunnerLine {
+                name: "러너 4개".into(),
+                text: "연결 끊김 2개".into(),
+                connected: false,
+                tool: None
+            }]
+        );
+        assert!(runner_lines(&Rows::default(), now).is_empty());
     }
 }

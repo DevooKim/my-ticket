@@ -373,6 +373,13 @@ impl Hub {
         self.sessions.iter().map(|s| s.workspace.clone()).collect()
     }
 
+    /// Most recently used first, as the switcher lists them.
+    pub fn workspaces_by_use(&self) -> Vec<Workspace> {
+        let mut list = self.workspaces();
+        list.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at).then(a.id.cmp(&b.id)));
+        list
+    }
+
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.workspace.id == id)
     }
@@ -622,10 +629,9 @@ mod tests {
     /// what the tests want (nothing but the local stores is touched).
     const NOWHERE: &str = "http://127.0.0.1:9";
 
-    fn open_hub(
-        dir: &Path,
-        secrets: Arc<dyn Secrets>,
-    ) -> (Hub, Arc<Mutex<Vec<(String, SyncEvent)>>>) {
+    type Seen = Arc<Mutex<Vec<(String, SyncEvent)>>>;
+
+    fn open_hub(dir: &Path, secrets: Arc<dyn Secrets>) -> (Hub, Seen) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let events: Events = Arc::new(move |id: &str, e| log.lock().unwrap().push((id.into(), e)));

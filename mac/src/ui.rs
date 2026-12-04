@@ -14,6 +14,8 @@ use mtcore::time;
 use mtcore::view::{self, req, Entry, InboxItem};
 use serde_json::Value;
 
+use mtcore::workspace::COLORS;
+
 use crate::app::{Model, Target};
 use crate::input::{field, InputEvent, TextInput};
 use crate::theme::{self, c, ca};
@@ -72,6 +74,14 @@ pub struct Root {
     comment: Entity<TextInput>,
     server: Entity<TextInput>,
     token: Entity<TextInput>,
+    /// The workspace switcher's list is open.
+    switcher: bool,
+    /// Renaming a workspace: its id and the color picked.
+    editing: Option<(String, String)>,
+    label: Entity<TextInput>,
+    confirm_sign_out: bool,
+    /// The sign-in screen this window last filled in.
+    login_epoch: u64,
     focus: FocusHandle,
     inbox_scroll: ScrollHandle,
     issues_scroll: UniformListScrollHandle,
@@ -84,9 +94,20 @@ impl Root {
         let comment = cx.new(|cx| TextInput::new("댓글 쓰기", cx));
         let server = cx.new(|cx| TextInput::new("https://", cx));
         let token = cx.new(|cx| TextInput::new("", cx));
-        if let Some(stored) = model.read(cx).server.clone() {
+        let label = cx.new(|cx| TextInput::new("", cx));
+        if let Some(stored) = model.read(cx).login().and_then(|l| l.server) {
             server.update(cx, |input, cx| input.set_text(&stored, cx));
         }
+        cx.subscribe_in(&label, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit(_) => this.save_label(cx),
+            InputEvent::Cancel => {
+                this.editing = None;
+                window.focus(&this.focus);
+                cx.notify();
+            }
+            InputEvent::Changed => {}
+        })
+        .detach();
         // Esc in a field hands the keys back to the window (J/K, S, A).
         cx.subscribe_in(&answer, window, |this, _, event, window, cx| match event {
             InputEvent::Submit(body) => this.send_answer(body.clone(), cx),
@@ -118,10 +139,34 @@ impl Root {
             })
             .detach();
         }
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        // The sign-in screen opened for another workspace: its address, no token.
+        cx.observe(&model, |this: &mut Self, model, cx| {
+            let model = model.read(cx);
+            if model.login_epoch != this.login_epoch {
+                this.login_epoch = model.login_epoch;
+                let server = model.login().and_then(|l| l.server);
+                if let Some(server) = server {
+                    this.server.update(cx, |i, cx| i.set_text(&server, cx));
+                }
+                this.token.update(cx, |i, cx| i.clear(cx));
+                this.section = Section::Inbox;
+                this.notice = None;
+                this.issue = None;
+                this.picker = None;
+                this.reworking = false;
+            }
+            cx.notify();
+        })
+        .detach();
+        let login_epoch = model.read(cx).login_epoch;
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
+            switcher: false,
+            editing: None,
+            label,
+            confirm_sign_out: false,
+            login_epoch,
             model,
             section: Section::Inbox,
             notice: None,
@@ -354,16 +399,18 @@ impl Render for Root {
             .on_action(cx.listener(Self::open_status))
             .on_action(cx.listener(Self::open_assignee))
             .on_action(cx.listener(Self::close_detail));
-        if model.needs_login {
+        if model.needs_login() {
             return base.child(self.render_login(window, cx)).into_any_element();
         }
+        let confirm = self.confirm_sign_out;
         let toast = model.toast.clone();
         let body = match self.section {
             Section::Inbox => self.render_inbox(window, cx).into_any_element(),
             Section::Issues => self.render_issues(window, cx).into_any_element(),
         };
-        base.child(self.render_sidebar(cx))
+        base.child(self.render_sidebar(window, cx))
             .child(body)
+            .when(confirm, |el| el.child(self.render_confirm_sign_out(cx)))
             .when_some(toast, |el, toast| {
                 el.child(
                     div()
@@ -394,7 +441,7 @@ impl Render for Root {
 // Sidebar
 
 impl Root {
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
         let count = model.inbox.len();
         let nav =
@@ -431,7 +478,9 @@ impl Root {
         if model.pending > 0 {
             status_lines.push(format!("전송 대기 {}개", model.pending));
         }
+        let runner_rows = view::runner_lines(&model.rows, time::now_ms());
         let runner = self.render_runner(cx);
+        let switcher = self.render_switcher(window, cx);
         div()
             .w(px(theme::SIDEBAR_WIDTH))
             .h_full()
@@ -456,58 +505,113 @@ impl Root {
             .child(div().flex_1())
             .children(status_lines.into_iter().map(|line| meta(line).px(px(10.))))
             .child(runner)
+            .children(runner_rows.into_iter().map(|line| {
+                let name = match &line.tool {
+                    Some(tool) => format!("{} · {tool}", line.name),
+                    None => line.name.clone(),
+                };
+                div()
+                    .px(px(10.))
+                    .pt(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(theme::META))
+                    .line_height(px(16.))
+                    .text_color(c(theme::MUTED))
+                    .child(
+                        div()
+                            .size(px(6.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(c(if line.connected {
+                                theme::BRAND
+                            } else {
+                                theme::FAINT
+                            })),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().text_color(c(theme::FAINT)).child(line.text))
+            }))
             .child(
                 meta(format!("버전 {}", mtcore::version::version()))
                     .px(px(10.))
                     .pt(px(8.)),
             )
+            .child(switcher)
     }
 
-    /// The embedded runner: only problems are shown, plus the runner's own
-    /// connection state as the server sees it (§10.6 runner words).
+    /// The embedded runners: only problems are shown (§10.6 runner words).
+    /// A workspace runner's own launchd job has its own label.
     fn render_runner(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
-        let launchd = format!(
-            "launchctl bootout gui/{}/{}",
-            unsafe { libc::getuid() },
-            model.launchd_label
-        );
-        let (line, command): (Option<String>, Option<String>) = match &model.runner {
-            RunnerStatus::Launchd => (
-                Some("launchd 러너가 실행 중입니다. 끄면 앱이 러너를 실행합니다.".into()),
-                Some(launchd),
-            ),
-            RunnerStatus::NotRegistered => (
-                Some("러너가 등록되지 않았습니다".into()),
-                Some("mt runner register --url … --token …".into()),
-            ),
-            RunnerStatus::NoBinary => (Some("mt를 찾을 수 없습니다".into()), None),
-            RunnerStatus::Waiting { .. } => (Some("러너 연결 끊김".into()), None),
-            RunnerStatus::Running { .. } | RunnerStatus::Stopped => (None, None),
-        };
-        let copied = self.copied.clone();
-        div()
-            .px(px(10.))
-            .pt(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .when_some(line, |d, line| d.child(meta(line)))
-            .when_some(command, |d, command| {
-                let label = if copied.as_deref() == Some(command.as_str()) {
-                    "복사됨"
+        let uid = unsafe { libc::getuid() };
+        let problems: Vec<(String, Option<String>)> = model
+            .runners
+            .iter()
+            .filter_map(|(name, status)| {
+                let label = if name == "default" {
+                    model.launchd_label.clone()
                 } else {
-                    "터미널 명령 복사"
+                    format!("{}.{name}", model.launchd_label)
                 };
-                d.child(mono(command.clone()).whitespace_normal()).child(
-                    button("copy-runner", label, Tone::Outline)
-                        .h(px(28.))
-                        .text_size(px(theme::META))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.copy(command.clone(), cx)),
-                        ),
-                )
+                match status {
+                    RunnerStatus::Launchd => Some((
+                        "launchd 러너가 실행 중입니다. 끄면 앱이 러너를 실행합니다.".into(),
+                        Some(format!("launchctl bootout gui/{uid}/{label}")),
+                    )),
+                    // A workspace runner is only watched once registered.
+                    RunnerStatus::NotRegistered if name == "default" => Some((
+                        "러너가 등록되지 않았습니다".into(),
+                        Some("mt runner register --url … --token …".into()),
+                    )),
+                    RunnerStatus::NoBinary if name == "default" => {
+                        Some(("mt를 찾을 수 없습니다".into(), None))
+                    }
+                    RunnerStatus::Waiting { .. } => Some(("러너 연결 끊김".into(), None)),
+                    _ => None,
+                }
             })
+            .collect();
+        // With a workspace runner and the default one both left to launchd, one line says it.
+        let mut shown: Vec<String> = Vec::new();
+        let copied = self.copied.clone();
+        div().px(px(10.)).flex().flex_col().gap(px(6.)).children(
+            problems
+                .into_iter()
+                .enumerate()
+                .map(|(n, (line, command))| {
+                    let repeat = shown.contains(&line);
+                    shown.push(line.clone());
+                    div()
+                        .pt(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .when(!repeat, |d| d.child(meta(line)))
+                        .when_some(command, |d, command| {
+                            let label = if copied.as_deref() == Some(command.as_str()) {
+                                "복사됨"
+                            } else {
+                                "터미널 명령 복사"
+                            };
+                            d.child(mono(command.clone()).whitespace_normal()).child(
+                                button(
+                                    SharedString::from(format!("copy-runner-{n}")),
+                                    label,
+                                    Tone::Outline,
+                                )
+                                .h(px(28.))
+                                .text_size(px(theme::META))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.copy(command.clone(), cx)
+                                    }),
+                                ),
+                            )
+                        })
+                }),
+        )
     }
 }
 
@@ -518,6 +622,12 @@ impl Root {
         let model = self.model.read(cx);
         let failed = model.login_failed;
         let busy = model.signing_in;
+        let login = model.login();
+        let hint = login
+            .as_ref()
+            .and_then(|l| l.login.clone())
+            .map(|login| format!("{login}로 로그인하세요"));
+        let cancel = login.is_some_and(|l| l.cancel);
         let server_focused = self.server.read(cx).focus_handle(cx).is_focused(window);
         let token_focused = self.token.read(cx).focus_handle(cx).is_focused(window);
         let submit = button("login", "로그인", Tone::Primary)
@@ -538,6 +648,7 @@ impl Root {
                     .bg(ca(theme::PANEL))
                     .border_1()
                     .border_color(ca(theme::BORDER))
+                    .when_some(hint, |d, hint| d.child(meta(hint)))
                     .child(
                         div()
                             .text_size(px(theme::TITLE))
@@ -563,13 +674,380 @@ impl Root {
                     .when(failed, |d| {
                         d.child(div().text_color(c(theme::DESTRUCTIVE)).child("로그인 실패"))
                     })
-                    .child(div().flex().justify_end().child(if busy {
-                        disabled(submit)
-                    } else {
-                        submit
-                    })),
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .when(cancel, |d| {
+                                d.child(button("login-cancel", "취소", Tone::Outline).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.model.update(cx, |m, cx| m.cancel_login(cx))
+                                    }),
+                                ))
+                            })
+                            .child(if busy { disabled(submit) } else { submit }),
+                    ),
             )
     }
+}
+
+// Workspaces
+
+impl Root {
+    fn close_switcher(&mut self, cx: &mut Context<Self>) {
+        self.switcher = false;
+        self.editing = None;
+        cx.notify();
+    }
+
+    fn edit_workspace(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(w) = self.model.read(cx).hub.workspace(&id).cloned() else {
+            return;
+        };
+        self.label
+            .update(cx, |input, cx| input.set_text(&w.title(), cx));
+        self.label.read(cx).focus(window);
+        self.editing = Some((id, w.color));
+        cx.notify();
+    }
+
+    fn save_label(&mut self, cx: &mut Context<Self>) {
+        let Some((id, color)) = self.editing.take() else {
+            return;
+        };
+        let label = self.label.read(cx).text();
+        self.model
+            .update(cx, |m, cx| m.rename(&id, &label, &color, cx));
+        cx.notify();
+    }
+
+    /// The last row of the sidebar (SPEC §10.4): the current workspace's dot
+    /// and name; the list opens upward.
+    fn render_switcher(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let Some(current) = model.current().cloned() else {
+            return div().into_any_element();
+        };
+        let trigger = div()
+            .id("workspace-switcher")
+            .mt(px(4.))
+            .h(px(36.))
+            .px(px(8.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(theme::RADIUS_CONTROL))
+            .bg(ca(theme::HOVER))
+            .cursor_pointer()
+            .child(dot(&current.color, 8.))
+            .child(div().flex_1().min_w_0().truncate().child(current.title()))
+            .child(div().text_color(c(theme::FAINT)).child("⇅"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.switcher = !this.switcher;
+                this.editing = None;
+                cx.notify();
+            }));
+        let menu = self.switcher.then(|| {
+            let content = match self.editing.clone() {
+                Some((id, color)) => self.render_editor(id, color, window, cx).into_any_element(),
+                None => self
+                    .render_workspace_list(&current.id, cx)
+                    .into_any_element(),
+            };
+            deferred(
+                anchored().anchor(gpui::Corner::BottomLeft).child(
+                    div()
+                        .id("workspace-menu")
+                        .mb(px(8.))
+                        .w(px(224.))
+                        .p(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .rounded(px(theme::RADIUS_CARD))
+                        .bg(ca(theme::POPOVER))
+                        .border_1()
+                        .border_color(ca(theme::BORDER))
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_switcher(cx)))
+                        .child(content),
+                ),
+            )
+            .with_priority(1)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .children(menu)
+            .child(trigger)
+            .into_any_element()
+    }
+
+    fn render_workspace_list(&self, current: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let hub = &self.model.read(cx).hub;
+        let list = hub.workspaces_by_use();
+        let servers: std::collections::HashSet<&str> =
+            list.iter().map(|w| w.server.as_str()).collect();
+        let several_servers = servers.len() > 1;
+        let rows: Vec<_> = list
+            .iter()
+            .map(|w| {
+                let session = hub.session(&w.id);
+                let expired = session.is_some_and(|s| s.expired);
+                let count = session.map_or(0, |s| s.inbox().len());
+                let sub = [
+                    w.login.clone(),
+                    several_servers.then(|| w.host().to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+                (w.clone(), w.id == current, expired, count, sub)
+            })
+            .collect();
+        let row = |id: SharedString| {
+            div()
+                .id(id)
+                .w_full()
+                .min_h(px(44.))
+                .px(px(8.))
+                .py(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .cursor_pointer()
+                .hover(|d| d.bg(ca(theme::HOVER)))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .children(rows.into_iter().map(|(w, active, expired, count, sub)| {
+                let (pick, edit) = (w.id.clone(), w.id.clone());
+                let end = if active {
+                    Some(div().text_color(c(theme::FOREGROUND)).child("✓"))
+                } else if expired {
+                    Some(meta("로그인 필요"))
+                } else if count > 0 {
+                    Some(
+                        div()
+                            .font_family(theme::MONO)
+                            .text_size(px(theme::META))
+                            .text_color(c(theme::BRAND))
+                            .child(count.to_string()),
+                    )
+                } else {
+                    None
+                };
+                row(SharedString::from(format!("workspace-{}", w.id)))
+                    .when(active, |d| d.bg(ca(theme::HOVER)))
+                    .child(dot(&w.color, 8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(w.title()))
+                            .when(!sub.is_empty(), |d| d.child(mono(sub).truncate())),
+                    )
+                    .children(end)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("workspace-edit-{}", w.id)))
+                            .w(px(24.))
+                            .h(px(28.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::RADIUS_BADGE))
+                            .text_color(c(theme::FAINT))
+                            .hover(|d| d.bg(ca(theme::HOVER)))
+                            .child("⋯")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.edit_workspace(edit.clone(), window, cx);
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_switcher(cx);
+                        this.model.update(cx, |m, cx| m.select(&pick, cx));
+                    }))
+            }))
+            .child(
+                div()
+                    .mt(px(4.))
+                    .pt(px(4.))
+                    .border_t_1()
+                    .border_color(ca(theme::LINE))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        row("workspace-add".into())
+                            .child("+")
+                            .child("워크스페이스 추가")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_switcher(cx);
+                                this.model.update(cx, |m, cx| m.add_workspace(cx));
+                            })),
+                    )
+                    .child(
+                        row("workspace-sign-out".into())
+                            .child("↪")
+                            .child("로그아웃")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_switcher(cx);
+                                this.confirm_sign_out = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
+    /// The smallest form of the web's "워크스페이스 · 이 기기" group: the name and the color.
+    fn render_editor(
+        &self,
+        id: String,
+        color: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.label.read(cx).focus_handle(cx).is_focused(window);
+        div()
+            .id(SharedString::from(format!("workspace-editor-{id}")))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(section_title("워크스페이스 · 이 기기"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child("워크스페이스 이름")
+                    .child(field(&self.label, focused)),
+            )
+            .child(
+                div().flex().flex_col().gap(px(8.)).child("색").child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .children(COLORS.iter().map(|option| {
+                            let picked = *option == color;
+                            div()
+                                .id(SharedString::from(format!("workspace-color-{option}")))
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(theme::RADIUS_BADGE))
+                                .border_1()
+                                .border_color(if picked {
+                                    ca(theme::FOREGROUND)
+                                } else {
+                                    ca(0x00000000)
+                                })
+                                .cursor_pointer()
+                                .child(dot(option, 14.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, color)) = &mut this.editing {
+                                        *color = option.to_string();
+                                    }
+                                    cx.notify();
+                                }))
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        button("workspace-cancel", "취소", Tone::Outline).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.editing = None;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        button("workspace-save", "저장", Tone::Primary)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
+                    ),
+            )
+    }
+
+    /// Asks first (§10.2 "삭제·보관·로그아웃은 확인을 묻는다").
+    fn render_confirm_sign_out(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("sign-out-confirm")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(ca(0x00000080))
+            .occlude()
+            .child(
+                div()
+                    .w(px(360.))
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .rounded(px(theme::RADIUS_CARD))
+                    .bg(ca(theme::POPOVER))
+                    .border_1()
+                    .border_color(ca(theme::BORDER))
+                    .child(
+                        div()
+                            .text_size(px(theme::CARD_TITLE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("로그아웃할까요?"),
+                    )
+                    .child(
+                        div()
+                            .text_color(c(theme::MUTED))
+                            .child("이 기기에 받아 둔 데이터를 지웁니다."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(button("sign-out-cancel", "취소", Tone::Outline).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.confirm_sign_out = false;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button("sign-out", "로그아웃", Tone::Primary).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.confirm_sign_out = false;
+                                    this.model.update(cx, |m, cx| m.sign_out(cx));
+                                }),
+                            )),
+                    ),
+            )
+    }
+}
+
+/// A workspace's color dot.
+fn dot(color: &str, size: f32) -> gpui::Div {
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded_full()
+        .bg(c(theme::workspace_color(color)))
 }
 
 // Inbox
@@ -1408,15 +1886,28 @@ impl Root {
             Some(1) => {
                 self.picker = Some(Picker::Assignee);
             }
-            Some(_) => {
+            Some(2) => {
                 self.section = Section::Inbox;
                 self.picker = None;
                 self.reworking = true;
+                self.switcher = true;
+            }
+            Some(_) => {
+                // The switcher with the rename form, and the sign-out question.
+                self.editing = self
+                    .model
+                    .read(cx)
+                    .current()
+                    .map(|w| (w.id.clone(), w.color.clone()));
+                self.confirm_sign_out = true;
             }
             None => {
                 self.section = Section::Inbox;
                 self.picker = None;
                 self.reworking = false;
+                self.switcher = false;
+                self.editing = None;
+                self.confirm_sign_out = false;
             }
         }
         cx.notify();

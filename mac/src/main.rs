@@ -20,11 +20,9 @@ use gpui::{
     actions, px, size, App, AppContext, Application, Bounds, KeyBinding, TitlebarOptions,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use mtcore::engine::{Engine, Shared};
-use mtcore::notify::Notifier;
-use mtcore::runner::{self, Dirs, Plan, Supervisor};
+use mtcore::runner::{self, Dirs, Fleet, Plan};
 use mtcore::secrets::{Keychain, Memory, Secrets};
-use mtcore::sync::SyncEvent;
+use mtcore::workspace::{Events, Hub};
 
 use crate::app::{AppEvent, Model, Target};
 use crate::quick::QuickEntry;
@@ -51,13 +49,6 @@ fn main() {
         eprintln!("[mt] cannot create {}: {err}", dir.display());
         std::process::exit(1);
     }
-    let engine = match Engine::open(&dir.join("my-ticket.db")) {
-        Ok(engine) => Shared::new(engine),
-        Err(err) => {
-            eprintln!("[mt] open local db failed: {err}");
-            std::process::exit(1);
-        }
-    };
     // A token given in the environment is used as is; the Keychain is not touched.
     // `MT_SECRETS=memory` keeps a test's sign-in out of the Keychain too.
     let secrets: Arc<dyn Secrets> =
@@ -70,18 +61,37 @@ fn main() {
         };
     let launchd_label = env("MT_LAUNCHD_LABEL").unwrap_or_else(|| runner::LAUNCHD_LABEL.into());
     let (tx, rx) = async_channel::unbounded::<AppEvent>();
+    let sync_tx = tx.clone();
+    let events: Events = Arc::new(move |id: &str, event| {
+        let _ = sync_tx.send_blocking(AppEvent::Sync(id.to_string(), event));
+    });
+    let mut hub = match Hub::open(&dir, secrets, events) {
+        Ok(hub) => hub,
+        Err(err) => {
+            eprintln!("[mt] open local db failed: {err}");
+            std::process::exit(1);
+        }
+    };
+    // `MT_SERVER`/`MT_TOKEN` (tests, development): that one workspace only.
+    if let (Some(server), Some(token)) = (env("MT_SERVER"), env("MT_TOKEN")) {
+        if let Err(err) = hub.only(&server, &token) {
+            eprintln!("[mt] open workspace failed: {err}");
+            std::process::exit(1);
+        }
+    }
 
     Application::new().run(move |cx: &mut App| {
         input::bind_keys(cx);
         ui::bind_keys(cx);
+        quick::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-n", NewIssue, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
 
-        let model = cx.new(|_| Model::new(engine, secrets, tx.clone(), launchd_label.clone()));
-        model.update(cx, |m, _| m.resume(env("MT_SERVER"), env("MT_TOKEN")));
+        let model = cx.new(|_| Model::new(hub, launchd_label.clone()));
+        model.update(cx, |m, cx| m.start(cx));
         let main: Rc<RefCell<Option<WindowHandle<Root>>>> = Rc::new(RefCell::new(None));
         show_main(cx, &model, &main, None);
         {
@@ -89,16 +99,16 @@ fn main() {
             cx.on_action(move |_: &NewIssue, cx| open_quick(cx, &model));
         }
         let mut shell = Shell::new(tx.clone());
-        shell.update(&model.read(cx).inbox);
+        shell.update(&model.read(cx).hub);
         force_draw(cx, &main);
 
-        let supervisor = start_runner(&dir, &launchd_label, tx.clone());
+        let fleet = start_runners(&dir, &launchd_label, tx.clone());
         {
-            let (model, supervisor) = (model.clone(), supervisor.clone());
+            let (model, fleet) = (model.clone(), fleet.clone());
             cx.on_app_quit(move |cx| {
-                // The runner ends with the app; its terminals stay in the execution tool.
-                if let Some(mut s) = supervisor.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    s.stop();
+                // The runners end with the app; their terminals stay in the execution tool.
+                if let Some(mut f) = fleet.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    f.stop();
                 }
                 model.update(cx, |m, _| m.stop_sync());
                 async {}
@@ -107,50 +117,51 @@ fn main() {
         }
 
         debug_hooks(cx, &model, *main.borrow(), tx.clone());
-        if let Some((server, token)) = env("MT_DEBUG_SIGN_IN")
-            .as_deref()
-            .and_then(|v| v.split_once(' '))
-        {
-            if let Some(handle) = *main.borrow() {
-                let _ = handle.update(cx, |root, _, cx| root.debug_sign_in(server, token, cx));
-            }
-        }
+        debug_workspaces(cx, &model, *main.borrow());
 
         let events = tx.clone();
         cx.spawn(async move |cx| {
-            let mut notifier = Notifier::default();
+            // What each workspace has open now is not news (Notifier's first look).
             let _ = cx.update(|cx| {
-                let model = model.read(cx);
-                notifier.update(&model.rows, model.engine.lock().ready())
+                model.update(cx, |m, _| {
+                    for w in m.hub.workspaces() {
+                        m.hub.notes(&w.id);
+                    }
+                })
             });
             while let Ok(event) = rx.recv().await {
                 let _ = cx.update(|cx| match event {
-                    AppEvent::Sync(event) => {
-                        let changed = event == SyncEvent::Changed;
-                        model.update(cx, |m, cx| m.on_sync(event, cx));
-                        if changed {
-                            let rows = model.read(cx).rows.clone();
-                            let ready = model.read(cx).engine.lock().ready();
-                            for note in notifier.update(&rows, ready) {
-                                shell::post(note, events.clone());
-                            }
+                    AppEvent::Sync(id, event) => {
+                        let notes = model.update(cx, |m, cx| m.on_sync(&id, event, cx));
+                        for note in notes {
+                            shell::post(id.clone(), note, events.clone());
                         }
-                        shell.update(&model.read(cx).inbox);
                         force_draw(cx, &main);
                     }
-                    AppEvent::Runner(status) => {
-                        eprintln!("[mt] runner {status:?}");
-                        model.update(cx, |m, cx| m.set_runner(status, cx));
+                    AppEvent::Runner(name, status) => {
+                        if name == "default" {
+                            eprintln!("[mt] runner {status:?}");
+                        } else {
+                            eprintln!("[mt] runner {name} {status:?}");
+                        }
+                        model.update(cx, |m, cx| m.set_runner(name, status, cx));
                     }
                     AppEvent::Hotkey => open_quick(cx, &model),
-                    AppEvent::OpenInbox(notice) => {
+                    AppEvent::OpenInbox(item) => {
+                        let notice = item.map(|(id, notice)| {
+                            model.update(cx, |m, cx| m.select(&id, cx));
+                            notice
+                        });
                         show_main(cx, &model, &main, Some(Target::Inbox(notice)))
                     }
-                    AppEvent::OpenIssue(issue) => {
+                    AppEvent::OpenIssue(id, issue) => {
+                        model.update(cx, |m, cx| m.select(&id, cx));
                         show_main(cx, &model, &main, Some(Target::Issue(issue)))
                     }
                     AppEvent::Quit => cx.quit(),
                 });
+                // Names and colors change outside sync events too.
+                let _ = cx.update(|cx| shell.update(&model.read(cx).hub));
             }
         })
         .detach();
@@ -213,7 +224,7 @@ fn show_main(
 /// compose (Korean) only in the active app, so the app is activated too and
 /// the app that was in front is remembered to get the focus back on close.
 fn open_quick(cx: &mut App, model: &gpui::Entity<Model>) {
-    if model.read(cx).needs_login {
+    if model.read(cx).needs_login() {
         return;
     }
     let previous = platform::Previous::frontmost();
@@ -256,12 +267,12 @@ fn open_quick(cx: &mut App, model: &gpui::Entity<Model>) {
     }
 }
 
-/// Starts the embedded runner off the main thread: finding PATH can take a moment.
-fn start_runner(
+/// Starts the embedded runners off the main thread: finding PATH can take a moment.
+fn start_runners(
     dir: &Path,
     label: &str,
     tx: async_channel::Sender<AppEvent>,
-) -> Arc<Mutex<Option<Supervisor>>> {
+) -> Arc<Mutex<Option<Fleet>>> {
     let slot = Arc::new(Mutex::new(None));
     if env("MT_NO_RUNNER").is_some() {
         return slot;
@@ -284,6 +295,7 @@ fn start_runner(
             inherited
         };
         let plan = Plan {
+            workspace: None,
             mt: runner::find_mt(env("MT_BIN").as_deref(), exe.as_deref(), &path),
             dirs,
             path,
@@ -293,18 +305,19 @@ fn start_runner(
             recheck: Duration::from_secs(10),
         };
         eprintln!(
-            "[mt] runner plan mt={:?} config={} state={}",
+            "[mt] runner plan mt={:?} config={} state={} workspaces={:?}",
             plan.mt,
             plan.dirs.config.display(),
-            plan.dirs.state.display()
+            plan.dirs.state.display(),
+            plan.dirs.workspaces()
         );
         let mut slot = filled.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = Some(Supervisor::start(
+        *slot = Some(Fleet::start(
             plan,
-            runner::launchd_loaded,
-            move |status| {
-                let _ = tx.send_blocking(AppEvent::Runner(status));
-            },
+            Arc::new(runner::launchd_loaded),
+            Arc::new(move |name: &str, status| {
+                let _ = tx.send_blocking(AppEvent::Runner(name.to_string(), status));
+            }),
         ));
     });
     slot
@@ -322,7 +335,7 @@ fn force_draw(cx: &mut App, main: &Rc<RefCell<Option<WindowHandle<Root>>>>) {
     };
     // Every state with its own drawing code: the issue detail with each picker
     // open, the inbox with the rework field, then back to the inbox.
-    for step in [Some(0), Some(1), Some(2), None] {
+    for step in [Some(0), Some(1), Some(2), Some(3), None] {
         let _ = handle.update(cx, |root, _, cx| root.debug_state(step, cx));
         let _ = cx.update_window(handle.into(), |_, window, cx| {
             window.draw(cx).clear();
@@ -342,8 +355,7 @@ fn force_draw(cx: &mut App, main: &Rc<RefCell<Option<WindowHandle<Root>>>>) {
 ///   what each did.
 /// - `MT_DEBUG_EXIT_SECS=<n>`: quits after n seconds, as Cmd+Q does.
 /// - `MT_DEBUG_QUIT_FILE=<path>`: quits as Cmd+Q does once the file exists.
-/// - `MT_DEBUG_SIGN_IN="<server> <token>"`: fills the first-run screen and signs in
-///   (with `MT_SECRETS=memory` so the token stays out of the Keychain).
+/// - `MT_DEBUG_SIGN_IN="<server> <token>[;<server> <token>…]"`: see `debug_workspaces`.
 fn debug_hooks(
     cx: &mut App,
     model: &gpui::Entity<Model>,
@@ -450,6 +462,193 @@ fn debug_hooks(
             platform::is_active(),
             platform::frontmost_pid()
         );
+    })
+    .detach();
+}
+
+/// Workspace test hooks (MY-104), with `MT_SECRETS=memory` so tokens stay
+/// out of the Keychain:
+/// - `MT_DEBUG_SIGN_IN="<server> <token>[;<server> <token>…]"`: fills the
+///   sign-in screen and signs in, then for each next pair opens
+///   "워크스페이스 추가" and signs in again.
+/// - `MT_DEBUG_STEPS="<step>;<step>…"`: then runs these, each through the same
+///   model calls as the screen, and logs the state after each: `select:<login>`,
+///   `issue:<title>` (first project, backlog), `status:<title>:<status>`,
+///   `quick:<n>:<title>` (quick entry, ⌘n, the title, Enter), `rename:<name>:<color>`,
+///   `count:<n>` (waits for the menu bar sum), `wait:<ms>`, `logout`.
+fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<WindowHandle<Root>>) {
+    let sign_ins: Vec<(String, String)> = env("MT_DEBUG_SIGN_IN")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once(' '))
+        .map(|(s, t)| (s.to_string(), t.to_string()))
+        .collect();
+    let steps: Vec<String> = env("MT_DEBUG_STEPS")
+        .unwrap_or_default()
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let (Some(main), false) = (main, sign_ins.is_empty() && steps.is_empty()) else {
+        return;
+    };
+    let model = model.clone();
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let pause = |ms: u64| executor.timer(Duration::from_millis(ms));
+        for (n, (server, token)) in sign_ins.iter().enumerate() {
+            if n > 0 {
+                let _ = cx.update(|cx| model.update(cx, |m, cx| m.add_workspace(cx)));
+                pause(200).await;
+            }
+            let _ = main.update(cx, |root, _, cx| root.debug_sign_in(server, token, cx));
+            for _ in 0..100 {
+                pause(100).await;
+                if !cx.update(|cx| model.read(cx).signing_in).unwrap_or(false) {
+                    break;
+                }
+            }
+        }
+        for step in steps {
+            let (verb, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+            let ok = match verb {
+                "wait" => {
+                    pause(rest.parse().unwrap_or(500)).await;
+                    true
+                }
+                "select" => {
+                    let mut found = false;
+                    for _ in 0..100 {
+                        found = cx
+                            .update(|cx| {
+                                let id = model
+                                    .read(cx)
+                                    .hub
+                                    .workspaces()
+                                    .into_iter()
+                                    .find(|w| w.login.as_deref() == Some(rest))
+                                    .map(|w| w.id);
+                                id.map(|id| model.update(cx, |m, cx| m.select(&id, cx)))
+                                    .is_some()
+                            })
+                            .unwrap_or(false);
+                        if found {
+                            break;
+                        }
+                        pause(100).await;
+                    }
+                    found
+                }
+                "issue" => cx
+                    .update(|cx| {
+                        model.update(cx, |m, cx| {
+                            let project = mtcore::view::projects(&m.rows)
+                                .first()
+                                .map(|p| mtcore::model::text(p, "id").to_string());
+                            project
+                                .and_then(|p| {
+                                    mtcore::view::req::create_issue(rest, &p, "backlog", None)
+                                })
+                                .is_some_and(|r| m.request(r, cx))
+                        })
+                    })
+                    .unwrap_or(false),
+                "status" => cx
+                    .update(|cx| {
+                        model.update(cx, |m, cx| {
+                            let Some((title, status)) = rest.rsplit_once(':') else {
+                                return false;
+                            };
+                            let issue = mtcore::view::issue_list(&m.rows)
+                                .into_iter()
+                                .find(|i| mtcore::model::text(i, "title") == title)
+                                .map(|i| mtcore::model::text(&i, "id").to_string());
+                            issue.is_some_and(|id| {
+                                m.request(mtcore::view::req::set_status(&id, status), cx)
+                            })
+                        })
+                    })
+                    .unwrap_or(false),
+                "rename" => cx
+                    .update(|cx| {
+                        model.update(cx, |m, cx| {
+                            let (label, color) = rest.split_once(':').unwrap_or((rest, ""));
+                            m.current_id()
+                                .map(|id| m.rename(&id, label, color, cx))
+                                .is_some()
+                        })
+                    })
+                    .unwrap_or(false),
+                "logout" => cx
+                    .update(|cx| model.update(cx, |m, cx| m.sign_out(cx)))
+                    .is_ok(),
+                "count" => {
+                    let want: usize = rest.parse().unwrap_or(0);
+                    let mut reached = false;
+                    for _ in 0..150 {
+                        reached = cx
+                            .update(|cx| model.read(cx).hub.tray().len() == want)
+                            .unwrap_or(false);
+                        if reached {
+                            break;
+                        }
+                        pause(100).await;
+                    }
+                    reached
+                }
+                "quick" => {
+                    let (key, title) = rest.split_once(':').unwrap_or(("1", rest));
+                    let _ = cx.update(|cx| open_quick(cx, &model));
+                    pause(500).await;
+                    cx.update(|cx| {
+                        let Some(handle) = cx
+                            .windows()
+                            .into_iter()
+                            .find_map(|w| w.downcast::<QuickEntry>())
+                        else {
+                            return false;
+                        };
+                        if let Ok(keystroke) = gpui::Keystroke::parse(&format!("cmd-{key}")) {
+                            let _ = cx.update_window(handle.into(), |_, window, cx| {
+                                window.draw(cx).clear();
+                                window.dispatch_keystroke(keystroke, cx)
+                            });
+                        }
+                        let chosen = handle
+                            .update(cx, |quick, _, _| quick.debug_workspace())
+                            .ok()
+                            .flatten();
+                        let login = chosen.and_then(|id| {
+                            model
+                                .read(cx)
+                                .hub
+                                .workspace(&id)
+                                .and_then(|w| w.login.clone())
+                        });
+                        eprintln!("[mt] quick entry chose {}", login.unwrap_or_default());
+                        handle
+                            .update(cx, |quick, window, cx| quick.debug_type(title, window, cx))
+                            .is_ok()
+                    })
+                    .unwrap_or(false)
+                }
+                _ => false,
+            };
+            let _ = cx.update(|cx| {
+                let m = model.read(cx);
+                eprintln!(
+                    "[mt] step {step} ok={ok} current={} workspaces={} count={} pending={}",
+                    m.current()
+                        .and_then(|w| w.login.clone())
+                        .unwrap_or_default(),
+                    m.hub.sessions().len(),
+                    m.hub.tray().len(),
+                    m.pending
+                );
+            });
+        }
+        eprintln!("[mt] steps done");
     })
     .detach();
 }
