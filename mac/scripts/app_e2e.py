@@ -24,7 +24,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from server_test import ROOT, SERVER, call, setup, start_server  # noqa: E402
+from server_test import ADDR2, ROOT, SERVER, SERVER2, call, invite, setup, start_server  # noqa: E402
 
 BOT = "01938240-6c00-7000-8000-000000000002"  # claude-opus, seeded by the server
 APP = os.path.join(ROOT, "mac", "target", "debug", "my-ticket-mac")
@@ -62,6 +62,21 @@ def log_has(path, pattern):
         return re.search(pattern, f.read())
 
 
+def workspaces(app_dir):
+    """The app's workspace list, most recently used first."""
+    path = os.path.join(app_dir, "workspaces.db")
+    if not os.path.exists(path):
+        return []
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    return [dict(r) for r in db.execute("SELECT * FROM workspaces ORDER BY last_used_at DESC")]
+
+
+def workspace_db(app_dir):
+    """The current workspace's store."""
+    return os.path.join(app_dir, workspaces(app_dir)[0]["db"])
+
+
 def launch(tmp, name, env, extra=None):
     log = os.path.join(tmp, f"{name}.log")
     proc = subprocess.Popen([APP], env=dict(env, **(extra or {})), stdout=open(log, "w"), stderr=subprocess.STDOUT)
@@ -90,6 +105,155 @@ def alive(pid):
         return True
     except ProcessLookupError:
         return False
+
+
+def wait_log(log, pattern, limit=60):
+    return wait(pattern, lambda: log_has(log, pattern), limit)[0]
+
+
+def workspace_scenario(tmp, cookie, token, mt_env, app_env, apps):
+    report = []
+    servers = []
+    try:
+        server2, cookie2 = start_server(tmp, ADDR2)
+        servers.append(server2)
+        token2, project2, _ = setup(cookie2, server=SERVER2, n=3, key="TWO")
+        cookie_b = invite(cookie, "second")
+        token_b, _, _ = setup(cookie_b, n=2, key="SEC")
+        host1, host2 = SERVER.split("//")[1], SERVER2.split("//")[1]
+
+        # A workspace runner for the other server, registered beside the default one.
+        _, runner = call("POST", "/api/runners", {"name": "mac-two"}, cookie=cookie2, server=SERVER2)
+        subprocess.run([MT, "runner", "register", "--workspace", "two", "--url", SERVER2, "--token", runner["token"],
+                        "--tool", "fake"], env=mt_env, check=True, capture_output=True)
+        with open(os.path.join(mt_env["MT_CONFIG_DIR"], "runners", "two.toml"), "a") as f:
+            f.write('ades = ["claude"]\n')
+        runner_id = call("GET", "/api/runner", token=runner["token"], server=SERVER2)[1]["id"]
+        repo = os.path.join(tmp, "repo2")
+        git = ["git", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid"]
+        subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+        subprocess.run(git + ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+        call("POST", "/api/mutations", {"mutations": [{"id": uuid7(), "name": "project.repo.set", "args": {
+            "id": uuid7(), "project_id": project2, "runner_id": runner_id, "path": repo}}]}, cookie=cookie2, server=SERVER2)
+
+        app_dir = os.path.join(tmp, "appws")
+        env = {k: v for k, v in app_env.items() if k not in ("MT_SERVER", "MT_TOKEN")}
+        env.update(MT_MAC_DIR=app_dir, MT_SECRETS="memory",
+                   MT_DEBUG_SIGN_IN=f"{SERVER} {token};{SERVER} {token_b};{SERVER2} {token2}",
+                   MT_DEBUG_STEPS=";".join([
+                       "wait:1500",
+                       "issue:다른 서버 이슈", "status:다른 서버 이슈:todo",
+                       f"select:{host1}/second", "issue:둘째 계정 이슈", "status:둘째 계정 이슈:in_progress",
+                       f"select:{host1}/-", "issue:첫 계정 이슈", "status:첫 계정 이슈:in_progress",
+                       "count:+1",
+                       "quick:3:빠른 등록 다른 서버",
+                       "wait:2000",
+                       "logout",
+                       "wait:500",
+                       "rename:업무용:rose",
+                       "wait:500",
+                   ]))
+        app, log = launch(tmp, "appws", env)
+        apps.append(app)
+        wait_log(log, r"runner two Running \{ pid: \d+ \}")
+        report.append("workspace runner: default and `--workspace two` both running")
+        before = int(wait_log(log, rf"step status:첫 계정 이슈:in_progress ok=true current={re.escape(host1)}/- workspaces=3 count=(\d+)").group(1))
+        listed = workspaces(app_dir)
+        assert len(listed) == 3 and len({w["secret"] for w in listed}) == 3 and len({w["db"] for w in listed}) == 3, listed
+        ids = {(w["server"], w["login"]): w["id"] for w in listed}
+
+        # A review request in the other server's workspace while the first one is shown.
+        issue = uuid7()
+        call("POST", "/api/mutations", {"mutations": [{"id": uuid7(), "name": "issue.create", "args": {
+            "id": issue, "title": "리뷰 받을 이슈", "project_id": project2, "status": "todo", "assignee_id": BOT}}]},
+            cookie=cookie2, server=SERVER2)
+        rows2 = lambda: call("GET", "/api/sync/bootstrap", cookie=cookie2, server=SERVER2)[1]["rows"]  # noqa: E731
+        run, _ = wait("run on the workspace runner", lambda: next((r for r in rows2()["runs"] if r["issue_id"] == issue and r["state"] == "running"), None), 60)
+        status = json.loads(subprocess.run([MT, "runner", "status", "--workspace", "two", "--json"], env=mt_env, check=True,
+                                           capture_output=True, text=True).stdout)
+        worktree = next(r["worktree"] for r in status["runs"] if r["run"] == run["id"])
+        subprocess.run([MT, "done", "--summary", "다른 서버에서 끝냄"], cwd=worktree, env=mt_env, check=True, capture_output=True)
+        note = wait_log(log, r"notification not posted outside the app bundle: (.*) workspace=(\S+) issue=(\S+)")
+        assert note.group(2) == ids[(SERVER2, None)] and note.group(3) == issue, note.group(0)
+        assert re.fullmatch(r".+ · 리뷰 요청 · TWO-\d+", note.group(1)), note.group(1)
+        wait_log(log, rf"step count:\+1 ok=true .* count={before + 1} ")
+        wait_log(log, rf"menu bar count={before + 1}\b")
+        report.append(f"review request in another workspace: menu bar {before} -> {before + 1} (sum of all three), notification {note.group(1)!r} opens workspace {note.group(2)[:8]}… issue {issue[:8]}…")
+
+        quick = wait_log(log, r"quick entry chose (\S*)")
+        assert quick.group(1) == f"{host2}/-", quick.group(0)
+        wait("quick entry issue on the other server", lambda: any(i["title"] == "빠른 등록 다른 서버" for i in rows2()["issues"]))
+        rows1 = lambda c: call("GET", "/api/sync/bootstrap", cookie=c)[1]["rows"]  # noqa: E731
+        assert not any(i["title"] == "빠른 등록 다른 서버" for i in rows1(cookie)["issues"])
+        report.append(f"quick entry: ⌘3 chose {quick.group(1)}, the issue went to that server only")
+
+        # Each workspace's issue and status reached its own server only.
+        mine = {i["title"]: i["status"] for i in rows1(cookie)["issues"]}
+        second = {i["title"]: i["status"] for i in rows1(cookie_b)["issues"]}
+        other = {i["title"]: i["status"] for i in rows2()["issues"]}
+        assert mine.get("첫 계정 이슈") == "in_progress" and "둘째 계정 이슈" not in mine, mine
+        assert second.get("둘째 계정 이슈") == "in_progress" and "첫 계정 이슈" not in second, second
+        assert other.get("다른 서버 이슈") == "todo", other
+        report.append("issue and status per workspace reached its own server and account only")
+
+        out = wait_log(log, r"step logout ok=true current=(\S+) workspaces=(\d+)")
+        assert out.group(2) == "2", out.group(0)
+        wait_log(log, r"steps done")
+        left = workspaces(app_dir)
+        assert {(w["server"], w["login"]) for w in left} == {(SERVER, "second"), (SERVER2, None)}, left
+        gone = [w for w in listed if w["login"] is None and w["server"] == SERVER][0]
+        assert not os.path.exists(os.path.join(app_dir, gone["db"]))
+        assert all(os.path.exists(os.path.join(app_dir, w["db"])) for w in left)
+        report.append(f"logout: only {host1}/- went with its store, now {out.group(1)} with 2 left")
+        renamed = [w for w in left if w["login"] == "second"][0]
+        assert (renamed["label"], renamed["color"]) == ("업무용", "rose"), renamed
+        report.append("rename: the name and color are kept on this Mac")
+        assert log_has(log, r"drew main window")
+        two_pid = int(log_has(log, r"runner two Running \{ pid: (\d+) \}").group(1))
+        quit_app(tmp, app)
+        wait("workspace runner ended", lambda: not alive(two_pid), 10)
+    finally:
+        for server in servers:
+            server.terminate()
+            server.wait(10)
+    return report
+
+
+def carry_over(tmp, cookie, token, app_env, apps):
+    """An app folder as 0.4.0 left it: rows, last_seq, an outbox entry and the server in meta."""
+    app_dir = os.path.join(tmp, "app-old")
+    os.makedirs(app_dir)
+    _, snapshot = call("GET", "/api/sync/bootstrap", cookie=cookie)
+    db = sqlite3.connect(os.path.join(app_dir, "my-ticket.db"))
+    db.executescript("""
+        CREATE TABLE rows(entity TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY(entity, id));
+        CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE outbox(n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+                            name TEXT NOT NULL, args TEXT NOT NULL, at TEXT NOT NULL);""")
+    for table, list_ in snapshot["rows"].items():
+        for row in list_:
+            key = row.get("actor_id") if table == "bots" else row.get("id")
+            if key:
+                db.execute("INSERT INTO rows VALUES(?,?,?)", (table, key, json.dumps(row)))
+    db.execute("INSERT INTO meta VALUES('server', ?)", (SERVER,))
+    db.execute("INSERT INTO meta VALUES('last_seq', ?)", (str(snapshot["seq"]),))
+    project = next(p["id"] for p in snapshot["rows"]["projects"] if p["key"] == "MAC")
+    issue = uuid7()
+    db.execute("INSERT INTO outbox(id, name, args, at) VALUES(?,?,?,?)", (uuid7(), "issue.create", json.dumps(
+        {"id": issue, "project_id": project, "title": "올리기 전에 쓴 이슈", "status": "backlog"}), "2026-12-04T00:00:00Z"))
+    db.commit()
+    db.close()
+    env = dict(app_env, MT_MAC_DIR=app_dir, MT_NO_RUNNER="1", MT_DEBUG_EXIT_SECS="6")
+    app, log = launch(tmp, "app-old", env)
+    apps.append(app)
+    wait("carried-over outbox on the server", lambda: any(i["id"] == issue for i in rows(cookie)["issues"]))
+    app.wait(20)
+    listed = workspaces(app_dir)
+    assert [(w["db"], w["server"], w["secret"]) for w in listed] == [("my-ticket.db", SERVER, SERVER)], listed
+    seq = dict(sqlite3.connect(os.path.join(app_dir, "my-ticket.db")).execute("SELECT key, value FROM meta"))["last_seq"]
+    assert int(seq) >= snapshot["seq"], seq
+    assert not [f for f in os.listdir(app_dir) if f.startswith("workspace-")], os.listdir(app_dir)
+    return ["carry-over: the 0.4.0 store became the first workspace in place, its outbox issue reached the server"]
 
 
 def main():
@@ -134,13 +298,15 @@ def main():
             app, log = launch(tmp, f"app0-{attempt}", first, {"MT_DEBUG_SIGN_IN": f"{SERVER} {given}"})
             apps.append(app)
             app.wait(20)
-            meta = dict(sqlite3.connect(os.path.join(tmp, "app0", "my-ticket.db")).execute("SELECT key, value FROM meta"))
             assert log_has(log, r"drew main window"), open(log).read()
+            listed = workspaces(os.path.join(tmp, "app0"))
             if attempt == "bad":
-                assert "server" not in meta and "last_seq" not in meta, meta
+                assert listed == [], listed
             else:
-                assert meta.get("server") == SERVER and int(meta["last_seq"]) > 0, meta
-        report.append("first run: wrong token refused, right token stored the server and synced")
+                assert [w["server"] for w in listed] == [SERVER], listed
+                meta = dict(sqlite3.connect(workspace_db(os.path.join(tmp, "app0"))).execute("SELECT key, value FROM meta"))
+                assert int(meta["last_seq"]) > 0, meta
+        report.append("first run: wrong token refused, right token made a workspace and synced")
 
         # 1. The app starts the runner; an issue thrown from the phone runs; the count goes up.
         app, log = launch(tmp, "app1", app_env)
@@ -206,7 +372,7 @@ def main():
         wait("second run running", lambda: any(r["issue_id"] == second and r["state"] == "running" for r in rows(cookie)["runs"]))
         time.sleep(1.5)
         server_rows = rows(cookie)
-        db = sqlite3.connect(os.path.join(tmp, "app", "my-ticket.db"))
+        db = sqlite3.connect(workspace_db(os.path.join(tmp, "app")))
         for table, fields in [("runs", ["state"]), ("notices", ["resolved_at"]), ("issues", ["status", "number"]), ("comments", ["body"])]:
             local = {i: json.loads(r) for i, r in db.execute("SELECT id, row FROM rows WHERE entity=?", (table,))}
             remote = {r["id"]: r for r in server_rows[table]}
@@ -217,6 +383,13 @@ def main():
         report.append("after restart the device rows match the server (runs, notices, issues, comments)")
         quit_app(tmp, app)
         wait("runner ended again", lambda: not alive(pid2), 10)
+
+        # 6. Workspaces (MY-104): two accounts on this server and one on another server,
+        #    with a workspace runner for the other server next to the default one.
+        report.extend(workspace_scenario(tmp, cookie, token, mt_env, app_env, apps))
+
+        # 7. An app dir from before workspaces: the sign-in carries over with its rows and outbox.
+        report.extend(carry_over(tmp, cookie, token, app_env, apps))
 
         # 5. With launchd's job loaded (the real label, read only), the app starts no runner.
         if subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/my-ticket.runner"], capture_output=True).returncode == 0:

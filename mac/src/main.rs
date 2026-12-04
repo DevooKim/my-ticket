@@ -472,10 +472,10 @@ fn debug_hooks(
 ///   sign-in screen and signs in, then for each next pair opens
 ///   "워크스페이스 추가" and signs in again.
 /// - `MT_DEBUG_STEPS="<step>;<step>…"`: then runs these, each through the same
-///   model calls as the screen, and logs the state after each: `select:<login>`,
+///   model calls as the screen, and logs the state after each: `select:<host>/<login>` (`-` for none),
 ///   `issue:<title>` (first project, backlog), `status:<title>:<status>`,
 ///   `quick:<n>:<title>` (quick entry, ⌘n, the title, Enter), `rename:<name>:<color>`,
-///   `count:<n>` (waits for the menu bar sum), `wait:<ms>`, `logout`.
+///   `count:<n>` or `count:+<n>` (waits for the menu bar sum), `wait:<ms>`, `logout`.
 fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<WindowHandle<Root>>) {
     let sign_ins: Vec<(String, String)> = env("MT_DEBUG_SIGN_IN")
         .unwrap_or_default()
@@ -522,12 +522,20 @@ fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<Wind
                     for _ in 0..100 {
                         found = cx
                             .update(|cx| {
+                                let (host, login) = rest.split_once('/').unwrap_or((rest, ""));
                                 let id = model
                                     .read(cx)
                                     .hub
                                     .workspaces()
                                     .into_iter()
-                                    .find(|w| w.login.as_deref() == Some(rest))
+                                    .find(|w| {
+                                        w.host() == host
+                                            && match login {
+                                                "" => true,
+                                                "-" => w.login.is_none(),
+                                                l => w.login.as_deref() == Some(l),
+                                            }
+                                    })
                                     .map(|w| w.id);
                                 id.map(|id| model.update(cx, |m, cx| m.select(&id, cx)))
                                     .is_some()
@@ -584,9 +592,14 @@ fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<Wind
                     .update(|cx| model.update(cx, |m, cx| m.sign_out(cx)))
                     .is_ok(),
                 "count" => {
-                    let want: usize = rest.parse().unwrap_or(0);
+                    // `+n`: n more than when the step starts.
+                    let now = cx.update(|cx| model.read(cx).hub.tray().len()).unwrap_or(0);
+                    let want: usize = match rest.strip_prefix('+') {
+                        Some(more) => now + more.parse().unwrap_or(0),
+                        None => rest.parse().unwrap_or(0),
+                    };
                     let mut reached = false;
-                    for _ in 0..150 {
+                    for _ in 0..600 {
                         reached = cx
                             .update(|cx| model.read(cx).hub.tray().len() == want)
                             .unwrap_or(false);
@@ -619,14 +632,12 @@ fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<Wind
                             .update(cx, |quick, _, _| quick.debug_workspace())
                             .ok()
                             .flatten();
-                        let login = chosen.and_then(|id| {
-                            model
-                                .read(cx)
-                                .hub
-                                .workspace(&id)
-                                .and_then(|w| w.login.clone())
+                        let chosen = chosen.and_then(|id| {
+                            model.read(cx).hub.workspace(&id).map(|w| {
+                                format!("{}/{}", w.host(), w.login.as_deref().unwrap_or("-"))
+                            })
                         });
-                        eprintln!("[mt] quick entry chose {}", login.unwrap_or_default());
+                        eprintln!("[mt] quick entry chose {}", chosen.unwrap_or_default());
                         handle
                             .update(cx, |quick, window, cx| quick.debug_type(title, window, cx))
                             .is_ok()
@@ -640,7 +651,7 @@ fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<Wind
                 eprintln!(
                     "[mt] step {step} ok={ok} current={} workspaces={} count={} pending={}",
                     m.current()
-                        .and_then(|w| w.login.clone())
+                        .map(|w| format!("{}/{}", w.host(), w.login.as_deref().unwrap_or("-")))
                         .unwrap_or_default(),
                     m.hub.sessions().len(),
                     m.hub.tray().len(),
