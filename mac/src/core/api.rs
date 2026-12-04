@@ -153,6 +153,36 @@ pub fn parse_results(data: &Value, sent: &[Pending]) -> Result<Vec<MutationResul
         .collect()
 }
 
+/// The account a token belongs to (`GET /api/me`, SPEC §13.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Me {
+    pub id: String,
+    pub login: Option<String>,
+    pub name: String,
+}
+
+pub fn parse_me(data: &Value) -> Result<Me> {
+    let id = data
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or(Error::Invalid("me"))?;
+    let name = data
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or(Error::Invalid("me"))?;
+    let login = match data.get("login") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(login)) => Some(login.clone()),
+        Some(_) => return Err(Error::Invalid("me")),
+    };
+    Ok(Me {
+        id: id.into(),
+        login,
+        name: name.into(),
+    })
+}
+
 /// HTTP calls with the API token (SPEC §13).
 #[derive(Clone)]
 pub struct Client {
@@ -186,6 +216,16 @@ impl Client {
             .call()?
             .into_json()?;
         parse_bootstrap(&data)
+    }
+
+    pub fn me(&self) -> Result<Me> {
+        let data: Value = self
+            .agent
+            .get(&format!("{}/api/me", self.server))
+            .set("Authorization", &self.bearer())
+            .call()?
+            .into_json()?;
+        parse_me(&data)
     }
 
     pub fn mutate(&self, sent: &[Pending]) -> Result<Vec<MutationResult>> {
@@ -297,5 +337,26 @@ mod tests {
         }
         assert!(parse_bootstrap(&json!({"seq": 1, "rows": {}})).is_ok());
         assert!(parse_bootstrap(&json!({"seq": 1})).is_err());
+    }
+
+    #[test]
+    fn me() {
+        let me = parse_me(
+            &json!({"id": "a1", "login": null, "name": "민지", "admin": true, "inbox": 2}),
+        )
+        .unwrap();
+        assert_eq!(
+            (me.id.as_str(), me.login, me.name.as_str()),
+            ("a1", None, "민지")
+        );
+        let me = parse_me(&json!({"id": "a2", "login": "minji", "name": "민지"})).unwrap();
+        assert_eq!(me.login.as_deref(), Some("minji"));
+        for bad in [
+            json!({"name": "x"}),
+            json!({"id": "", "name": "x"}),
+            json!({"id": "a", "name": "x", "login": 3}),
+        ] {
+            assert!(parse_me(&bad).is_err(), "{bad}");
+        }
     }
 }

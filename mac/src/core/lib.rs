@@ -15,5 +15,6 @@ pub mod sync;
 pub mod time;
 pub mod version;
 pub mod view;
+pub mod workspace;
 
 pub use error::{Error, Result};
