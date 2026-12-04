@@ -147,6 +147,8 @@ def workspace_scenario(tmp, cookie, token, mt_env, app_env, apps):
                        f"select:{host1}/-", "issue:첫 계정 이슈", "status:첫 계정 이슈:in_progress",
                        "count:+1",
                        "quick:3:빠른 등록 다른 서버",
+                       "open:리뷰 받을 이슈",
+                       f"select:{host1}/-",
                        "wait:2000",
                        "logout",
                        "wait:500",
@@ -186,6 +188,11 @@ def workspace_scenario(tmp, cookie, token, mt_env, app_env, apps):
         rows1 = lambda c: call("GET", "/api/sync/bootstrap", cookie=c)[1]["rows"]  # noqa: E731
         assert not any(i["title"] == "빠른 등록 다른 서버" for i in rows1(cookie)["issues"])
         report.append(f"quick entry: ⌘3 chose {quick.group(1)}, the issue went to that server only")
+        opened = wait_log(log, r"step open:리뷰 받을 이슈 ok=true current=(\S+)")
+        assert opened.group(1) == f"{host2}/-", opened.group(0)
+        shown = log_has(log, r"opened (section=\S+ issue=.*)").group(1)
+        assert shown == 'section=issues issue="리뷰 받을 이슈"', shown
+        report.append(f"a notification click from another workspace switches to {opened.group(1)} and shows {shown}")
 
         # Each workspace's issue and status reached its own server only.
         mine = {i["title"]: i["status"] for i in rows1(cookie)["issues"]}
@@ -205,7 +212,9 @@ def workspace_scenario(tmp, cookie, token, mt_env, app_env, apps):
         assert not os.path.exists(os.path.join(app_dir, gone["db"]))
         assert all(os.path.exists(os.path.join(app_dir, w["db"])) for w in left)
         report.append(f"logout: only {host1}/- went with its store, now {out.group(1)} with 2 left")
-        renamed = [w for w in left if w["login"] == "second"][0]
+        # The most recently used one is current now (the other server's, opened by the click).
+        assert out.group(1) == f"{host2}/-", out.group(0)
+        renamed = [w for w in left if w["server"] == SERVER2][0]
         assert (renamed["label"], renamed["color"]) == ("업무용", "rose"), renamed
         report.append("rename: the name and color are kept on this Mac")
         assert log_has(log, r"drew main window")
@@ -387,6 +396,7 @@ def main():
         # 6. Workspaces (MY-104): two accounts on this server and one on another server,
         #    with a workspace runner for the other server next to the default one.
         report.extend(workspace_scenario(tmp, cookie, token, mt_env, app_env, apps))
+        os.remove(os.path.join(mt_env["MT_CONFIG_DIR"], "runners", "two.toml"))
 
         # 7. An app dir from before workspaces: the sign-in carries over with its rows and outbox.
         report.extend(carry_over(tmp, cookie, token, app_env, apps))

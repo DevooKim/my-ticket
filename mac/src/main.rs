@@ -117,7 +117,7 @@ fn main() {
         }
 
         debug_hooks(cx, &model, *main.borrow(), tx.clone());
-        debug_workspaces(cx, &model, *main.borrow());
+        debug_workspaces(cx, &model, *main.borrow(), tx.clone());
 
         let events = tx.clone();
         cx.spawn(async move |cx| {
@@ -475,8 +475,14 @@ fn debug_hooks(
 ///   model calls as the screen, and logs the state after each: `select:<host>/<login>` (`-` for none),
 ///   `issue:<title>` (first project, backlog), `status:<title>:<status>`,
 ///   `quick:<n>:<title>` (quick entry, ⌘n, the title, Enter), `rename:<name>:<color>`,
-///   `count:<n>` or `count:+<n>` (waits for the menu bar sum), `wait:<ms>`, `logout`.
-fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<WindowHandle<Root>>) {
+///   `count:<n>` or `count:+<n>` (waits for the menu bar sum), `wait:<ms>`, `logout`,
+///   `open:<title>` (an issue of another workspace, opened as a notification click does).
+fn debug_workspaces(
+    cx: &mut App,
+    model: &gpui::Entity<Model>,
+    main: Option<WindowHandle<Root>>,
+    tx: async_channel::Sender<AppEvent>,
+) {
     let sign_ins: Vec<(String, String)> = env("MT_DEBUG_SIGN_IN")
         .unwrap_or_default()
         .split(';')
@@ -588,6 +594,44 @@ fn debug_workspaces(cx: &mut App, model: &gpui::Entity<Model>, main: Option<Wind
                         })
                     })
                     .unwrap_or(false),
+                "open" => {
+                    let found = cx
+                        .update(|cx| {
+                            let m = model.read(cx);
+                            let current = m.current_id();
+                            m.hub.sessions().iter().find_map(|s| {
+                                if Some(&s.workspace.id) == current.as_ref() {
+                                    return None;
+                                }
+                                let rows = s.engine.lock().view();
+                                mtcore::view::issue_list(&rows)
+                                    .into_iter()
+                                    .find(|i| mtcore::model::text(i, "title") == rest)
+                                    .map(|i| {
+                                        (
+                                            s.workspace.id.clone(),
+                                            mtcore::model::text(&i, "id").to_string(),
+                                        )
+                                    })
+                            })
+                        })
+                        .ok()
+                        .flatten();
+                    match found {
+                        Some((ws, issue)) => {
+                            let _ = tx.send(AppEvent::OpenIssue(ws, issue)).await;
+                            pause(800).await;
+                            let shown = cx
+                                .update(|cx| main.update(cx, |root, _, cx| root.debug_view(cx)))
+                                .ok()
+                                .and_then(Result::ok)
+                                .unwrap_or_default();
+                            eprintln!("[mt] opened {shown}");
+                            true
+                        }
+                        None => false,
+                    }
+                }
                 "logout" => cx
                     .update(|cx| model.update(cx, |m, cx| m.sign_out(cx)))
                     .is_ok(),

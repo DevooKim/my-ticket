@@ -82,6 +82,8 @@ pub struct Root {
     confirm_sign_out: bool,
     /// The sign-in screen this window last filled in.
     login_epoch: u64,
+    /// What `debug_state` put aside while it draws every state.
+    debug_saved: Option<(Section, Option<String>, Option<String>)>,
     focus: FocusHandle,
     inbox_scroll: ScrollHandle,
     issues_scroll: UniformListScrollHandle,
@@ -139,23 +141,19 @@ impl Root {
             })
             .detach();
         }
-        // The sign-in screen opened for another workspace: its address, no token.
-        cx.observe(&model, |this: &mut Self, model, cx| {
-            let model = model.read(cx);
-            if model.login_epoch != this.login_epoch {
-                this.login_epoch = model.login_epoch;
-                let server = model.login().and_then(|l| l.server);
-                if let Some(server) = server {
-                    this.server.update(cx, |i, cx| i.set_text(&server, cx));
-                }
-                this.token.update(cx, |i, cx| i.clear(cx));
-                this.section = Section::Inbox;
-                this.notice = None;
-                this.issue = None;
-                this.picker = None;
-                this.reworking = false;
-            }
+        cx.observe(&model, |this: &mut Self, _, cx| {
+            this.follow_workspace(cx);
             cx.notify();
+        })
+        .detach();
+        // Runner lines say "연결됨" by the time of the last row; read the clock again (web `useNow`).
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(30))
+                .await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
         })
         .detach();
         let login_epoch = model.read(cx).login_epoch;
@@ -167,6 +165,7 @@ impl Root {
             label,
             confirm_sign_out: false,
             login_epoch,
+            debug_saved: None,
             model,
             section: Section::Inbox,
             notice: None,
@@ -259,7 +258,29 @@ impl Root {
         cx.notify();
     }
 
+    /// Another workspace, or the sign-in screen for one: its address in the
+    /// field, no token, and nothing of the last workspace left open.
+    fn follow_workspace(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        if model.login_epoch == self.login_epoch {
+            return;
+        }
+        self.login_epoch = model.login_epoch;
+        let server = model.login().and_then(|l| l.server);
+        if let Some(server) = server {
+            self.server.update(cx, |i, cx| i.set_text(&server, cx));
+        }
+        self.token.update(cx, |i, cx| i.clear(cx));
+        self.section = Section::Inbox;
+        self.notice = None;
+        self.issue = None;
+        self.picker = None;
+        self.reworking = false;
+    }
+
     pub fn show(&mut self, target: Target, cx: &mut Context<Self>) {
+        // A click from another workspace switched it first; take that in before the target.
+        self.follow_workspace(cx);
         match target {
             Target::Inbox(notice) => {
                 self.section = Section::Inbox;
@@ -1871,7 +1892,7 @@ fn timeline_entry(rows: &Rows, entry: Entry) -> impl IntoElement {
 
 impl Root {
     /// Test hook for a locked screen (`MT_DEBUG_DRAW`): puts the window in each
-    /// state worth drawing; `None` restores the inbox.
+    /// state worth drawing; `None` restores what was shown.
     pub fn debug_state(&mut self, step: Option<usize>, cx: &mut Context<Self>) {
         let rows = self.model.read(cx).rows.clone();
         let first_issue = view::issue_list(&rows)
@@ -1879,6 +1900,7 @@ impl Root {
             .map(|i| text(i, "id").to_string());
         match step {
             Some(0) => {
+                self.debug_saved = Some((self.section, self.issue.clone(), self.notice.clone()));
                 self.section = Section::Issues;
                 self.issue = first_issue;
                 self.picker = Some(Picker::Status);
@@ -1902,7 +1924,14 @@ impl Root {
                 self.confirm_sign_out = true;
             }
             None => {
-                self.section = Section::Inbox;
+                // Back to what was shown before.
+                let (section, issue, notice) =
+                    self.debug_saved
+                        .take()
+                        .unwrap_or((Section::Inbox, None, None));
+                self.section = section;
+                self.issue = issue;
+                self.notice = notice;
                 self.picker = None;
                 self.reworking = false;
                 self.switcher = false;
@@ -1925,6 +1954,22 @@ impl Root {
 
     pub fn debug_focus_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment.read(cx).focus(window);
+    }
+
+    /// What the window shows (`MT_DEBUG_STEPS` `open:`).
+    pub fn debug_view(&self, cx: &App) -> String {
+        let rows = &self.model.read(cx).rows;
+        let issue = self
+            .issue
+            .as_deref()
+            .and_then(|id| rows.get("issues", id))
+            .map(|i| text(i, "title").to_string())
+            .unwrap_or_default();
+        let section = match self.section {
+            Section::Inbox => "inbox",
+            Section::Issues => "issues",
+        };
+        format!("section={section} issue={issue:?}")
     }
 
     pub fn debug_keys_state(&self, window: &Window, cx: &App) -> String {
