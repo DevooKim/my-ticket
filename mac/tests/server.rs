@@ -522,28 +522,21 @@ fn workspaces_sync_apart_and_one_refused_token_stops_only_itself() {
         "data kept"
     );
 
-    // The others still sync: a change on their servers reaches them.
-    for (id, env_server, cookie, issue) in [(
-        &a,
-        w.a.server.clone(),
-        w.a.cookie.clone(),
-        made[0].1.clone(),
-    )] {
-        let result = ureq::post(&format!("{env_server}/api/mutations"))
-            .set("Cookie", &cookie)
-            .send_json(json!({"mutations": [{"id": uuid7(), "name": "issue.update", "args": {"id": issue, "patch": {"title": "여전히 동기화"}}}]}))
-            .unwrap()
-            .into_json::<Value>()
-            .unwrap();
-        assert_eq!(result["results"][0]["ok"], true);
-        let e = engine(&hub, id);
-        wait_until("still syncing", Duration::from_secs(5), || {
-            e.lock()
-                .view()
-                .get("issues", &issue)
-                .is_some_and(|i| text(i, "title") == "여전히 동기화")
-        });
-    }
+    // The others still sync: a change made on the first account's server reaches it.
+    let issue = made[0].1.clone();
+    let result = phone(
+        &w.a,
+        "issue.update",
+        json!({"id": issue, "patch": {"title": "여전히 동기화"}}),
+    );
+    assert_eq!(result["ok"], true);
+    let e = engine(&hub, &a);
+    wait_until("still syncing", Duration::from_secs(5), || {
+        e.lock()
+            .view()
+            .get("issues", &issue)
+            .is_some_and(|i| text(i, "title") == "여전히 동기화")
+    });
     assert!(!hub.session(&a).unwrap().expired && !hub.session(&two).unwrap().expired);
     let e = engine(&hub, &two);
     let (name, args) = view::req::set_status(&made[2].1, "in_progress");
