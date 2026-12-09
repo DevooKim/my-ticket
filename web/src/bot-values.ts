@@ -17,6 +17,7 @@ export function botValues(bot: Row, name: string): BotValues {
 // The run modes each ADE offers besides its default; the server keeps the same list and refuses any other (MY-110).
 export const runModes: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
   claude: [['bypass', '권한 확인 없음']],
+  agy: [['bypass', '권한 확인 없음']],
   codex: [['yolo', '승인·샌드박스 없음']],
 }
 

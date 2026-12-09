@@ -25,6 +25,7 @@ func TestCommand(t *testing.T) {
 		{"pi prefix", "pi", []string{"env", "PATH=/opt/node/bin:/usr/bin", "/opt/node/bin/pi"}, "", "", "", []string{"env", "PATH=/opt/node/bin:/usr/bin", "/opt/node/bin/pi", msg}},
 		{"agy full", "agy", nil, "gemini-3-pro-high", "ignored", "", []string{"agy", "--model", "gemini-3-pro-high", "--mode", "auto", "-i", msg}},
 		{"agy bare", "agy", nil, "", "", "", []string{"agy", "--mode", "auto", "-i", msg}},
+		{"agy bypass", "agy", nil, "gemini-3-pro-high", "", "bypass", []string{"agy", "--model", "gemini-3-pro-high", "--dangerously-skip-permissions", "-i", msg}},
 		{"codex full", "codex", nil, "gpt-5", "high", "", []string{"codex", "--approve-for-me", "--model", "gpt-5", "-c", `model_reasoning_effort="high"`, msg}},
 		{"claude bypass", "claude", nil, "opus", "", "bypass", []string{"claude", "--dangerously-skip-permissions", "--model", "opus", msg}},
 		{"codex yolo", "codex", nil, "", "", "yolo", []string{"codex", "--dangerously-bypass-approvals-and-sandbox", msg}},

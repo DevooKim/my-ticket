@@ -19,7 +19,7 @@ type Mode struct{ Name, Label string }
 // name. An ADE with no flag for it offers none.
 func Modes(name string) []Mode {
 	switch name {
-	case "claude":
+	case "claude", "agy":
 		return []Mode{{"bypass", "권한 확인 없음"}}
 	case "codex":
 		return []Mode{{"yolo", "승인·샌드박스 없음"}}
@@ -64,7 +64,12 @@ func Command(name string, prefix []string, model, effort, mode, message string) 
 	case "agy":
 		// agy model names carry the effort, so effort has no flag of its own.
 		args = option(nil, "--model", model)
-		args = append(args, "--mode", "auto", "-i", message)
+		if mode == "bypass" {
+			args = append(args, "--dangerously-skip-permissions")
+		} else {
+			args = append(args, "--mode", "auto")
+		}
+		args = append(args, "-i", message)
 	case "codex":
 		args = []string{"--approve-for-me"}
 		if mode == "yolo" {

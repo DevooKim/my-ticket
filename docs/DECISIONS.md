@@ -125,6 +125,6 @@ cd mac && MT_SERVER=http://127.0.0.1:18031 MT_PASSWORD=<비밀번호> cargo run
 
 ## MY-110 봇 실행 모드, MY-112 댓글로 봇 시키기
 
-- MY-110: 봇의 `run_mode`는 ADE별로 정해진 이름(`internal/ade`의 `Modes`) 중 하나이거나 빈 값(기본)이다. 서버는 그 ADE가 내는 이름만 받고, 이름을 플래그로 바꾸는 것은 `ade.Command`뿐이라 직접 쓴 옵션은 명령줄에 닿지 않는다. 지금 목록: claude `bypass`(`--dangerously-skip-permissions`), codex `yolo`(`--dangerously-bypass-approvals-and-sandbox`). pi와 agy는 그런 플래그를 확인하지 못해 기본 하나뿐이다. ADE를 바꾸면서 모드를 안 주면 모드를 비운다. 실행 시작 때 봇의 현재 모드를 읽는다(실행에 복사하지 않는다).
+- MY-110: 봇의 `run_mode`는 ADE별로 정해진 이름(`internal/ade`의 `Modes`) 중 하나이거나 빈 값(기본)이다. 서버는 그 ADE가 내는 이름만 받고, 이름을 플래그로 바꾸는 것은 `ade.Command`뿐이라 직접 쓴 옵션은 명령줄에 닿지 않는다. 지금 목록: claude `bypass`(`--dangerously-skip-permissions`), agy `bypass`(`--dangerously-skip-permissions`), codex `yolo`(`--dangerously-bypass-approvals-and-sandbox`). pi는 그런 플래그를 확인하지 못해 기본 하나뿐이다. ADE를 바꾸면서 모드를 안 주면 모드를 비운다. 실행 시작 때 봇의 현재 모드를 읽는다(실행에 복사하지 않는다).
 - MY-112: 사람이 쓴 댓글(새 댓글이나 고친 댓글에 새로 생긴 멘션)의 `@이름`이 그 사람 자신의, 켜진 봇의 이름이고 이슈가 백로그나 할 일이며 열린 실행이 없을 때만, 이슈를 그 봇에게 할 일로 맡긴다(`issue.update`와 같은 검사와 `run_by`). 거절되면 맡기기만 되돌리고 댓글은 남는다. 봇이 쓴 댓글, 다른 사람의 봇, 꺼진 봇은 시작하지 않는다(§13.5). 봇 이름은 로그인 문법(`^[a-z0-9-]{2,31}$`)에 맞아야 멘션할 수 있다. 진행 중인 실행에 댓글로 말을 거는 것은 하지 않았다.
 
