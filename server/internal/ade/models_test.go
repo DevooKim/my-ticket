@@ -154,23 +154,23 @@ func TestPickedModelStartsTheADE(t *testing.T) {
 	var calls [][]string
 	run := fakeExec(map[string]string{"--list-models": piList, "models": agyList}, &calls)
 	pi := Detect(t.Context(), "pi", nil, run)
-	got, err := Command("pi", nil, pi.Models[0].ID, pi.Efforts[3], msg)
+	got, err := Command("pi", nil, pi.Models[0].ID, pi.Efforts[3], "", msg)
 	if want := []string{"pi", "--model", "openai-codex/gpt-6-sol:high", msg}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("pi: %q %v", got, err)
 	}
 	agy := Detect(t.Context(), "agy", nil, run)
-	got, err = Command("agy", nil, agy.Models[1].ID, "", msg)
+	got, err = Command("agy", nil, agy.Models[1].ID, "", "", msg)
 	if want := []string{"agy", "--model", "claude-opus-5-5-low", "--mode", "auto", "-i", msg}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("agy: %q %v", got, err)
 	}
 	run = fakeExec(map[string]string{"models": codexCatalog}, &calls)
 	codex := Detect(t.Context(), "codex", nil, run)
-	got, err = Command("codex", nil, codex.Models[0].ID, codex.Models[0].Efforts[1], msg)
+	got, err = Command("codex", nil, codex.Models[0].ID, codex.Models[0].Efforts[1], "", msg)
 	if want := []string{"codex", "--approve-for-me", "--model", "gpt-6-astra", "-c", `model_reasoning_effort="high"`, msg}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("codex: %q %v", got, err)
 	}
 	claude := Detect(t.Context(), "claude", nil, run)
-	got, err = Command("claude", nil, claude.Models[1].ID, claude.Efforts[2], msg)
+	got, err = Command("claude", nil, claude.Models[1].ID, claude.Efforts[2], "", msg)
 	if want := []string{"claude", "--permission-mode", "auto", "--model", "opus", "--effort", "high", msg}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("claude: %q %v", got, err)
 	}

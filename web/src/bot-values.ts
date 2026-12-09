@@ -2,16 +2,22 @@ import type { Row } from './store/model'
 
 // What the bot form edits. A blank model or effort means the issue's assigner picks one; a blank runner means
 // there is no runner yet, and the first one registered takes the bot.
-export type BotValues = { name: string; runner: string; ade: string; model: string; effort: string; role: string; scope: string; instructions: string }
+export type BotValues = { name: string; runner: string; ade: string; model: string; effort: string; mode: string; role: string; scope: string; instructions: string }
 
-const keys: readonly (keyof BotValues)[] = ['name', 'runner', 'ade', 'model', 'effort', 'role', 'scope', 'instructions']
+const keys: readonly (keyof BotValues)[] = ['name', 'runner', 'ade', 'model', 'effort', 'mode', 'role', 'scope', 'instructions']
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
 export function botValues(bot: Row, name: string): BotValues {
   return {
-    name, runner: text(bot.runner_id), ade: text(bot.ade), model: text(bot.model), effort: text(bot.effort),
+    name, runner: text(bot.runner_id), ade: text(bot.ade), model: text(bot.model), effort: text(bot.effort), mode: text(bot.run_mode),
     role: text(bot.role) || 'worker', scope: text(bot.scope) || 'commit', instructions: text(bot.instructions),
   }
+}
+
+// The run modes each ADE offers besides its default; the server keeps the same list and refuses any other (MY-110).
+export const runModes: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  claude: [['bypass', '권한 확인 없음']],
+  codex: [['yolo', '승인·샌드박스 없음']],
 }
 
 // The first `<name>-2`, `-3`, ... nobody uses yet, so a copy can be made without renaming first.
@@ -38,6 +44,10 @@ export function botPatch(saved: BotValues, next: BotValues): Record<string, stri
       if (next.runner) patch.runner_id = next.runner
       continue
     }
+    if (key === 'mode') {
+      patch.run_mode = next.mode || null
+      continue
+    }
     patch[key] = (key === 'model' || key === 'effort') && next[key] === '' ? null : next[key]
   }
   return patch
@@ -45,6 +55,6 @@ export function botPatch(saved: BotValues, next: BotValues): Record<string, stri
 
 // A new bot starts on; the switch in the lists is the only place that turns it off.
 export function botCreate(id: string, values: BotValues): Row {
-  const { name, runner, ade, model, effort, role, scope, instructions } = trimmed(values)
-  return { id, name, ade, role, scope, instructions, enabled: true, ...(runner && { runner_id: runner }), ...(model && { model }), ...(effort && { effort }) }
+  const { name, runner, ade, model, effort, mode, role, scope, instructions } = trimmed(values)
+  return { id, name, ade, role, scope, instructions, enabled: true, ...(runner && { runner_id: runner }), ...(model && { model }), ...(effort && { effort }), ...(mode && { run_mode: mode }) }
 }

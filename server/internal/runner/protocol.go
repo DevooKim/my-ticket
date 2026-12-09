@@ -162,6 +162,7 @@ type Job struct {
 	ADE         string `json:"ade"`
 	Model       string `json:"model,omitempty"`
 	Effort      string `json:"effort,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 	Attempt     int64  `json:"attempt"`
 	Branch      string `json:"branch"`
 	BaseBranch  string `json:"base_branch"`

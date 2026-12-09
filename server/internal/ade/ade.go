@@ -2,20 +2,52 @@
 // Every ADE takes its model and effort differently; that difference lives here.
 package ade
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Names lists the ADEs a runner knows, in detection order.
 func Names() []string { return []string{"claude", "pi", "agy", "codex"} }
 
+// Mode is a way to run an ADE besides its default: a short name the bot owner
+// picks and the label the web shows. The server stores only the name; the
+// flags live here, so no free text ever reaches a command line (MY-110).
+type Mode struct{ Name, Label string }
+
+// Modes lists the modes an ADE offers after its default, which is the empty
+// name. An ADE with no flag for it offers none.
+func Modes(name string) []Mode {
+	switch name {
+	case "claude":
+		return []Mode{{"bypass", "권한 확인 없음"}}
+	case "codex":
+		return []Mode{{"yolo", "승인·샌드박스 없음"}}
+	}
+	return nil
+}
+
+// ValidMode reports whether mode is the default or one of the ADE's modes.
+func ValidMode(name, mode string) bool {
+	return mode == "" || slices.ContainsFunc(Modes(name), func(m Mode) bool { return m.Name == mode })
+}
+
 // Command returns the argv that starts name interactively with message as its
 // first prompt. prefix replaces the bare executable name (a full path, or an
 // env wrapper that sets PATH); empty model or effort leaves that option out.
-func Command(name string, prefix []string, model, effort, message string) ([]string, error) {
+// mode is empty for the ADE's default or one of Modes(name).
+func Command(name string, prefix []string, model, effort, mode, message string) ([]string, error) {
+	if !ValidMode(name, mode) {
+		return nil, fmt.Errorf("ADE %q has no mode %q", name, mode)
+	}
 	var args []string
 	switch name {
 	case "claude":
 		// Auto mode runs without permission prompts; anything left still blocks.
 		args = []string{"--permission-mode", "auto"}
+		if mode == "bypass" {
+			args = []string{"--dangerously-skip-permissions"}
+		}
 		args = option(args, "--model", model)
 		args = option(args, "--effort", effort)
 		args = append(args, message)
@@ -35,6 +67,9 @@ func Command(name string, prefix []string, model, effort, message string) ([]str
 		args = append(args, "--mode", "auto", "-i", message)
 	case "codex":
 		args = []string{"--approve-for-me"}
+		if mode == "yolo" {
+			args = []string{"--dangerously-bypass-approvals-and-sandbox"}
+		}
 		args = option(args, "--model", model)
 		if effort != "" {
 			args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))

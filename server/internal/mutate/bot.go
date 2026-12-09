@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"my-ticket/server/internal/ade"
 )
 
 func (m *mutation) bot(action string, args object) error {
@@ -50,15 +52,18 @@ func (m *mutation) bot(action string, args object) error {
 	}
 	values, err := fields.fields(map[string]field{
 		"name": nonempty, "ade": nonempty, "model": optionalText, "effort": optionalText,
-		"role": nonempty, "scope": nonempty, "instructions": text, "enabled": boolean, "runner_id": idField,
+		"role": nonempty, "scope": nonempty, "instructions": text, "enabled": boolean, "runner_id": idField, "run_mode": optionalText,
 	})
 	if err != nil {
 		return err
 	}
-	for _, key := range []string{"model", "effort"} {
+	for _, key := range []string{"model", "effort", "run_mode"} {
 		if value, ok := values[key].(string); ok && strings.TrimSpace(value) == "" {
 			values[key] = nil
 		}
+	}
+	if err := m.checkRunMode(action, id, values); err != nil {
+		return err
 	}
 	if err := m.placeBot(action, id, values); err != nil {
 		return err
@@ -276,4 +281,43 @@ func (m *mutation) updateBot(id string, values map[string]any) error {
 		return fmt.Errorf("read bot: %w", err)
 	}
 	return m.updateKey("bots", "actor_id", id, values)
+}
+
+// checkRunMode keeps a bot's run mode one its ADE offers (MY-110). Changing the
+// ADE without naming a mode drops the old one, which another ADE may not have.
+func (m *mutation) checkRunMode(action, id string, values map[string]any) error {
+	newADE, changingADE := values["ade"].(string)
+	named := false
+	var mode string
+	if value, ok := values["run_mode"]; ok {
+		named = true
+		mode, _ = value.(string)
+	}
+	if !changingADE && !named {
+		return nil
+	}
+	name, stored := newADE, ""
+	if action == "update" {
+		bot, err := m.q.GetBot(m.ctx, id)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && bot.DeletedAt.Valid) {
+			return rejected("bot not found")
+		}
+		if err != nil {
+			return fmt.Errorf("read bot: %w", err)
+		}
+		if !changingADE {
+			name = bot.Ade
+		}
+		stored = bot.RunMode.String
+	}
+	if !named {
+		mode = stored
+		if changingADE {
+			values["run_mode"], mode = nil, ""
+		}
+	}
+	if !ade.ValidMode(name, mode) {
+		return rejected("run mode is not offered by the ADE")
+	}
+	return nil
 }

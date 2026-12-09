@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { Menu } from '@base-ui/react/menu'
 import { ChevronLeft, Copy, Ellipsis } from 'lucide-react'
 import { byRegistration, runnersFor } from './bot-runners'
-import { botCopy, botCreate, botPatch, botValues, trimmed, type BotValues } from './bot-values'
+import { botCopy, botCreate, botPatch, botValues, runModes, trimmed, type BotValues } from './bot-values'
 import { Button } from './components/ui/button'
 import { Confirm } from './confirm'
 import { usePhone } from './issue-ui'
@@ -64,7 +64,7 @@ function RunnerField({ values, runners, set, locked }: {
   if (runners.length < 2) return null
   function pick(runner: string) {
     const ades = adeOptions(runners, runner, undefined)
-    set({ runner, ...(!ades.includes(values.ade) && { ade: ades[0] ?? '', model: '', effort: '' }) })
+    set({ runner, ...(!ades.includes(values.ade) && { ade: ades[0] ?? '', model: '', effort: '', mode: '' }) })
   }
   return <label>러너<select className="field" name="runner" value={values.runner} disabled={locked} onChange={event => pick(event.target.value)}>
     {byRegistration(runners).map(runner => <option key={String(runner.id)} value={String(runner.id)}>{String(runner.name)}</option>)}
@@ -76,14 +76,19 @@ function BotFields({ values, ades, set, nameRef, focus, runners, locked }: {
   runners: readonly Row[]; locked?: boolean
 }) {
   const choices = useADEChoices(values.ade, values.runner)
+  const modes = runModes[values.ade] ?? []
   return <>
     <label>이름<input ref={nameRef} className="field font-mono" name="name" value={values.name} onChange={event => set({ name: event.target.value })} autoComplete="off" autoFocus={focus} required /></label>
     <RunnerField values={values} runners={runners} set={set} locked={locked} />
-    <label>ADE<select className="field" name="ade" value={values.ade} onChange={event => set({ ade: event.target.value, model: '', effort: '' })}>
+    <label>ADE<select className="field" name="ade" value={values.ade} onChange={event => set({ ade: event.target.value, model: '', effort: '', mode: '' })}>
       {ades.map(name => <option key={name} value={name}>{adeName(name)}</option>)}
     </select></label>
     <label>모델<ChoiceField kind="model" ade={values.ade} runner={values.runner} value={values.model} boxed empty={leftToAssigner} onChange={model => set({ model })} /></label>
     {showsEffort(choices, values.model) && <label>Effort<ChoiceField kind="effort" ade={values.ade} runner={values.runner} model={values.model} value={values.effort} boxed empty={leftToAssigner} onChange={effort => set({ effort })} /></label>}
+    {modes.length > 0 && <label>실행 모드<select className="field" name="mode" value={values.mode} onChange={event => set({ mode: event.target.value })}>
+      <option value="">기본</option>
+      {modes.map(([name, label]) => <option key={name} value={name}>{label}</option>)}
+    </select></label>}
     <Choose label="역할" options={roles} value={values.role} onChange={role => set({ role })} />
     <Choose label="범위" options={scopes} value={values.scope} onChange={scope => set({ scope })} />
     <label className="bot-form-wide">지시문<textarea className="field detail-text" name="instructions" rows={4} value={values.instructions} onChange={event => set({ instructions: event.target.value })} /></label>
@@ -191,7 +196,7 @@ export function NewBotPage({ from, list }: { from?: string; list: BotList }) {
   const sourceName = String(actors.find(item => item.id === from)?.name ?? '')
   const firstRunner = String(byRegistration(runners)[0]?.id ?? '')
   const initial: BotValues = source ? botCopy(source, sourceName, actors.map(item => String(item.name)))
-    : { name: '', runner: firstRunner, ade: adeOptions(runners, firstRunner, undefined)[0] ?? '', model: '', effort: '', role: 'worker', scope: 'commit', instructions: '' }
+    : { name: '', runner: firstRunner, ade: adeOptions(runners, firstRunner, undefined)[0] ?? '', model: '', effort: '', mode: '', role: 'worker', scope: 'commit', instructions: '' }
   const { values, set } = useDraft(initial, () => setError(undefined))
   const ades = adeOptions(runners, values.runner, source ? String(source.ade) : undefined)
   // The copy's name is a guess, so it starts selected and typing replaces it.

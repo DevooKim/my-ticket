@@ -36,6 +36,7 @@ type Job struct {
 	ADE         string
 	Model       string
 	Effort      string
+	Mode        string
 	Attempt     int64
 	Branch      string
 	BaseBranch  string
@@ -83,16 +84,16 @@ func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 	var job Job
 	var number sql.NullInt64
 	var key string
-	var model, effort, branch, base, runner, repo, prURL, method sql.NullString
+	var model, effort, mode, branch, base, runner, repo, prURL, method sql.NullString
 	var prNumber sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT r.id, r.issue_id, r.bot_id, r.ade, r.model, r.effort, r.attempt, r.branch,
 		r.base_branch, r.runner_id, i.number, i.title, i.description, i.project_id, p.key,
 		(SELECT pr.path FROM project_repos pr WHERE pr.project_id = i.project_id AND pr.runner_id = r.runner_id AND pr.deleted_at IS NULL),
-		r.pr_number, r.pr_url, p.merge_method
-		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id
+		r.pr_number, r.pr_url, p.merge_method, b.run_mode
+		FROM runs r JOIN issues i ON i.id = r.issue_id JOIN projects p ON p.id = i.project_id JOIN bots b ON b.actor_id = r.bot_id
 		WHERE r.id = ? AND r.deleted_at IS NULL`, run).Scan(&job.Run, &job.IssueID, &job.BotID, &job.ADE, &model, &effort,
 		&job.Attempt, &branch, &base, &runner, &number, &job.Title, &job.Description, &job.ProjectID, &key, &repo,
-		&prNumber, &prURL, &method)
+		&prNumber, &prURL, &method, &mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return job, rejected("run not found")
 	}
@@ -103,7 +104,7 @@ func LoadJob(ctx context.Context, q rowsQuerier, run string) (Job, error) {
 		return job, rejected("issue has no number")
 	}
 	job.Issue = fmt.Sprintf("%s-%d", key, number.Int64)
-	job.Model, job.Effort, job.Branch, job.BaseBranch = model.String, effort.String, branch.String, base.String
+	job.Model, job.Effort, job.Mode, job.Branch, job.BaseBranch = model.String, effort.String, mode.String, branch.String, base.String
 	job.Runner, job.Repo = runner.String, repo.String
 	job.PRNumber, job.PRURL, job.MergeMethod = prNumber.Int64, prURL.String, method.String
 	job.Brief, err = LoadBrief(ctx, q, run)

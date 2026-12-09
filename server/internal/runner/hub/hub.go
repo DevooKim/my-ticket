@@ -522,7 +522,7 @@ func wireJob(job mutate.Job) *runner.Job {
 	}
 	return &runner.Job{
 		Run: job.Run, Issue: job.Issue, Title: job.Title, Description: job.Description,
-		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Attempt: job.Attempt,
+		ADE: job.ADE, Model: job.Model, Effort: job.Effort, Mode: job.Mode, Attempt: job.Attempt,
 		Branch: job.Branch, BaseBranch: job.BaseBranch, Repo: job.Repo, Brief: job.Brief,
 		PR: pr, MergeMethod: job.MergeMethod, Resume: resume,
 	}

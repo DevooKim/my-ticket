@@ -35,6 +35,8 @@ type Job struct {
 	ADE      string
 	Model    string
 	Effort   string
+	// Mode is the bot's run mode; empty is the ADE's default.
+	Mode     string
 	Attempt  int64
 	Worktree string
 	// Message is the first prompt, the same for every ADE. It starts with

@@ -81,6 +81,7 @@ type Bot struct {
 	Enabled      bool
 	DeletedAt    sql.NullString
 	RunnerID     sql.NullString
+	RunMode      sql.NullString
 }
 
 type Change struct {

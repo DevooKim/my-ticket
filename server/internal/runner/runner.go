@@ -424,7 +424,7 @@ func (s *session) start(job Job, token string) {
 		return
 	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
-		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort,
+		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort, Mode: job.Mode,
 		Attempt: job.Attempt, Worktree: worktree, Message: FirstMessage(job),
 	})
 	if err != nil {
@@ -947,7 +947,7 @@ func (s *session) approve(job Job) {
 		return
 	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
-		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort,
+		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort, Mode: job.Mode,
 		Attempt: job.Attempt, Worktree: file.Worktree, Message: FirstMessage(job),
 	})
 	if err != nil {

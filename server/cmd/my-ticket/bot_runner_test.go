@@ -111,8 +111,18 @@ func TestBotRunnerRules(t *testing.T) {
 		t.Fatalf("moved bot runs on %q", got)
 	}
 
-	// A bot with an open run stays where its worktree is.
-	f.waitState(f.assign(seedBot), "running")
+	// A run mode is one of what the bot's ADE offers (MY-110), and a new ADE drops the old mode.
+	reject("bot.update", map[string]any{"id": plain, "patch": map[string]any{"run_mode": "bypass"}}, "run mode is not offered by the ADE")
+	reject("bot.update", map[string]any{"id": plain, "patch": map[string]any{"run_mode": "--x"}}, "run mode is not offered by the ADE")
+	f.mutate("bot.update", map[string]any{"id": plain, "patch": map[string]any{"run_mode": "yolo"}})
+	f.mutate("bot.update", map[string]any{"id": plain, "patch": map[string]any{"run_mode": nil}})
+	f.mutate("bot.update", map[string]any{"id": seedBot, "patch": map[string]any{"run_mode": "bypass"}})
+
+	// A bot with an open run stays where its worktree is, and the run starts in the bot's mode.
+	run := f.waitState(f.assign(seedBot), "running")
+	if mode := f.terminal(run.Terminal.String).Job.Mode; mode != "bypass" {
+		t.Fatalf("run started in mode %q", mode)
+	}
 	reject("bot.update", map[string]any{"id": seedBot, "patch": map[string]any{"runner_id": home.id, "ade": "codex"}}, "cannot move a bot with an open run")
 	// The switch alone never trips the ADE check.
 	f.mutate("bot.update", map[string]any{"id": seedBot, "patch": map[string]any{"enabled": true}})

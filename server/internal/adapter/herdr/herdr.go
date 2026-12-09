@@ -158,7 +158,7 @@ func gone(err error) bool {
 // Start opens the run's terminal with its ADE and first message.
 func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	message := job.Message
-	argv, err := ade.Command(job.ADE, a.Commands[job.ADE], job.Model, job.Effort, message)
+	argv, err := ade.Command(job.ADE, a.Commands[job.ADE], job.Model, job.Effort, job.Mode, message)
 	if err != nil {
 		return "", err
 	}
