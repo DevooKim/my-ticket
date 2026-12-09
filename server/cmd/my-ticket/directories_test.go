@@ -96,7 +96,8 @@ func TestRunnerDirectoryPicker(t *testing.T) {
 	if _, err := f.conn.ExecContext(t.Context(), `INSERT INTO api_tokens (id, hash, actor_id) VALUES (?, ?, ?)`, newID(t), f.auth.Hash(botToken), seedBot); err != nil {
 		t.Fatal(err)
 	}
-	f.call(http.MethodGet, endpoint, "", nil, nil, http.StatusUnauthorized)
+	// No credential is the owner, who owns this runner.
+	f.call(http.MethodGet, endpoint, "", nil, nil, http.StatusOK)
 	f.call(http.MethodGet, endpoint, f.token, nil, nil, http.StatusUnauthorized)
 	f.call(http.MethodGet, endpoint, botToken, nil, nil, http.StatusForbidden)
 

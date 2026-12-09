@@ -12,12 +12,8 @@ const fixtures: Partial<Record<Table, readonly object[]>> = {
   bots: [{ id: 'b1', actor_id: 'b1', ade: 'claude' }],
   labels: [{ id: 'l1', project_id: 'p1', name: '정리', color: 'blue' }, { id: 'l2', project_id: 'p2', name: '다른 라벨', color: 'red' }],
 }
-const { account, workspaces } = vi.hoisted(() => ({
-  account: vi.fn(() => 'a1'),
-  workspaces: vi.fn<() => import('./workspaces').Workspace[]>(() => []),
-}))
+const { account } = vi.hoisted(() => ({ account: vi.fn(() => 'a1') }))
 vi.mock('./account', async importOriginal => ({ ...await importOriginal<typeof import('./account')>(), currentAccount: account, useMe: () => undefined }))
-vi.mock('./workspaces', async importOriginal => ({ ...await importOriginal<typeof import('./workspaces')>(), useWorkspaces: workspaces, useCurrentWorkspace: () => workspaces()[0] }))
 vi.mock('./run-block', async importOriginal => ({ ...await importOriginal<typeof import('./run-block')>(), useNow: () => 0 }))
 vi.mock('./pwa', async importOriginal => ({ ...await importOriginal<typeof import('./pwa')>(), useUpdateReady: () => false }))
 vi.mock('./store/hooks', () => ({
@@ -60,7 +56,7 @@ test('project settings keep the project selected and offer only its labels befor
   const page = await render('/projects/p1/settings')
   expect(page).toMatch(activeLink('/projects/p1'))
   expect(page).toMatch(/class="set-crumb set-desktop"><a[^>]*href="\/projects\/p1"/)
-  expect(page).toMatch(/>멤버<.*>내 실행 설정<.*>공통<.*>라벨<.*>프로젝트 보관</)
+  expect(page).toMatch(/>내 실행 설정<.*>공통<.*>라벨<.*>프로젝트 보관</)
   expect(page).toContain('정리 메뉴')
   expect(page).not.toContain('다른 라벨')
   const settings = await render('/settings/projects/p1')
@@ -84,19 +80,14 @@ test('members can manage labels but accounts without a project role see locked f
   }
 })
 
-test('workspace settings, switching and add-login use the workspace wording', async () => {
-  workspaces.mockReturnValue([{ id: 'a1', name: '업무용', login: 'work', admin: false, color: '--workspace-mint', last_used_at: 0, expired: false, inbox: 0 }])
-  try {
-    expect(await render('/')).toContain('aria-label="워크스페이스 전환 · 업무용"')
-    const settings = await render('/settings/account')
-    expect(settings).toContain('워크스페이스 · 이 기기')
-    expect(settings).toContain('워크스페이스 이름')
-    const login = await render('/login')
-    expect(login).toContain('>워크스페이스 추가</h1>')
-    expect(login).toContain('>취소</button>')
-  } finally {
-    workspaces.mockReset()
-  }
+test('there is no login, logout or account switching in the app', async () => {
+  const home = await render('/')
+  expect(home).not.toContain('워크스페이스 전환')
+  const account = await render('/settings/account')
+  expect(account).not.toContain('로그아웃')
+  expect(account).not.toContain('비밀번호')
+  expect(account).not.toContain('아이디')
+  expect(await render('/settings')).not.toContain('계정 관리')
 })
 
 test.each([['/settings/labels', '/settings/projects'], ['/settings/p1', '/settings/projects/p1']])('%s redirects to %s', async (old, target) => {

@@ -372,8 +372,8 @@ func ValidPassword(password string) error {
 	return nil
 }
 
-// adoptPassword moves MT_PASSWORD_HASH into the first account once, and
-// refuses to start when no account could log in (SPEC §6.4 step 11).
+// adoptPassword moves MT_PASSWORD_HASH into the first account once. A server
+// without any password starts too: it needs no login (SPEC §13).
 func (a *Auth) adoptPassword(ctx context.Context, envHash string) error {
 	if envHash != "" {
 		if _, err := bcrypt.Cost([]byte(envHash)); err != nil {
@@ -388,13 +388,6 @@ func (a *Auth) adoptPassword(ctx context.Context, envHash string) error {
 		} else {
 			slog.WarnContext(ctx, "MT_PASSWORD_HASH is no longer read; remove it")
 		}
-	}
-	var usable bool
-	if err := a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE password_hash IS NOT NULL)`).Scan(&usable); err != nil {
-		return fmt.Errorf("check account passwords: %w", err)
-	}
-	if !usable {
-		return errors.New("no account has a password: set MT_PASSWORD_HASH or run scripts/manage.sh password")
 	}
 	return nil
 }

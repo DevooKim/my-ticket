@@ -517,10 +517,10 @@ func TestUpgradeFromOneAccountDatabase(t *testing.T) {
 	f.noSecrets(adminPassword, oldCookie, personToken, botToken, runnerToken)
 }
 
-func TestServerNeedsAPassword(t *testing.T) {
+func TestServerStartsWithoutAPassword(t *testing.T) {
 	conn := freshDatabase(t)
-	if _, err := auth.New(t.Context(), conn, "", sessionKey); err == nil || !strings.Contains(err.Error(), "set MT_PASSWORD_HASH or run scripts/manage.sh password") {
-		t.Fatalf("started without any password: %v", err)
+	if _, err := auth.New(t.Context(), conn, "", sessionKey); err != nil {
+		t.Fatalf("a personal server needs no password: %v", err)
 	}
 	if _, err := auth.New(t.Context(), conn, "not-a-hash", sessionKey); err == nil {
 		t.Fatal("accepted an invalid MT_PASSWORD_HASH")
@@ -600,7 +600,10 @@ func TestInviteLinks(t *testing.T) {
 
 	// One browser with both accounts names the one it acts for.
 	both := []*http.Cookie{admin, minji}
-	f.expect(creds{cookies: both}, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
+	// Cookies of two accounts without a name are no session: the request acts for the owner.
+	if out := f.expect(creds{cookies: both}, http.MethodGet, "/api/me", nil, http.StatusOK); strings.Contains(out, me.ID) {
+		t.Fatalf("ambiguous cookies acted for an account: %s", out)
+	}
 	for _, c := range []creds{{cookies: both, account: me.ID}, {cookies: both, account: me.ID, query: true}} {
 		var got meBody
 		if err := json.Unmarshal([]byte(f.expect(c, http.MethodGet, "/api/me", nil, http.StatusOK)), &got); err != nil || got.ID != me.ID {
@@ -608,8 +611,12 @@ func TestInviteLinks(t *testing.T) {
 		}
 	}
 	// A cookie never opens another account's session.
-	f.expect(creds{cookies: []*http.Cookie{{Name: auth.CookieName(mutate.SeedActorID), Value: minji.Value}}}, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
-	f.expect(creds{cookies: []*http.Cookie{minji}, account: mutate.SeedActorID}, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
+	// It is no session at all, so the request acts for the owner.
+	for _, c := range []creds{{cookies: []*http.Cookie{{Name: auth.CookieName(mutate.SeedActorID), Value: minji.Value}}}, {cookies: []*http.Cookie{minji}, account: mutate.SeedActorID}} {
+		if out := f.expect(c, http.MethodGet, "/api/me", nil, http.StatusOK); strings.Contains(out, me.ID) {
+			t.Fatalf("a foreign cookie opened a session: %s", out)
+		}
+	}
 
 	taken, _ := f.invite(admin)
 	if status, out, _ := f.call(creds{}, http.MethodPost, "/api/join", map[string]string{"token": taken, "login": "minji", "name": "민지", "password": "password-3"}); status != http.StatusConflict || strings.TrimSpace(out) != "login is already in use" {
@@ -671,7 +678,10 @@ func TestResetLinkEndsTheAccountsSessions(t *testing.T) {
 	f.expect(creds{}, http.MethodPost, "/api/reset", map[string]string{"token": secret, "password": "short"}, http.StatusBadRequest)
 	f.expect(creds{}, http.MethodPost, "/api/reset", map[string]string{"token": secret, "password": "password-new"}, http.StatusNoContent)
 	for _, cookie := range []*http.Cookie{phone, laptop} {
-		f.expect(creds{cookies: []*http.Cookie{cookie}}, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
+		// The ended session is no session: the request acts for the owner, never as minji.
+		if out := f.expect(creds{cookies: []*http.Cookie{cookie}}, http.MethodGet, "/api/me", nil, http.StatusOK); strings.Contains(out, `"minji"`) {
+			t.Fatalf("ended session still acts as minji: %s", out)
+		}
 	}
 	f.expect(adminSession, http.MethodGet, "/api/me", nil, http.StatusOK)
 	f.expect(creds{}, http.MethodPost, "/api/login", map[string]string{"login": "minji", "password": "password-2"}, http.StatusUnauthorized)
@@ -684,7 +694,9 @@ func TestResetLinkEndsTheAccountsSessions(t *testing.T) {
 	f.expect(creds{cookies: []*http.Cookie{here}}, http.MethodPost, "/api/me/password", map[string]string{"current": "wrong-password", "password": "password-3"}, http.StatusForbidden)
 	f.expect(creds{cookies: []*http.Cookie{here}}, http.MethodPost, "/api/me/password", map[string]string{"current": "password-new", "password": "password-3"}, http.StatusNoContent)
 	f.expect(creds{cookies: []*http.Cookie{here}}, http.MethodGet, "/api/me", nil, http.StatusOK)
-	f.expect(creds{cookies: []*http.Cookie{there}}, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
+	if out := f.expect(creds{cookies: []*http.Cookie{there}}, http.MethodGet, "/api/me", nil, http.StatusOK); strings.Contains(out, `"minji"`) {
+		t.Fatalf("an ended session still acts as minji: %s", out)
+	}
 	f.login("minji", "password-3")
 
 	// The server command is for an admin who forgot theirs; it ends their sessions too.
@@ -695,7 +707,11 @@ func TestResetLinkEndsTheAccountsSessions(t *testing.T) {
 	if err := auth.SetPassword(t.Context(), f.conn, "minsu", "admin-password-2"); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(adminSession, http.MethodGet, "/api/me", nil, http.StatusUnauthorized)
+	// The admin's request would act for the owner anyway, so look at the sessions themselves.
+	var left int
+	if err := f.conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE account_id = ?`, mutate.SeedActorID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("sessions left after the password command: %d %v", left, err)
+	}
 	f.login("minsu", "admin-password-2")
 	f.noSecrets("password-2", "password-new", "password-3", replaced, secret)
 }
@@ -739,7 +755,15 @@ func TestDisabledAccountIsBlockedEverywhere(t *testing.T) {
 	expectAll := func(status int) {
 		t.Helper()
 		for _, check := range checks {
-			if got, out, _ := f.call(check.c, http.MethodGet, check.path, nil); got != status {
+			got, out, _ := f.call(check.c, http.MethodGet, check.path, nil)
+			if check.name == "session" && status == http.StatusUnauthorized {
+				// A cookie that no longer works is no session: the request acts for the owner, never as minji.
+				if got != http.StatusOK || strings.Contains(out, minji) {
+					t.Fatalf("%s: %d %s", check.name, got, out)
+				}
+				continue
+			}
+			if got != status {
 				t.Fatalf("%s: %d, want %d: %s", check.name, got, status, out)
 			}
 		}
@@ -861,6 +885,10 @@ func TestOAuthConsentPicksTheAccount(t *testing.T) {
 	}
 	if resp := consent("minji", "wrong-password"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong password: %d", resp.StatusCode)
+	}
+	// No login and no password consents as the owner.
+	if resp := consent("", ""); resp.StatusCode != http.StatusFound || !strings.Contains(resp.Header.Get("Location"), "code=") {
+		t.Fatalf("consent without a password: %d", resp.StatusCode)
 	}
 	resp = consent("minji", "password-2")
 	loc, err := url.Parse(resp.Header.Get("Location"))

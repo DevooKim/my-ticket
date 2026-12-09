@@ -41,9 +41,9 @@ func TestPushEndpointsNeedThePerson(t *testing.T) {
 	}
 	f.call(http.MethodPost, "/api/push/subscribe", bot, sub, nil, http.StatusForbidden)
 	f.call(http.MethodGet, "/api/push", bot, nil, nil, http.StatusForbidden)
-	// The person's own token works, and no token at all does not.
+	// The person's own token works, and so does no token at all: that is the owner.
 	f.call(http.MethodPost, "/api/push/subscribe", f.human, sub, nil, http.StatusNoContent)
-	f.call(http.MethodGet, "/api/push", "", nil, nil, http.StatusUnauthorized)
+	f.call(http.MethodGet, "/api/push", "", nil, nil, http.StatusOK)
 }
 
 // A person's phone hears about each kind of inbox item the server opens, through the real run flow.

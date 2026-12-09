@@ -113,19 +113,6 @@ func TestSessionOutlivesADayAndSlidesWithUse(t *testing.T) {
 	}
 }
 
-func TestIdleSessionExpiresAfterThirtyDays(t *testing.T) {
-	f := newFixture(t)
-	cookie := f.login(f.password).Result().Cookies()[0]
-	f.clock = f.clock.Add(SessionLifetime - time.Hour)
-	if code := f.get(cookie); code != 200 {
-		t.Fatalf("session just inside its lifetime: %d", code)
-	}
-	f.clock = f.clock.Add(SessionLifetime + time.Minute)
-	if code := f.get(cookie); code != 401 {
-		t.Fatalf("idle session: %d", code)
-	}
-}
-
 func TestLoginLimitCountsOnlyFailures(t *testing.T) {
 	f := newFixture(t)
 	for i := range loginFailures * 3 {

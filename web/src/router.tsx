@@ -10,7 +10,6 @@ import { ProjectList, ProjectSettings } from './project-settings'
 import { AccountSettings, ChangelogSettings, hashAreas, SettingsIndex, SettingsLayout } from './settings'
 import { phoneQuery } from './issue-ui'
 import { RunnerSettings, TokenSettings } from './settings-access'
-import { AccountsSettings } from './settings-accounts'
 import { BotSettings } from './settings-bots'
 import { NotificationSettings } from './settings-push'
 import { SearchPage } from './search-page'
@@ -38,9 +37,6 @@ const createBotRoute = createRoute({
 })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 // The app frame draws these two itself, logged in or not.
-const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: () => null })
-const joinRoute = createRoute({ getParentRoute: () => rootRoute, path: '/join', component: () => null })
-const resetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/reset', component: () => null })
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsLayout })
 const settingsIndexRoute = createRoute({
   getParentRoute: () => settingsRoute, path: '/', component: SettingsIndex,
@@ -72,7 +68,6 @@ const settingsRunnersRoute = createRoute({ getParentRoute: () => settingsRoute, 
 const settingsTokensRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'tokens', component: TokenSettings })
 const settingsNotificationsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'notifications', component: NotificationSettings })
 const settingsAccountRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account', component: AccountSettings })
-const settingsAccountsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'accounts', component: AccountsSettings })
 const settingsChangelogRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account/changelog', component: ChangelogSettings })
 // The old project settings address, /settings/<project id>.
 const legacyProjectSettingsRoute = createRoute({
@@ -80,5 +75,5 @@ const legacyProjectSettingsRoute = createRoute({
   beforeLoad: ({ params }) => { throw redirect({ to: '/settings/projects/$projectId', params, replace: true }) },
 })
 const settingsTree = settingsRoute.addChildren([settingsIndexRoute, settingsProjectsRoute, settingsProjectRoute, settingsBotsRoute, newBotRoute, botSettingsRoute, legacyLabelsRoute,
-  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsAccountsRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
-export const routeTree = rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, projectSettingsRoute, botsRoute, botRoute, createBotRoute, searchRoute, loginRoute, joinRoute, resetRoute, settingsTree])
+  settingsRunnersRoute, settingsTokensRoute, settingsNotificationsRoute, settingsAccountRoute, settingsChangelogRoute, legacyProjectSettingsRoute])
+export const routeTree = rootRoute.addChildren([inboxRoute, issuesLayoutRoute.addChildren([issuesRoute, issueRoute]), projectsRoute, projectRoute, projectSettingsRoute, botsRoute, botRoute, createBotRoute, searchRoute, settingsTree])

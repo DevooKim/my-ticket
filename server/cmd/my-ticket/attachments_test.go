@@ -130,9 +130,6 @@ func TestAttachments(t *testing.T) {
 		return serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/attachments/"+id+"/file", nil), cookie)
 	}
 
-	if rec := upload(issueID, "a.png", pngData.Bytes(), nil); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous upload: %d", rec.Code)
-	}
 	rec := upload(issueID, "../screen shot[1].png", pngData.Bytes(), cookie)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", rec.Code, rec.Body)
@@ -149,9 +146,9 @@ func TestAttachments(t *testing.T) {
 		t.Fatalf("unexpected upload result: %+v", made)
 	}
 
-	// Login is required for the file address itself, not only for the API.
-	if rec := download(made.ID, nil); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous download: %d", rec.Code)
+	// Without a cookie the file address is the owner's too.
+	if rec := download(made.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("download without a cookie: %d", rec.Code)
 	}
 	got := download(made.ID, cookie)
 	if got.Code != http.StatusOK || got.Header().Get("Content-Type") != "image/png" || !bytes.Equal(got.Body.Bytes(), pngData.Bytes()) ||

@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
-import { listWorkspaces, rememberWorkspace, type Workspace } from '../workspaces'
-import { pushRecent, readRecent } from '../recent'
-import { committed, enqueue, loadCache, openCache, result, saveBootstrap } from './cache'
+import { type Workspace } from '../workspaces'
+import { committed, enqueue, openCache, result, saveBootstrap } from './cache'
 import { LocalStore } from './client'
 import { tables, type Mutation } from './model'
 
@@ -113,31 +112,4 @@ test.each([1, 2])('version %d of the legacy database migrates only its outbox to
   expect(tabA.getSnapshot().rows.issues.has('legacy-row')).toBe(false)
   expect(sent).toEqual([['a', 'Legacy']])
   expect((await indexedDB.databases()).map(db => db.name)).not.toContain('my-ticket')
-})
-
-test('logout checks other tabs’ pending writes and removes only its own data', async () => {
-  await rememberWorkspace(a)
-  await rememberWorkspace(b)
-  const [tabA, tabB] = await Promise.all([start(a), start(b)])
-  pushRecent('issue-a', a.id)
-  pushRecent('issue-b', b.id)
-  const otherA = await openCache(a.id)
-  await enqueue(otherA, { request: { id: 'unseen', name: 'issue.create', args: { title: 'Waiting' } }, at: '' })
-  await tabA.logout()
-  expect(tabA.getSnapshot().toast).toBe('전송 대기 1개')
-  const tx = otherA.transaction('outbox', 'readwrite')
-  tx.objectStore('outbox').clear()
-  await committed(tx)
-  otherA.close()
-  await tabA.logout()
-  expect((await listWorkspaces()).map(workspace => workspace.id)).toEqual(['b'])
-  expect((await indexedDB.databases()).map(db => db.name)).not.toContain('my-ticket:a')
-  const cacheB = await openCache(b.id)
-  expect((await loadCache(cacheB)).lastSeq).toBe(0)
-  cacheB.close()
-  expect(readRecent(a.id)).toEqual([])
-  expect(readRecent(b.id)).toEqual(['issue-b'])
-  expect(sessionStorage.getItem('mt.account')).toBe('b')
-  expect(replace).toHaveBeenCalledWith('/')
-  expect(tabB.getSnapshot().online).toBe(true)
 })

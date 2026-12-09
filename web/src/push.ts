@@ -145,17 +145,6 @@ export async function dropSubscription(worker: PushWorker | undefined, call: typ
   }
 }
 
-// A page without a worker (dev server, unsupported browser) has no subscription, and must not wait for one.
-export async function leavePush(): Promise<boolean> {
-  if (!supported()) return true
-  try {
-    const shared = (await listWorkspaces()).some(workspace => workspace.id !== currentAccount())
-    return await dropSubscription(await navigator.serviceWorker.getRegistration(), api, shared)
-  } catch {
-    return false
-  }
-}
-
 // A worker can restart at any time, so ask the live document which account it serves.
 export function watchOpenUrl(account: () => string | undefined, go: (path: string) => void) {
   if (!('serviceWorker' in navigator)) return

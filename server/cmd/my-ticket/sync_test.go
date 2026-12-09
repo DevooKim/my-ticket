@@ -47,6 +47,7 @@ func TestSyncAuthentication(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer not-a-token")
 			if strings.Contains(tc.path, "/ws?") {
 				req.Header.Set("Upgrade", "websocket")
 			}

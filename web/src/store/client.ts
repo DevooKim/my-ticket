@@ -1,12 +1,10 @@
-import { accountHeaders, readMe, withAccount, type Me } from '../account'
-import { countOutbox, deleteCache, enqueue, loadCache, migrateOutbox, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
-import { forgetWorkspace, listWorkspaces, logoutKey, rememberWorkspace, selectWorkspace, type Workspace } from '../workspaces'
+import { accountHeaders, withAccount } from '../account'
+import { enqueue, loadCache, migrateOutbox, openCache, removeOutbox, resetRows, saveBootstrap, saveChanges } from './cache'
+import { logoutKey, type Workspace } from '../workspaces'
 import {
   applyChanges, isResync, makeRows, object, pingCursor, rebase, rejectionText, replay, rowID, sequence, settle, tables, toastPatch, uuid7,
   type Change, type Mutation, type Pending, type Result, type Row, type Rows, type Table,
 } from './model'
-import { leavePush } from '../push'
-import { clearRecent } from '../recent'
 import { RunEvents } from './run-events'
 import { abandon, SilenceWatch } from './silence'
 
@@ -371,55 +369,4 @@ export class LocalStore {
     this.runEvents.reset()
     this.publish({ ready: false, online: false, loginRequired, toast: undefined }, true)
   }
-
-  async logout() {
-    const account = this.account
-    if (!account || !this.db) return
-    // Check the shared outbox while other tabs of this account cannot enqueue.
-    await navigator.locks.request(logoutKey(account), async () => {
-      if (this.session.signal.aborted || !this.db) return
-      try {
-        const waiting = Math.max(this.outbox.size, await countOutbox(this.db))
-        if (waiting > 0) {
-          this.publish({ toast: `전송 대기 ${waiting}개` })
-          return
-        }
-      } catch {
-        this.publish({ toast: storageError })
-        return
-      }
-      try {
-        if (!await leavePush()) throw new Error('Unsubscribe failed')
-        const response = await fetch('/api/logout', { method: 'POST', headers: accountHeaders(account), signal: AbortSignal.timeout(15_000) })
-        if (!response.ok) throw new Error('Logout failed')
-      } catch {
-        this.publish({ toast: '로그아웃 실패' })
-        return
-      }
-      localStorage.setItem(logoutKey(account), '1')
-      clearRecent(account)
-      this.stop(true)
-      try {
-        await deleteCache(account)
-        await forgetWorkspace(account)
-        selectWorkspace((await listWorkspaces())[0]?.id)
-      } catch {
-        this.publish({ toast: storageError })
-      }
-    })
-  }
-}
-
-export type SignIn = { me: Me } | { status: number; reason: string }
-
-// POST /api/login {login, password}. The first account logs in with an empty login until it chooses one.
-export async function login(name: string, password: string): Promise<SignIn> {
-  const response = await fetch('/api/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: name, password }),
-  })
-  if (!response.ok) return { status: response.status, reason: (await response.text().catch(() => '')).trim() }
-  const me = readMe(await response.json())
-  if (!me) return { status: 500, reason: '' }
-  await rememberWorkspace(me)
-  return { me }
 }

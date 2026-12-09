@@ -251,6 +251,18 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 				a.streamMu.Unlock()
 			}
 		}
+		if id == "" && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			// Personal mode: a request with no credential is the owner's (the admin account).
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions || stream {
+				if !sameOrigin(r) {
+					http.Error(w, "forbidden", 403)
+					return
+				}
+			}
+			if a.db.QueryRowContext(r.Context(), ownerQuery).Scan(&id) == nil {
+				account, session = id, true
+			}
+		}
 		if id == "" {
 			http.Error(w, "unauthorized", 401)
 			return
@@ -282,6 +294,8 @@ const (
 	tokenQuery       = `SELECT t.actor_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id JOIN accounts acc ON acc.actor_id=` + accountOf + ` WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL AND acc.disabled_at IS NULL`
 	scopedTokenQuery = `SELECT t.actor_id, t.run_id, t.scope, acc.actor_id FROM api_tokens t JOIN actors a ON a.id=t.actor_id JOIN accounts acc ON acc.actor_id=` + accountOf + ` WHERE t.hash=? AND t.deleted_at IS NULL AND a.deleted_at IS NULL AND acc.disabled_at IS NULL`
 	runnerQuery      = `SELECT r.id, acc.actor_id FROM runners r JOIN accounts acc ON acc.actor_id=r.owner_id WHERE r.token_hash=? AND r.deleted_at IS NULL AND acc.disabled_at IS NULL`
+	// ownerQuery is the account a request without a credential acts for.
+	ownerQuery = `SELECT acc.actor_id FROM accounts acc JOIN actors a ON a.id=acc.actor_id WHERE acc.admin AND acc.disabled_at IS NULL AND a.deleted_at IS NULL`
 	// liveSessionQuery ignores expiry: a stream ends on logout, password
 	// change and disabling, not because a long-open page stopped refreshing.
 	liveSessionQuery = `SELECT s.account_id FROM sessions s JOIN accounts acc ON acc.actor_id=s.account_id JOIN actors a ON a.id=acc.actor_id WHERE s.hash=? AND s.deleted_at IS NULL AND acc.disabled_at IS NULL AND a.deleted_at IS NULL`

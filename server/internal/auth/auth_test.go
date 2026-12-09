@@ -64,8 +64,17 @@ func TestAuthentication(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	if w := request("GET", "/api/private", "", nil, ""); w.Code != 401 {
+	// No credential is the owner (personal mode); a bad token is still refused.
+	if w := request("GET", "/api/private", "", nil, ""); w.Code != 200 || w.Body.String() != "01938240-6c00-7000-8000-000000000001" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := request("GET", "/api/private", "", nil, "bad-token"); w.Code != 401 {
 		t.Fatal(w.Code)
+	}
+	foreign := httptest.NewRequest("POST", "/api/private", nil)
+	foreign.Header.Set("Origin", "https://other.example")
+	if w := httptest.NewRecorder(); func() int { h.ServeHTTP(w, foreign); return w.Code }() != 403 {
+		t.Fatal("a write from another origin acted for the owner")
 	}
 	payload, _ := json.Marshal(map[string]string{"password": password})
 	w := request("POST", "/api/login", string(payload), nil, "")
@@ -161,8 +170,9 @@ func TestAuthentication(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("session stream survived logout")
 	}
-	if request("GET", "/api/private", "", cookie, "").Code != 401 || request("GET", "/api/private", "", other, "").Code != 200 {
-		t.Fatal("logout did not revoke only the current session")
+	var live int
+	if err := conn.QueryRow(`SELECT count(*) FROM sessions WHERE deleted_at IS NULL`).Scan(&live); err != nil || live != 1 || request("GET", "/api/private", "", other, "").Code != 200 {
+		t.Fatalf("logout did not revoke only the current session: %d %v", live, err)
 	}
 	if _, err = conn.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		t.Fatal(err)

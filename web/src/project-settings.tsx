@@ -14,7 +14,6 @@ import { finishWarnings, runnerConnected, runnerState, runnerStateText } from '.
 import { projectSummary } from './finish-steps'
 import { SetupList } from './settings'
 import { currentAccount } from './account'
-import { MembersGroup } from './project-members'
 import { LabelSettings } from './settings-labels'
 import { AreaHead, Group, RowMenu } from './settings-ui'
 import { store, useRows, useStore } from './store/hooks'
@@ -363,7 +362,6 @@ export function ProjectSettings({ projectId, inProject = false }: { projectId: s
   const repoKey = JSON.stringify(runners.map(runner => [runner.id, repos.find(repo => repo.project_id === project.id && repo.runner_id === runner.id)?.path ?? null]))
   return <div className="settings-stack">
     <nav aria-label="위치" className="set-crumb set-desktop">{inProject ? <Link to="/projects/$projectId" params={{ projectId }}>프로젝트</Link> : <Link to={list}>프로젝트</Link>}<ChevronRight /><span>{inProject ? '프로젝트 설정' : project.name}</span></nav>
-    <MembersGroup project={project} list={list} />
     <RunGroup key={repoKey + own(settings, 'approve', 'test_cmd', 'deploy_cmd', 'push_after_merge')} project={project} runners={runners} repos={repos} settings={settings} />
     <CommonGroup key={own(project, 'name', 'key', 'color', 'default_branch', 'merge_via', 'github_repo', 'merge_method') + String(owner)} project={project} owner={owner} shared={members.length > 1} />
     <LabelSettings key={projectId} project={project} locked={!canEditLabels} />

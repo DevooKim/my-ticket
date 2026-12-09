@@ -374,8 +374,18 @@ func (o *OAuth) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := o.now()
-	// The same limit as the web login (SPEC §18.3); a disabled account is refused like a wrong password.
-	acc, status := o.a.signIn(r.Context(), values.Get("login"), values.Get("password"))
+	// Personal mode: no login and no password means the owner. Otherwise the same limit as the
+	// web login (SPEC §18.3); a disabled account is refused like a wrong password.
+	var acc account
+	status := http.StatusOK
+	if values.Get("login") == "" && values.Get("password") == "" {
+		if err := o.a.db.QueryRowContext(r.Context(), ownerQuery).Scan(&acc.ID); err != nil {
+			slog.ErrorContext(r.Context(), "find owner", "error", err)
+			status = http.StatusInternalServerError
+		}
+	} else {
+		acc, status = o.a.signIn(r.Context(), values.Get("login"), values.Get("password"))
+	}
 	switch status {
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
@@ -579,7 +589,6 @@ p{margin:0 0 16px;color:oklch(0.72 0 0);overflow-wrap:anywhere}
 .host{font-family:ui-monospace,monospace;color:oklch(0.6 0 0)}
 .error{color:oklch(0.704 0.191 22.216)}
 input[type=password],input[type=text]{box-sizing:border-box;width:100%;height:36px;padding:0 12px;margin:0 0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font-size:16px}
-/* Allow comes first in the DOM so Enter in the password field allows. */
 .row{display:flex;flex-direction:row-reverse;gap:8px}
 button{height:36px;padding:0 16px;border-radius:10px;border:1px solid oklch(1 0 0 / 11%);background:transparent;color:inherit;font:inherit}
 button[value=allow]{background:oklch(0.94 0 0);color:oklch(0.18 0 0);border:0}
@@ -590,8 +599,6 @@ button[value=allow]{background:oklch(0.94 0 0);color:oklch(0.18 0 0);border:0}
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <form method="post" action="/oauth/authorize">
 {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<input type="text" name="login" placeholder="아이디" aria-label="아이디" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
-<input type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" autocomplete="current-password">
 <div class="row"><button type="submit" name="action" value="allow">허용</button><button type="submit" name="action" value="deny">취소</button></div>
 </form>
 {{else}}
