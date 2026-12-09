@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Check, ChevronRight, GitBranch, Terminal } from 'lucide-react'
+import { Check, ChevronRight, GitBranch, Terminal, Monitor } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { copyText } from './clipboard'
 import { Confirm } from './confirm'
@@ -130,6 +130,19 @@ function EventList({ lines, follow }: { lines: readonly Line[]; follow: boolean 
   </ol>
 }
 
+// The terminal as the runner last read it, shown on top of the history while the reader asks for it. It sticks to the bottom like the terminal does.
+function LiveScreen({ screen }: { screen: string }) {
+  const element = useRef<HTMLPreElement>(null)
+  useLayoutEffect(() => {
+    if (element.current) element.current.scrollTop = element.current.scrollHeight
+  }, [screen])
+  return <div className="run-screen">
+    {screen
+      ? <pre ref={element} className="terminal-screen" tabIndex={0} aria-label="터미널 화면">{screen}</pre>
+      : <p className="run-note">화면을 기다리는 중</p>}
+  </div>
+}
+
 function linesOf(run: Row, events: readonly RunEvent[], runner: Row | undefined): Line[] {
   const lines: Line[] = []
   if (typeof run.started_at === 'string') {
@@ -147,6 +160,7 @@ function linesOf(run: Row, events: readonly RunEvent[], runner: Row | undefined)
 export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, actions }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean; terminalPrompt?: ReactNode; actions?: ReactNode }) {
   const now = useNow()
   const [open, setOpen] = useState(defaultOpen)
+  const [screenOn, setScreenOn] = useState(false)
   const live = isOpenRun(run)
   // Another member's bot shows its state, summary and PR only: its log and terminal are its owner's (SPEC §7.6).
   // Canceling it is its owner's or the project owner's (SPEC §13.3).
@@ -184,6 +198,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
       {mine && !log.loaded && !log.failed && !lines.length && <p className="run-note">불러오는 중</p>}
       {mine && log.failed && <p className="run-note" role="alert">기록을 불러오지 못했습니다</p>}
       {mine && log.loaded && !lines.length && <p className="run-note">기록 없음</p>}
+      {screenOn && live && mine && <LiveScreen screen={log.screen} />}
       {lines.length > 0 && <EventList lines={lines} follow={live} />}
       {actions && <div className="run-notice">{actions}</div>}
       <div className="run-foot">
@@ -191,6 +206,9 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
         {run.pr_number != null && (pullRequest(run) ? <PullStatus run={run} /> : <span>PR #{String(run.pr_number)}</span>)}
         {typeof run.started_at === 'string' && <time dateTime={run.started_at} className="text-faint">{stamp(run.started_at)}</time>}
         <span className="run-actions">
+          {live && mine && <Button type="button" variant="outline" className="mobile-control" aria-pressed={screenOn} onClick={() => setScreenOn(!screenOn)}>
+            <Monitor />터미널 화면 보기
+          </Button>}
           {command && mine && <CopyCommand command={command} />}
           {live && (mine || owns) && <CancelRun run={run} label={label} />}
         </span>

@@ -335,6 +335,57 @@ func TestRunEventsHistoryAndWatch(t *testing.T) {
 	}
 }
 
+func TestRunScreenIsRelayedToItsWatchers(t *testing.T) {
+	conn, router, store := syncFixtureStore(t)
+	project, _, _ := setupIssue(t, router)
+	watched := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	other := runFor(t, conn, newRunIssue(t, router, project), 1).ID
+	if err := store.SetScreen(watched, strings.Repeat("x", mtsync.MaxScreen+1)); err == nil {
+		t.Fatal("accepted a screen over the cap")
+	}
+	if err := store.SetScreen(watched, "before"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/sync/ws?since=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	next := func() (string, string) {
+		for {
+			var msg struct{ T, Run, Body string }
+			if err := wsjson.Read(ctx, ws, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.T == "screen" {
+				return msg.Run, msg.Body
+			}
+		}
+	}
+	if err := wsjson.Write(ctx, ws, map[string]any{"t": "watch", "run": watched}); err != nil {
+		t.Fatal(err)
+	}
+	// A new viewer gets the latest snapshot; a run nobody watches sends nothing.
+	if run, body := next(); run != watched || body != "before" {
+		t.Fatalf("first screen %s %q", run, body)
+	}
+	for _, step := range []struct{ run, body, want string }{{other, "hidden", ""}, {watched, "after", "after"}, {watched, "", ""}} {
+		if err := store.SetScreen(step.run, step.body); err != nil {
+			t.Fatal(err)
+		}
+		if step.run == other {
+			continue
+		}
+		if run, body := next(); run != watched || body != step.want {
+			t.Fatalf("screen %s %q, want %q", run, body, step.want)
+		}
+	}
+}
+
 // A run that failed, even before it started, waits for 재실행 (SPEC §2.2, §8.2).
 func TestFailedRunWaitsForRetry(t *testing.T) {
 	conn, router := syncFixture(t)

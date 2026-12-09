@@ -350,6 +350,7 @@ func (h *Hub) follow(ctx context.Context, s *session) error {
 			}
 		}
 		if r.state != "finishing" {
+			_ = h.store.SetScreen(r.id, "")
 			s.holds(r.id, false)
 			if err := s.send(runner.Message{T: runner.TypeCancel, Run: r.id}); err != nil {
 				h.Log.WarnContext(ctx, "cancel run on runner", "run", r.id, "error", err)
@@ -630,6 +631,9 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 		if err != nil {
 			return err
 		}
+		if state == "failed" || state == "succeeded" || state == "exited" {
+			_ = h.store.SetScreen(msg.Run, "")
+		}
 		if state == "failed" || state == "succeeded" {
 			// The runner already cleaned up its side, but keeps the outcome
 			// of a finish until it hears that the report arrived.
@@ -693,6 +697,8 @@ func (h *Hub) handle(ctx context.Context, s *session, msg runner.Message) error 
 			return s.send(runner.Message{T: runner.TypeError, Run: msg.Run, Error: err.Error()})
 		}
 		return err
+	case runner.TypeScreen:
+		return h.screen(ctx, s, msg)
 	case runner.TypeOutput:
 		err := h.service.RunnerOutput(ctx, s.runner, msg.Run, msg.Body)
 		if mutate.IsRejected(err) {

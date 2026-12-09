@@ -1,9 +1,11 @@
 import { object, sequence } from './model'
 
 export type RunEvent = { readonly n: number; readonly type: string; readonly body: string; readonly at: string }
-export type RunLog = { readonly events: readonly RunEvent[]; readonly loaded: boolean; readonly failed: boolean }
+export type RunLog = { readonly events: readonly RunEvent[]; readonly loaded: boolean; readonly failed: boolean
+  // The newest terminal screen the runner relayed; it is never stored, so it is empty until the next one (SPEC §7.2).
+  readonly screen: string }
 
-export const emptyLog: RunLog = { events: [], loaded: false, failed: false }
+export const emptyLog: RunLog = { events: [], loaded: false, failed: false, screen: '' }
 const pageSize = 500
 // Closed logs kept for a quick reopen; older ones are dropped so a long session does not hold every log it ever showed.
 const idleLimit = 3
@@ -160,6 +162,11 @@ export class RunEvents {
   }
 
   message(data: unknown) {
+    if (object(data) && data.t === 'screen' && typeof data.run === 'string' && typeof data.body === 'string') {
+      const entry = this.entries.get(data.run)
+      if (entry && entry.log.screen !== data.body) this.set(entry, { screen: data.body })
+      return
+    }
     if (!object(data) || data.t !== 'run_event' || typeof data.run !== 'string') return
     const entry = this.entries.get(data.run)
     const event = readRunEvent(data)

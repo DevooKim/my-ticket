@@ -23,6 +23,9 @@
 .run-summary[data-failed] { color: var(--destructive); }
 .run-away { padding: 0 16px 8px 44px; color: var(--status-ask); font-size: 13px; line-height: 16px; }
 .run-note { padding: 8px 16px 12px; border-top: 1px solid var(--hair); color: var(--muted-foreground); }
+.run-screen { border-top: 1px solid var(--hair); }
+.run-screen .terminal-screen { max-height: min(320px, 40dvh); margin: 8px 16px; }
+.run-screen .run-note { border-top: 0; }
 .run-events { max-height: min(480px, 60dvh); overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--hair); }
 /* Long logs: rows off screen skip layout and paint, so expanding 500 lines stays cheap. */
 .run-event { display: grid; grid-template-columns: 48px 32px minmax(0, 1fr); gap: 12px; padding: 8px 16px; border-top: 1px solid var(--hair); content-visibility: auto; contain-intrinsic-size: auto 36px; }

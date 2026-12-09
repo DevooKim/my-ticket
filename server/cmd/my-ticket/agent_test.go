@@ -325,3 +325,35 @@ func (f *runnerFixture) waitNudges(address string, n int) {
 	eventually(f.t, func() bool { return count(f.terminal(address).Delivered, brief.Nudge) >= n },
 		func() string { return fmt.Sprintf("reminders %q, want %d", f.terminal(address).Delivered, n) })
 }
+
+func TestRunScreenIsRelayedOnChangeAndOnlyWhileWorking(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	f.idleAfter = time.Minute
+	f.startRunner([]string{"claude"}, make(chan finishCall, 1))
+	_, run, _ := f.agentRun()
+	address := run.Terminal.String
+	screen := func(want string) {
+		t.Helper()
+		var got string
+		eventually(t, func() bool { got = f.store.Screen(run.ID); return got == want }, func() string { return fmt.Sprintf("screen %q, want %q", got, want) })
+	}
+
+	f.tool.SetScreen(address, "building  \n")
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Working})
+	screen("building")
+	f.tool.SetScreen(address, "building\ntests pass")
+	screen("building\ntests pass")
+	// Idle sends one last look; after it the screen is no longer read.
+	f.tool.SetScreen(address, "done")
+	f.tool.Emit(address, adapter.Event{Kind: adapter.Idle})
+	screen("done")
+	f.tool.SetScreen(address, "typed by someone")
+	time.Sleep(10 * screenEvery)
+	if got := f.store.Screen(run.ID); got != "done" {
+		t.Fatalf("screen read while idle: %q", got)
+	}
+	// A run that ended keeps no screen.
+	f.tool.Exit(address)
+	screen("")
+}

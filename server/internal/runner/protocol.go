@@ -27,6 +27,10 @@ const (
 	TypeApproved = "approved"
 	// TypeOutput carries what a finish step printed, for the run history.
 	TypeOutput = "output"
+	// TypeScreen carries the newest terminal snapshot of a working run in
+	// Body. The server only relays it to watchers (SPEC §8.4); an empty Body
+	// clears it. A server from before it answers "unknown message type".
+	TypeScreen = "screen"
 	// TypePR reports the pull request opened or found for a run (SPEC §8.8);
 	// Body is the line for the run history.
 	TypePR = "pr"

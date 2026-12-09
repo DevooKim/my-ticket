@@ -152,3 +152,16 @@ test('a closed log that is opened again is no longer a candidate for dropping', 
   expect(events.get('first').loaded).toBe(true)
   again()
 })
+
+test('shows the newest terminal screen of a watched run only', async () => {
+  const { events } = setup({})
+  events.open('r', true)
+  await vi.advanceTimersByTimeAsync(0)
+  events.message({ t: 'screen', run: 'r', body: 'building' })
+  events.message({ t: 'screen', run: 'other', body: 'ignored' })
+  events.message({ t: 'screen', run: 'r', body: 3 })
+  expect(events.get('r').screen).toBe('building')
+  expect(events.get('other').screen).toBe('')
+  events.message({ t: 'screen', run: 'r', body: '' })
+  expect(events.get('r').screen).toBe('')
+})

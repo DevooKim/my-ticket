@@ -18,12 +18,15 @@ type Store struct {
 	conn *sql.DB
 	mu   sync.Mutex
 	wake chan struct{}
+	// screens holds each run's latest terminal snapshot; it is never stored (SPEC §7.2).
+	screens   map[string]screen
+	screenSeq uint64
 	// pingEvery is how often an idle WebSocket hears from the server (SPEC §7.2).
 	pingEvery time.Duration
 }
 
 func New(conn *sql.DB) *Store {
-	return &Store{conn: conn, wake: make(chan struct{}), pingEvery: PingInterval}
+	return &Store{conn: conn, wake: make(chan struct{}), screens: map[string]screen{}, pingEvery: PingInterval}
 }
 
 // SetPingInterval changes the idle WebSocket ping. Call it before serving.

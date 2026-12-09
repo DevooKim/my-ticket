@@ -56,6 +56,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 	conn.SetReadLimit(4096)
 	go readWatches(ctx, cancel, conn, commands)
 	watching := make(map[string]int64)
+	screensSent := make(map[string]uint64)
 	// Browsers cannot see protocol pings, so the app-level message below is what the web client's silence check hears.
 	// The protocol ping is for the server side: it detects a peer that vanished without closing.
 	ticker := time.NewTicker(s.pingEvery)
@@ -63,7 +64,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 	for {
 		select {
 		case command := <-commands:
-			if !s.updateWatch(ctx, conn, account, watching, command) {
+			if !s.updateWatch(ctx, conn, account, watching, screensSent, command) {
 				return
 			}
 		case <-ctx.Done():
@@ -101,6 +102,9 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 		if err != nil {
 			return
 		}
+		if writeWatchedScreens(ctx, s, conn, watching, screensSent) != nil {
+			return
+		}
 		if more || page.more {
 			continue
 		}
@@ -123,7 +127,7 @@ func (s *Store) ServeWS(w http.ResponseWriter, r *http.Request, account string) 
 				}
 			}()
 		case command := <-commands:
-			if !s.updateWatch(ctx, conn, account, watching, command) {
+			if !s.updateWatch(ctx, conn, account, watching, screensSent, command) {
 				return
 			}
 		}
@@ -167,9 +171,10 @@ func readWatches(ctx context.Context, cancel context.CancelFunc, conn *websocket
 	}
 }
 
-func (s *Store) updateWatch(ctx context.Context, conn *websocket.Conn, account string, watching map[string]int64, command watchCommand) bool {
+func (s *Store) updateWatch(ctx context.Context, conn *websocket.Conn, account string, watching map[string]int64, screensSent map[string]uint64, command watchCommand) bool {
 	if command.Type == "unwatch" {
 		delete(watching, command.Run)
+		delete(screensSent, command.Run)
 		return true
 	}
 	if _, exists := watching[command.Run]; exists {

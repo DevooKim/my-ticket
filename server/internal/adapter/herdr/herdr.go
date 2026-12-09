@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -681,6 +682,15 @@ func (a *Adapter) screen(ctx context.Context, terminal string) string {
 		}
 	}
 	return clip(strings.Join(kept[max(0, len(kept)-12):], "\n"), 1500)
+}
+
+// Screen is the end of the terminal's screen for the live view.
+func (a *Adapter) Screen(ctx context.Context, terminal string) (string, error) {
+	out, err := a.call(ctx, "read", "--lines", strconv.Itoa(adapter.ScreenLines), "--", terminal)
+	if err != nil {
+		return "", err
+	}
+	return adapter.TailScreen(string(out)), nil
 }
 
 func join(head, body string) string {

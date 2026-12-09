@@ -30,11 +30,11 @@ func (in TerminalInput) Valid() bool {
 
 // Job is one agent session to start in a prepared worktree.
 type Job struct {
-	Run      string
-	Issue    string
-	ADE      string
-	Model    string
-	Effort   string
+	Run    string
+	Issue  string
+	ADE    string
+	Model  string
+	Effort string
 	// Mode is the bot's run mode; empty is the ADE's default.
 	Mode     string
 	Attempt  int64
@@ -87,4 +87,43 @@ type Adapter interface {
 	// terminal exits. A terminal that is already gone yields Exited at once;
 	// Exited is never sent while the tool cannot confirm the terminal is gone.
 	Watch(ctx context.Context, run, terminal string) (<-chan Event, error)
+}
+
+// Screener is an optional Adapter capability: the end of a terminal's screen
+// as plain text, for the live view (SPEC §8.4). The runner skips it when absent.
+type Screener interface {
+	Screen(ctx context.Context, terminal string) (string, error)
+}
+
+// Screen limits for a snapshot sent to the server.
+const (
+	ScreenLines = 60
+	ScreenBytes = 8 << 10
+)
+
+// TailScreen keeps the last ScreenLines lines of a screen, without trailing
+// spaces or blank lines at the end, and at most ScreenBytes bytes cut at a line start.
+func TailScreen(raw string) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r", ""), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	lines = lines[max(0, len(lines)-ScreenLines):]
+	size, from := 0, len(lines)
+	for from > 0 && size+len(lines[from-1])+1 <= ScreenBytes {
+		from--
+		size += len(lines[from]) + 1
+	}
+	if from == len(lines) && from > 0 {
+		// One line alone exceeds the cap: keep its end, on a rune boundary.
+		last := lines[from-1][len(lines[from-1])-ScreenBytes:]
+		for !utf8.RuneStart(last[0]) {
+			last = last[1:]
+		}
+		return last
+	}
+	return strings.Join(lines[from:], "\n")
 }

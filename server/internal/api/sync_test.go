@@ -26,6 +26,12 @@ import (
 
 func syncFixture(t testing.TB) (*sql.DB, *chi.Mux) {
 	t.Helper()
+	conn, router, _ := syncFixtureStore(t)
+	return conn, router
+}
+
+func syncFixtureStore(t testing.TB) (*sql.DB, *chi.Mux, *mtsync.Store) {
+	t.Helper()
 	conn, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,7 @@ func syncFixture(t testing.TB) (*sql.DB, *chi.Mux) {
 	router.Use(asFirstAccount)
 	store := mtsync.New(conn)
 	RegisterSync(router, Register(router, testBuild), store, mutate.New(store))
-	return conn, router
+	return conn, router, store
 }
 
 func id(t testing.TB) string {

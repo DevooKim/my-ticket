@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -54,8 +55,11 @@ type Runner struct {
 	MaxBackoff time.Duration
 	// IdleAfter is how long an agent may sit idle before the server hears
 	// of it (30s), so a pause between steps is not taken for a stop.
-	IdleAfter  time.Duration
-	HTTPClient *http.Client
+	IdleAfter time.Duration
+	// ScreenEvery is how often a working agent's terminal screen is read for
+	// the live view (3s).
+	ScreenEvery time.Duration
+	HTTPClient  *http.Client
 	// HomeDir overrides the home folder for directory browsing.
 	HomeDir string
 
@@ -189,6 +193,9 @@ type session struct {
 	// list changed, so the next check need not wait for the timer.
 	pulls    []WatchedPR
 	pullKick chan struct{}
+	// noScreen is set once the server answered a screen with "unknown message
+	// type": it is older than the live view.
+	noScreen atomic.Bool
 }
 
 func (r *Runner) session(ctx context.Context) (bool, error) {
@@ -363,6 +370,9 @@ func (s *session) handle(msg Message) {
 	case TypeBranch:
 		go s.checkBranch(msg)
 	case TypeError:
+		if msg.Error == "unknown message type" {
+			s.noScreen.Store(true)
+		}
 		s.r.Log.Warn("server error", "run", msg.Run, "error", msg.Error)
 	default:
 		s.r.Log.Warn("ignore unknown message", "type", msg.T)
@@ -506,14 +516,14 @@ func (s *session) watch(run, terminal string, fresh bool) {
 		s.unwatch(run)
 		return
 	}
-	go s.follow(ctx, run, events, fresh)
+	go s.follow(ctx, run, terminal, events, fresh)
 }
 
 // idleReports caps reports per idle stretch: one to get the reminder, one
 // more to end a run whose agent did not react to it.
 const idleReports = 2
 
-func (s *session) follow(ctx context.Context, run string, events <-chan adapter.Event, fresh bool) {
+func (s *session) follow(ctx context.Context, run, terminal string, events <-chan adapter.Event, fresh bool) {
 	// The first status after (re)watching is always reported so the
 	// server catches up with changes made while the runner was away.
 	last := ""
@@ -522,6 +532,22 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 	timer.Stop()
 	defer timer.Stop()
 	var idle <-chan time.Time
+	// While the agent works its screen is read every ScreenEvery; going idle or blocked sends one last look.
+	screen := s.newScreenPoller(run, terminal)
+	var screenTick <-chan time.Time
+	var screenTicker *time.Ticker
+	stopScreen := func() {
+		if screenTicker != nil {
+			screenTicker.Stop()
+			screenTicker, screenTick = nil, nil
+			screen.poll(ctx)
+		}
+	}
+	defer func() {
+		if screenTicker != nil {
+			screenTicker.Stop()
+		}
+	}()
 	reports := 0
 	var since uint64
 	stopIdle := func() {
@@ -532,6 +558,8 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 		select {
 		case <-ctx.Done():
 			return
+		case <-screenTick:
+			screen.poll(ctx)
 		case <-idle:
 			// The server decides: it ignores runs that wait for an answer
 			// or have called mt done, reminds once, then fails the run.
@@ -553,6 +581,7 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 				s.report(Message{T: TypeExited, Run: run})
 				return
 			case adapter.Failed:
+				stopScreen()
 				reason := event.Detail
 				if strings.TrimSpace(reason) == "" {
 					reason = "ADE 오류"
@@ -562,6 +591,7 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 				s.cancel(run)
 				return
 			case adapter.Blocked:
+				stopScreen()
 				stopIdle()
 				// Each new ask is reported; a dialog can follow another.
 				last = "waiting"
@@ -574,7 +604,15 @@ func (s *session) follow(ctx context.Context, run string, events <-chan adapter.
 				if event.Kind == adapter.Working {
 					worked = true
 					stopIdle()
-				} else if worked && idle == nil {
+					if screen != nil && screenTicker == nil {
+						screenTicker = time.NewTicker(s.r.screenEvery())
+						screenTick = screenTicker.C
+						screen.poll(ctx)
+					}
+				} else {
+					stopScreen()
+				}
+				if event.Kind == adapter.Idle && worked && idle == nil {
 					reports = 0
 					since = s.inputSeen(run)
 					timer.Reset(s.r.IdleAfter)

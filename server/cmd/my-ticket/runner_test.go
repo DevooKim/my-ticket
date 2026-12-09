@@ -45,6 +45,7 @@ const seedBot = "01938240-6c00-7000-8000-000000000002"
 
 // idleAfter keeps the idle reminder quick in tests.
 const idleAfter = 50 * time.Millisecond
+const screenEvery = 20 * time.Millisecond
 
 type runnerFixture struct {
 	t        *testing.T
@@ -274,7 +275,7 @@ func (f *runnerFixture) startMachine(m machine, ades []string, finished chan<- f
 		URL: f.server.URL, Token: m.token, Name: "test-runner", Tool: "fake", ADEs: ades, Version: runnerBuild.String(),
 		State: m.state, HomeDir: f.home, Adapter: m.tool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PingEvery: 50 * time.Millisecond, Timeout: 3 * time.Second, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
-		IdleAfter: cmp.Or(f.idleAfter, idleAfter), GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
+		IdleAfter: cmp.Or(f.idleAfter, idleAfter), ScreenEvery: screenEvery, GitHub: f.gh, PollEvery: 20 * time.Millisecond, MaxPollEvery: f.maxPoll,
 		ModelExec: f.modelExec, Trust: f.trust,
 	}
 	if r.ModelExec == nil {

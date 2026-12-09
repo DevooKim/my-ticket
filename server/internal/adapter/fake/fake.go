@@ -17,6 +17,7 @@ type terminal struct {
 	removed   bool
 	delivered []string
 	last      adapter.EventKind
+	screen    string
 	events    chan adapter.Event
 	done      chan struct{}
 }
@@ -255,4 +256,24 @@ func (a *Adapter) Terminals() []Terminal {
 		out = append(out, Terminal{Address: address, Job: t.job, Alive: t.alive, Removed: t.removed, Delivered: append([]string(nil), t.delivered...)})
 	}
 	return out
+}
+
+// SetScreen sets what Screen returns for a terminal.
+func (a *Adapter) SetScreen(address, text string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t, ok := a.terminals[address]; ok {
+		t.screen = text
+	}
+}
+
+// Screen reads the text set with SetScreen.
+func (a *Adapter) Screen(_ context.Context, address string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, err := a.get(address)
+	if err != nil {
+		return "", err
+	}
+	return adapter.TailScreen(t.screen), nil
 }
