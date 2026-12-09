@@ -122,6 +122,7 @@ func TestOrchestratorInstructionsFixOnlyTheSeedText(t *testing.T) {
 	rewind := func(text string) {
 		for _, query := range []string{
 			`DELETE FROM goose_db_version WHERE version_id >= 15`,
+			`ALTER TABLE projects DROP COLUMN instructions`,      // 00028
 			`ALTER TABLE project_repos DROP COLUMN branch_found`, // 00026
 			`ALTER TABLE project_repos DROP COLUMN branch_checked`,
 			`ALTER TABLE issues DROP COLUMN run_by`, // 00025

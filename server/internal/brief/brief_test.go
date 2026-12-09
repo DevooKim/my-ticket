@@ -25,6 +25,9 @@ func TestFirstMessage(t *testing.T) {
 			[]string{"WEB-41 목록 이미지 늦게 뜸\n\n첫 화면에서 늦다.\n", "- 나: 폰에서 특히.\n  와이파이에서도.", "WEB-40 목록 개선 [진행 중]",
 				"## 봇 지시문\n테스트를 먼저 쓴다.", "사람이 확인하고 승인하면 러너가 머지한다.", "- 다른 에이전트를 띄우지 않는다.", " …"},
 			[]string{"형제 이슈", long}},
+		{"project instructions come before the bot's", func(b Brief) Brief { b.ProjectInstructions = "커밋 메시지는 한국어로."; return b }, false,
+			[]string{"## 프로젝트 지침\n커밋 메시지는 한국어로.\n\n## 봇 지시문\n테스트를 먼저 쓴다."}, nil},
+		{"no project instructions, no section", func(b Brief) Brief { return b }, false, nil, []string{"프로젝트 지침"}},
 		{"names who wrote each piece", func(b Brief) Brief {
 			b.Issue.Author = &Person{Name: "민지", Login: "minji"}
 			b.Issue.Editors = []Person{{Name: "준호", Login: "junho"}, {Name: "나"}}

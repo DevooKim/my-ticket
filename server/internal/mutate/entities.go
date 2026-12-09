@@ -21,7 +21,7 @@ func editable(kind string) map[string]field {
 	case "project":
 		return map[string]field{
 			"name": nonempty, "key": nonempty, "color": nonempty, "default_branch": nonempty,
-			"github_repo": optionalText, "merge_via": nonempty, "merge_method": nonempty,
+			"github_repo": optionalText, "merge_via": nonempty, "merge_method": nonempty, "instructions": text,
 		}
 	case "issue":
 		return map[string]field{

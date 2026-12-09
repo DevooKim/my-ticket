@@ -73,7 +73,7 @@ func TestFinishStepsUpgrade(t *testing.T) {
 	if err := conn.QueryRowContext(t.Context(), `SELECT COALESCE(max(seq), 0) FROM changes`).Scan(&seq); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MigrateTo(t.Context(), conn, 26); err != nil {
+	if err := db.MigrateTo(t.Context(), conn, 28); err != nil {
 		t.Fatal(err)
 	}
 

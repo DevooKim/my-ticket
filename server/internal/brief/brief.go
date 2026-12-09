@@ -90,6 +90,8 @@ type Brief struct {
 	Role         string  `json:"role"`
 	Scope        string  `json:"scope"`
 	Instructions string  `json:"instructions"`
+	// ProjectInstructions is what the project owner tells every bot in the project.
+	ProjectInstructions string `json:"project_instructions,omitempty"`
 	// SkipApproval is set when the bot owner's run settings go on without
 	// an approval (SPEC §8.6). Its zero value waits for the reviewer, so a
 	// brief that misses it never merges unreviewed work.
@@ -332,6 +334,9 @@ func (b Brief) render(full bool) string {
 		for _, s := range b.Siblings {
 			out.WriteString("- " + line(s) + "\n")
 		}
+	}
+	if text := strings.TrimSpace(b.ProjectInstructions); text != "" {
+		out.WriteString("\n## 프로젝트 지침\n" + text + "\n")
 	}
 	if text := strings.TrimSpace(b.Instructions); text != "" {
 		out.WriteString("\n## 봇 지시문\n" + text + "\n")

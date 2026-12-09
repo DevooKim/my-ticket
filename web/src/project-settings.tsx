@@ -31,7 +31,7 @@ function ColorInput({ value, onChange, disabled = false }: { value: string; onCh
 }
 
 // What a project row holds when a field was never set.
-const projectDefaults: Readonly<Record<string, unknown>> = { default_branch: 'main', github_repo: null, merge_via: 'local', merge_method: 'merge' }
+const projectDefaults: Readonly<Record<string, unknown>> = { default_branch: 'main', github_repo: null, merge_via: 'local', merge_method: 'merge', instructions: '' }
 const saved = (row: Row | undefined, defaults: Readonly<Record<string, unknown>>, key: string) => row?.[key] ?? defaults[key] ?? null
 // Only the fields that differ from the row go to the server, so a group never overwrites another group's fields.
 const changes = (row: Row | undefined, defaults: Readonly<Record<string, unknown>>, fields: Record<string, unknown>) =>
@@ -284,12 +284,13 @@ function CommonGroup({ project, owner, shared }: { project: Project; owner: bool
   const [via, setVia] = useState<'local' | 'github'>(project.merge_via === 'github' ? 'github' : 'local')
   const [repo, setRepo] = useState(String(project.github_repo ?? ''))
   const [method, setMethod] = useState<'merge' | 'squash'>(project.merge_method === 'squash' ? 'squash' : 'merge')
+  const [instructions, setInstructions] = useState(String(saved(project, projectDefaults, 'instructions')))
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
   const suggestion = useOriginSuggestion(project.id, owner && via === 'github')
   const patch = changes(project, projectDefaults, {
     name: name.trim(), key: key.trim().toUpperCase(), color, default_branch: branch.trim(),
-    merge_via: via, github_repo: repo.trim() || null, merge_method: method,
+    merge_via: via, github_repo: repo.trim() || null, merge_method: method, instructions: instructions.trim(),
   })
   const repoProblem = via === 'github' && !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repo.trim())
   const ready = name.trim() !== '' && branch.trim() !== '' && !repoProblem
@@ -315,6 +316,7 @@ function CommonGroup({ project, owner, shared }: { project: Project; owner: bool
     </div>
     {/* Both paths merge the way chosen here; a sub-issue goes back into its parent with a merge commit (SPEC §8.6). */}
     <div className="set-field"><span>머지 방식</span><Segmented label="머지 방식" value={method} choices={[['merge', '머지 커밋'], ['squash', '스쿼시']]} onChange={setMethod} disabled={locked} /></div>
+    <label className="set-field set-span">지침<textarea className="field detail-text" rows={4} value={instructions} disabled={locked} onChange={event => setInstructions(event.target.value)} placeholder="이 프로젝트의 모든 봇에게 전하는 말" /></label>
     {via === 'github' && <label className="set-field set-span">GitHub 저장소<span className="flex flex-wrap items-center gap-2">
       <input className="field path-field" value={repo} disabled={locked} onChange={event => setRepo(event.target.value)} placeholder="acme/web-app" autoComplete="off" spellCheck={false} aria-invalid={repo.trim() !== '' && repoProblem} />
       {owner && suggestion && suggestion !== repo.trim() && <Button type="button" variant="outline" className="mobile-control font-mono" title="origin" aria-label={`origin의 저장소 ${suggestion} 입력`} onClick={() => setRepo(suggestion)}>{suggestion}</Button>}

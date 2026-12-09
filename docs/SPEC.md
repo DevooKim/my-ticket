@@ -268,7 +268,7 @@ my-ticket/
 | `accounts` (0.2.0) | actor_id(사람), password_hash(bcrypt), admin, disabled_at(사용 중지), resync_seq(이 계정이 다시 받아야 하는 순번, §7.7), created_at | 아니오. 비밀번호 해시가 있어 변경 기록에 남기지 않는다 |
 | `account_links` (0.2.0) | id, kind(`invite`\|`reset`), hash(링크 비밀값의 해시), account_id(재설정할 계정. 초대는 쓰인 뒤 만든 계정), created_by(관리자), created_at, expires_at, used_at, deleted_at(취소) | 아니오 |
 | `bots` | actor_id, runner_id(봇이 도는 러너, §8.4. 주인의 러너), ade, model, effort, role(`worker`\|`orchestrator`), scope(`commit`\|`deploy`), instructions, enabled | 예 (주인만) |
-| `projects` | id, name, key, color, default_branch, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`. 0.4.0부터 로컬 머지에도 쓴다), next_number, archived_at, owner_id(소유자, 0.2.0) | 예 |
+| `projects` | id, name, key, color, default_branch, github_repo, merge_via(`local`\|`github`), merge_method(`merge`\|`squash`. 0.4.0부터 로컬 머지에도 쓴다), instructions(프로젝트 지침. 소유자가 쓰고 그 프로젝트의 모든 봇의 첫 메시지에 "프로젝트 지침"으로 들어간다. MY-109), next_number, archived_at, owner_id(소유자, 0.2.0) | 예 |
 | `project_members` (0.2.0) | id, project_id, actor_id(계정), role(`owner`\|`member`), created_at, deleted_at. (project_id, actor_id)는 하나뿐이다. 내보냈다가 다시 넣으면 같은 행을 살린다 | 예 |
 | `run_settings` (0.3.0) | id, project_id, account_id, approve(확인함에서 승인을 받는지, 0.4.0. 0.3.0의 finish를 대신한다), test_cmd, deploy_cmd, push_after_merge, deleted_at. (project_id, account_id)는 하나뿐이다. 행이 없으면 기본값(승인 받음, 명령 없음, push 안 함). 테스트와 배포는 명령이 있을 때만 한다(§8.6). 멤버가 나가면 값을 기본값으로 되돌리고 지운다(다시 들어오면 같은 행을 기본값에서 다시 쓴다) | 예 (그 계정만) |
 | `project_repos` | project_id, runner_id, path, trust_request(답을 기다리는 신뢰 등록 요청), trust(러너가 알려 준 ADE별 결과 JSON), trust_at, branch_checked(러너가 마지막으로 찾아본 기본 브랜치 이름, 0.4.0), branch_found(그 브랜치가 저장소에 있었는지, 0.4.0) | 예 (러너 주인만) |

@@ -175,6 +175,7 @@ type Project struct {
 	ArchivedAt    sql.NullString
 	DeletedAt     sql.NullString
 	OwnerID       sql.NullString
+	Instructions  string
 }
 
 type ProjectMember struct {
