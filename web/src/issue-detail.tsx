@@ -10,7 +10,7 @@ import { ActorName, Dot, Picker, ProjectName, Sheet, StatusIcon, priorities, sta
 import { AutoTextarea, submitKey } from './auto-textarea'
 import { AttachButton, useImageField } from './image-field'
 import { Markdown } from './markdown'
-import { activeMentionQuery, applyMention, filterMentionMembers, projectMentionMembers, type MentionMember } from './mentions'
+import { activeMentionQuery, applyMention, filterMentionMembers, ownBotMentions, projectMentionMembers, type MentionMember } from './mentions'
 import { BlockedNotice, Relations } from './relations'
 import { useAfterSheets } from './sheet-history'
 import { ParentLink, SubIssues, useSubIssues } from './sub-issues'
@@ -423,7 +423,9 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
   const subIssues = useSubIssues(issue).length
   const review = useInbox().find(item => item.issue?.id === issue.id && item.notice.type === 'review')
   const project = projects.find(item => item.id === issue.project_id)
-  const mentionMembers = useMemo(() => projectMentionMembers(actors, projectMembers, issue.project_id), [actors, projectMembers, issue.project_id])
+  const myBots = useRows('bots')
+  const mentionMembers = useMemo(() => [...projectMentionMembers(actors, projectMembers, issue.project_id), ...ownBotMentions(actors, myBots)],
+    [actors, projectMembers, issue.project_id, myBots])
   const mentionLogins = useMemo(() => new Set(mentionMembers.map(member => member.login)), [mentionMembers])
   const ref = issueRef(issue, project)
   // Land on the canonical address: lowercase keys, ids once a number exists, and the new key after a project move.

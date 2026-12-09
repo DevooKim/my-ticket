@@ -24,6 +24,14 @@ export function projectMentionMembers(actors: readonly Row[], members: readonly 
     .sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.login.localeCompare(b.login))
 }
 
+// My own enabled bots, which a comment can start by name (MY-112). A name the login grammar cannot hold is left out.
+export function ownBotMentions(actors: readonly Row[], bots: readonly Row[]): MentionMember[] {
+  const enabled = new Set(bots.filter(bot => bot.enabled !== false && bot.deleted_at == null).map(bot => String(bot.actor_id)))
+  return actors
+    .filter(actor => actor.kind === 'bot' && enabled.has(String(actor.id)) && typeof actor.name === 'string' && /^[a-z0-9-]{2,31}$/.test(actor.name))
+    .map(actor => ({ id: String(actor.id), name: String(actor.name), login: String(actor.name) }))
+}
+
 // Finds an active @query immediately before the caret so the picker can open while typing.
 export function activeMentionQuery(text: string, caret: number): MentionQuery | undefined {
   if (caret < 1 || caret > text.length) return undefined

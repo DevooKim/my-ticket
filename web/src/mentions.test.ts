@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { activeMentionQuery, applyMention, filterMentionMembers, projectMentionMembers } from './mentions'
+import { activeMentionQuery, applyMention, filterMentionMembers, ownBotMentions, projectMentionMembers } from './mentions'
 
 test('lists human members of the project with a login', () => {
   const actors = [
@@ -37,4 +37,16 @@ test('filters members by name or login', () => {
   expect(filterMentionMembers(members, '').map(m => m.login)).toEqual(['seoyeon-work', 'minji'])
   expect(filterMentionMembers(members, 'min').map(m => m.login)).toEqual(['minji'])
   expect(filterMentionMembers(members, '서연').map(m => m.login)).toEqual(['seoyeon-work'])
+})
+
+test('offers my enabled bots whose name fits the login grammar', () => {
+  const actors = [
+    { id: 'b1', kind: 'bot', name: 'claude-opus' },
+    { id: 'b2', kind: 'bot', name: 'Off Bot' },
+    { id: 'b3', kind: 'bot', name: 'paused' },
+    { id: 'b4', kind: 'bot', name: 'elsewhere' },
+    { id: 'u1', kind: 'human', name: 'minji', login: 'minji' },
+  ]
+  const bots = [{ actor_id: 'b1', enabled: true }, { actor_id: 'b2', enabled: true }, { actor_id: 'b3', enabled: false }]
+  expect(ownBotMentions(actors, bots)).toEqual([{ id: 'b1', name: 'claude-opus', login: 'claude-opus' }])
 })

@@ -2,6 +2,7 @@ package mutate
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -252,6 +253,9 @@ func (m *mutation) notifyMentions(issueID, oldBody, newBody string) error {
 		return fmt.Errorf("read comment project: %w", err)
 	}
 	for _, login := range added {
+		if err := m.startMentionedBot(issueID, login); err != nil {
+			return err
+		}
 		var account string
 		err := m.tx.QueryRowContext(m.ctx, `SELECT a.id FROM project_members pm
 			JOIN actors a ON a.id = pm.actor_id JOIN accounts acc ON acc.actor_id = a.id
@@ -268,6 +272,50 @@ func (m *mutation) notifyMentions(issueID, oldBody, newBody string) error {
 		}
 	}
 	return nil
+}
+
+// startMentionedBot starts a run when a person mentions one of their own bots
+// by name on an issue that is waiting (SPEC §8.2 rule 6, §13.5): the issue goes
+// to that bot as todo and the comment is part of the brief it reads. Anyone
+// else's bot, a disabled bot, a bot's own comment and an issue already worked on
+// are a plain mention. Whatever keeps the start from happening leaves the
+// comment as it is, so the assignment runs inside a savepoint.
+func (m *mutation) startMentionedBot(issueID, name string) error {
+	if !m.person() {
+		return nil
+	}
+	var bot string
+	err := m.tx.QueryRowContext(m.ctx, `SELECT a.id FROM actors a JOIN bots b ON b.actor_id = a.id, issues i
+		WHERE i.id = ? AND a.kind = 'bot' AND a.owner_id = ? AND a.name = ? AND a.deleted_at IS NULL
+		AND b.deleted_at IS NULL AND b.enabled AND i.status IN ('backlog', 'todo')
+		AND NOT EXISTS (SELECT 1 FROM runs WHERE issue_id = i.id AND `+openRun+`)`, issueID, m.account, name).Scan(&bot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find mentioned bot: %w", err)
+	}
+	patch := object{"assignee_id": mustJSON(bot), "status": mustJSON("todo")}
+	if _, err := m.tx.ExecContext(m.ctx, `SAVEPOINT mention_start`); err != nil {
+		return fmt.Errorf("start mention savepoint: %w", err)
+	}
+	if err := m.patch("issue", "issues", issueID, patch); err != nil {
+		if !IsRejected(err) {
+			return err
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `ROLLBACK TO mention_start`); err != nil {
+			return fmt.Errorf("undo mention start: %w", err)
+		}
+	}
+	if _, err := m.tx.ExecContext(m.ctx, `RELEASE mention_start`); err != nil {
+		return fmt.Errorf("end mention savepoint: %w", err)
+	}
+	return nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
 }
 
 // extractMentions returns unique @login handles outside code spans and fenced
