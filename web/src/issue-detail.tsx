@@ -26,8 +26,7 @@ import { issueNumber, issueRef, uuid7, type Comment, type Issue, type Project, t
 import { insertAt } from './attachments'
 import { clearIfSent, useSaving } from './draft'
 import { buildTimeline, describeActivity, stamp } from './timeline'
-import { nameTitleRow } from './transitions'
-import { goBack } from './nav-back'
+import { markAppBack, nameTitleRow } from './transitions'
 
 function Title({ issue }: { issue: Issue }) {
   const [draft, setDraft] = useState<string>()
@@ -438,7 +437,9 @@ function Detail({ issue, urlRef, onRemoved }: { issue: Issue; urlRef: string; on
   useLayoutEffect(() => nameTitleRow(issue.id), [issue.id])
 
   function back() {
-    goBack(router, project ? '/projects/$projectId' : '/issues', project ? { projectId: project.id } : undefined)
+    markAppBack()
+    if (router.history.canGoBack()) router.history.back()
+    else void navigate(project ? { to: '/projects/$projectId', params: { projectId: project.id } } : { to: '/issues' })
   }
   async function remove() {
     // Close the sheet first: replacing the route while its history entry is open would leave that entry behind.
