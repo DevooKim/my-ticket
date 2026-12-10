@@ -12,7 +12,7 @@ import { registerServiceWorker } from './pwa'
 import { routeTree } from './router'
 import { viewTransition } from './transitions'
 
-const router = createRouter({ routeTree, defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
+const router = createRouter({ routeTree, scrollRestoration: true, defaultViewTransition: viewTransition(), defaultNotFoundComponent: Inbox })
 
 declare module '@tanstack/react-router' {
   interface Register {

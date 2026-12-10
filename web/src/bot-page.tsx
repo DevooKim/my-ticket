@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
+import { goBack } from './nav-back'
 import { Menu } from '@base-ui/react/menu'
 import { ChevronLeft, Copy, Ellipsis } from 'lucide-react'
 import { byRegistration, runnersFor } from './bot-runners'
@@ -97,10 +98,11 @@ function BotFields({ values, ades, set, nameRef, focus, runners, locked }: {
 
 function Nav({ list, children }: { list: BotList; children?: React.ReactNode }) {
   const phone = usePhone()
+  const router = useRouter()
   const headerBack = list === '/bots' && phone
   if (headerBack && !children) return null
   return <nav className="detail-nav">
-    {!headerBack && <Link to={list} className="detail-back"><ChevronLeft />봇</Link>}
+    {!headerBack && <button type="button" className="detail-back" onClick={() => goBack(router, list)}><ChevronLeft />봇</button>}
     {children}
   </nav>
 }

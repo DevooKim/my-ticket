@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Outlet, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { Bot, ChevronLeft, CircleDot, Folder, Inbox, Plus, Search, Settings } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Mark } from './glyphs'
@@ -19,6 +19,8 @@ import { isWorkingRun } from './runs'
 import { useIssues, useRows, useStore } from './store/hooks'
 import { findIssue } from './store/model'
 import { announced, useServerVersionWatch } from './version'
+import { useEdgeBack } from './edge-back'
+import { goBack } from './nav-back'
 
 const CommandPalette = lazy(() => import('./command-palette').then(module => ({ default: module.CommandPalette })))
 const ShortcutHelp = lazy(() => import('./shortcut-help').then(module => ({ default: module.ShortcutHelp })))
@@ -43,6 +45,8 @@ export function App() {
   const working = useRows('runs').filter(run => isWorkingRun(run) && myBots.some(bot => bot.actor_id === run.bot_id)).length
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const router = useRouter()
+  const mainRef = useRef<HTMLElement>(null)
   useServerVersionWatch(online)
   const issues = useIssues()
   const projectTotals = useMemo(() => {
@@ -62,10 +66,22 @@ export function App() {
     : issueRef !== undefined ? '이슈' : tabs.find(tab => pathname === tab.to || pathname.startsWith(`${tab.to}/`))?.label ?? '확인함'
   const target = () => { const id = selectedId() ?? openIssue?.id; return issues.some(issue => issue.id === id) ? id : undefined }
   const openPalette = (mode: PaletteMode | undefined) => setPalette(mode && { mode, target: target() })
+  useEdgeBack(pathname, mainRef, () => {
+    if (projectForm && projectId) return goBack(router, '/projects/$projectId', { projectId })
+    if (projectId) return goBack(router, '/projects')
+    if (botForm) return goBack(router, '/bots')
+    if (pathname.startsWith('/settings/projects/')) return goBack(router, '/settings/projects')
+    if (pathname.startsWith('/settings/bots/')) return goBack(router, '/settings/bots')
+    if (pathname.startsWith('/settings/account/')) return goBack(router, '/settings/account')
+    if (pathname.startsWith('/settings/')) return goBack(router, '/settings')
+    if (pathname === '/settings' || pathname === '/search') return goBack(router, '/')
+    if (issueRef !== undefined) return goBack(router, project ? '/projects/$projectId' : '/issues', project ? { projectId: project.id } : undefined)
+    goBack(router, '/')
+  })
   useEffect(() => {
-    // Fetch the palette after first paint so the first Cmd+K opens without a wait.
+    // Fetch the palette and issue detail after first paint so navigation and Cmd+K open without a wait.
     if (!ready) return
-    const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help') }, 1500)
+    const timer = setTimeout(() => { void import('./command-palette'); void import('./shortcut-help'); void import('./issue-detail') }, 1500)
     return () => clearTimeout(timer)
   }, [ready])
   useEffect(() => {
@@ -118,10 +134,10 @@ export function App() {
         <nav className="side-links" aria-label="설정"><Link to="/settings"><Settings />설정</Link></nav>
       </div>
     </aside>
-    <main className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || projectForm || botForm || undefined}>
+    <main ref={mainRef} className={`app-main ${pathname === '/issues' ? 'all-issues' : ''}`} data-settings={pathname.startsWith('/settings') || projectForm || botForm || undefined}>
       <header className="app-header">
-        {projectForm && <Button render={<Link to="/projects/$projectId" params={{ projectId }} />} nativeButton={false} size="icon-lg" variant="ghost" className="md:hidden" aria-label="프로젝트"><ChevronLeft /></Button>}
-        {botForm && <Button render={<Link to="/bots" />} nativeButton={false} size="icon-lg" variant="ghost" className="md:hidden" aria-label="봇"><ChevronLeft /></Button>}
+        {projectForm && projectId && <Button type="button" size="icon-lg" variant="ghost" className="md:hidden" aria-label="프로젝트" onClick={() => goBack(router, '/projects/$projectId', { projectId })}><ChevronLeft /></Button>}
+        {botForm && <Button type="button" size="icon-lg" variant="ghost" className="md:hidden" aria-label="봇" onClick={() => goBack(router, '/bots')}><ChevronLeft /></Button>}
         <h1>{project ? <><ProjectName project={project} /><span className="issue-key">{project.key}</span></>
           : pathname === '/issues' ? <><span className="hidden md:inline">내 이슈</span><span className="md:hidden">이슈</span></>
           : pathname.startsWith('/settings/') ? <><span className="hidden md:inline">설정</span><span className="truncate md:hidden">{settingsTitle(pathname, projects)}</span></> : projectForm ? '프로젝트 설정' : newBot ? '새 봇' : title}

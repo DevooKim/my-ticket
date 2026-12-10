@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Link, Outlet, useLocation, useRouter } from '@tanstack/react-router'
+import { goBack } from './nav-back'
 import { Bell, Bot, Check, ChevronLeft, ChevronRight, Folder, KeyRound, Monitor, User } from 'lucide-react'
 import { useMe } from './account'
 import { Markdown } from './markdown'
@@ -79,10 +80,11 @@ export function SettingsLayout() {
 }
 
 function BackLink({ pathname }: { pathname: string }) {
+  const router = useRouter()
   const project = pathname.startsWith('/settings/projects/')
   const notes = pathname.replace(/\/+$/, '') === changelogPath
   const to = project ? '/settings/projects' : notes ? '/settings/account' : '/settings'
-  return <Link to={to} className="settings-back"><ChevronLeft />{project ? '프로젝트' : notes ? '계정' : '설정'}</Link>
+  return <button type="button" className="settings-back" onClick={() => goBack(router, to)}><ChevronLeft />{project ? '프로젝트' : notes ? '계정' : '설정'}</button>
 }
 
 function SettingsNav() {
