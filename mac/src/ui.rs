@@ -1340,6 +1340,10 @@ impl Root {
                 // Terminal keys need the person's web session (SPEC §8.5); the app has a token.
                 let screen = item.terminal_screen();
                 let command = item.run.as_ref().and_then(view::attach_command);
+                let place = item
+                    .run
+                    .as_ref()
+                    .and_then(|run| view::attach_place(&self.model.read(cx).rows, run));
                 let copied = self.copied.clone();
                 actions
                     .child(
@@ -1353,10 +1357,12 @@ impl Root {
                                     .child("터미널에서 확인 필요"),
                             )
                             .when_some(command, |d, command| {
-                                let label = if copied.as_deref() == Some(command.as_str()) {
-                                    "복사됨"
-                                } else {
-                                    "터미널 명령 복사"
+                                let label = match place {
+                                    _ if copied.as_deref() != Some(command.as_str()) => {
+                                        "터미널 명령 복사".to_string()
+                                    }
+                                    Some(place) => format!("복사됨 · {place}에서 실행"),
+                                    None => "복사됨".to_string(),
                                 };
                                 d.child(button("copy-attach", label, Tone::Outline).on_click(
                                     cx.listener(move |this, _, _, cx| {

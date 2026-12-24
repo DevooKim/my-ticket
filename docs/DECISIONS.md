@@ -104,7 +104,7 @@ cd mac && MT_SERVER=http://127.0.0.1:18031 MT_PASSWORD=<비밀번호> cargo run
 | 알림 | `mac-notification-sys`(NSUserNotification)로 보낸다. 실행 중인 번들의 ID가 `local.my-ticket.mac`일 때만 보낸다. 누르면 그 이슈가 열린다. 글은 웹 푸시와 같다(제목줄 "리뷰 요청 · LIB-22", 본문 이슈 제목과 한 줄 요약). `push_*` 설정을 따른다 | MY-31이 권한 접수까지 확인한 크레이트다. UNUserNotificationCenter는 objc 델리게이트를 직접 써야 해서 이번에는 미뤘다. 앱을 켜기 전부터 열려 있던 항목은 알리지 않는다 |
 | 번들 | `make mac-app` → `bin/my-ticket.app`. `LSUIElement`(Dock 아이콘 없음), 번들 ID `local.my-ticket.mac`, 안에 `mt`, ad hoc 서명 | 메뉴 막대 상주 앱. 개인 정보가 없는 ID를 골랐다 |
 | 토큰 | 키체인 일반 암호, 서비스 `my-ticket`, 계정은 서버 주소. 서버 주소는 기기 DB의 `meta`. `MT_TOKEN`이 있으면 키체인을 읽지도 않는다 | SPEC §13. MY-31은 SQLite에 두었다 |
-| 러너 내장 | `mt runner start`를 자식으로 띄운다. `mt`는 `MT_BIN`, 앱 옆(번들 안), PATH 순으로 찾고 `/usr/bin` 등 시스템 폴더는 건너뛴다(macOS에 테이프 도구 `/usr/bin/mt`가 있다). 설정·상태 폴더를 `MT_CONFIG_DIR`/`MT_STATE_DIR`로 넘기고 `XDG_*`는 뺀다(`mt runner install`과 같다). 번들로 띄우면 로그인 셸에서 PATH를 한 번 읽는다(5초 제한). 죽으면 1초부터 두 배씩 최대 60초 뒤 다시 띄운다. 끌 때 SIGTERM, 5초 뒤 SIGKILL. 앱이 죽어 남은 러너는 다음 실행 때 pid 파일로 찾아 끝낸다 | 터미널은 Herdr에 남으므로 러너만 다시 붙으면 된다 |
+| 러너 내장 | `mt runner start`를 자식으로 띄운다. `mt`는 `MT_BIN`, 앱 옆(번들 안), PATH 순으로 찾고 `/usr/bin` 등 시스템 폴더는 건너뛴다(macOS에 테이프 도구 `/usr/bin/mt`가 있다). 설정·상태 폴더를 `MT_CONFIG_DIR`/`MT_STATE_DIR`로 넘기고 `XDG_*`는 뺀다(`mt runner install`과 같다). 번들로 띄우면 로그인 셸에서 PATH를 한 번 읽는다(5초 제한). 죽으면 1초부터 두 배씩 최대 60초 뒤 다시 띄운다. 끌 때 SIGTERM, 5초 뒤 SIGKILL. 앱이 죽어 남은 러너는 다음 실행 때 pid 파일로 찾아 끝낸다 | 터미널은 실행 도구에 남으므로 러너만 다시 붙으면 된다 |
 | launchd와 함께 돌지 않기 | `launchctl print gui/<uid>/my-ticket.runner`가 성공하면(항목이 올라와 있으면) 앱은 러너를 띄우지 않고, 사이드바에 끄는 명령을 보인다. 10초마다 다시 보고, 앱의 러너가 도는 중에 항목이 생기면 앱의 러너를 끝낸다 | 같은 러너 토큰으로 둘이 붙으면 실행을 두 번 받는다 |
 | 글꼴 | 시스템 글꼴(한글은 Apple SD Gothic Neo), 고정폭은 Menlo | Geist와 SUIT는 웹에 woff2로만 있다. 번들에 넣는 일은 미뤘다 |
 | 색 | §10.5의 oklch를 sRGB로 바꿔 상수로 두었다(변환식 테스트 포함). 프로젝트 색 문자열(`oklch(…)`)도 같은 식으로 바꾼다. 유리 효과는 없다 | GPUI에 뒤를 흐리게 하는 판이 없다 |
@@ -128,3 +128,14 @@ cd mac && MT_SERVER=http://127.0.0.1:18031 MT_PASSWORD=<비밀번호> cargo run
 - MY-110: 봇의 `run_mode`는 ADE별로 정해진 이름(`internal/ade`의 `Modes`) 중 하나이거나 빈 값(기본)이다. 서버는 그 ADE가 내는 이름만 받고, 이름을 플래그로 바꾸는 것은 `ade.Command`뿐이라 직접 쓴 옵션은 명령줄에 닿지 않는다. 지금 목록: claude `bypass`(`--dangerously-skip-permissions`), agy `bypass`(`--dangerously-skip-permissions`), codex `yolo`(`--dangerously-bypass-approvals-and-sandbox`). pi는 그런 플래그를 확인하지 못해 기본 하나뿐이다. ADE를 바꾸면서 모드를 안 주면 모드를 비운다. 실행 시작 때 봇의 현재 모드를 읽는다(실행에 복사하지 않는다).
 - MY-112: 사람이 쓴 댓글(새 댓글이나 고친 댓글에 새로 생긴 멘션)의 `@이름`이 그 사람 자신의, 켜진 봇의 이름이고 이슈가 백로그나 할 일이며 열린 실행이 없을 때만, 이슈를 그 봇에게 할 일로 맡긴다(`issue.update`와 같은 검사와 `run_by`). 거절되면 맡기기만 되돌리고 댓글은 남는다. 봇이 쓴 댓글, 다른 사람의 봇, 꺼진 봇은 시작하지 않는다(§13.5). 봇 이름은 로그인 문법(`^[a-z0-9-]{2,31}$`)에 맞아야 멘션할 수 있다. 진행 중인 실행에 댓글로 말을 거는 것은 하지 않았다.
 
+## 실행 도구를 Herdr에서 Tern으로
+
+- 기본 도구는 `tern`이다. Herdr 어댑터는 지우지 않았다(SPEC §2.3 "하나로 고정하지 않는다"). `tool = "herdr"`로 등록한 러너는 바꿀 때까지 그대로 `hc`를 부른다. `mt`를 올리는 것만으로 도구가 바뀌지 않는다.
+- Tern에는 레이블이 없어 이슈, 실행, 러너 id를 명령줄에 넣는다. 세션 이름은 사람이 바꿀 수 있어 찾는 데 쓰지 않는다. 다음 시도에 넘긴 터미널만 세션 이름 끝에 표시한다(명령줄은 바꿀 수 없다).
+- ADE를 늘 `/bin/sh -c`로 감싼다. daemon이 죽었다 살아날 때 Tern은 맨 `claude "…"`를 첫 메시지부터 다시 돌린다. 셸 명령으로 띄운 페인은 빈 셸로만 돌아온다.
+- 취소는 키가 아니라 신호로 한다. Ctrl-C나 Esc도 떠 있는 질문에 답하게 될 수 있다.
+- 이미 Tern으로 도는 실행의 주소는 숫자다. Herdr의 주소(`t98`)를 받으면 사라진 터미널로 다룬다. 그래서 도구는 열린 실행이 없을 때만 바꾼다.
+- 세션 분리는 daemon을 따로 두는 방식이다. Tern에는 세션을 목록에서 숨기는 옵션이 없고, 열려 있지 않은 창 이름(`--window`)은 거절한다. 기본은 분리하지 않는다(사용자의 결정).
+- Codex의 "Hooks need review"는 건너뛰지 않는다. hook을 믿을지는 사람이 정하고, `--dangerously-bypass-hook-trust`는 저장소의 hook까지 검토 없이 돌린다. 한 번 검토하면 다시 묻지 않는다.
+- Linux에서 daemon을 `systemd-run --user --scope`로 감싸는 것은 꼭 필요하다. 감싸지 않으면 러너 유닛이 끝날 때 daemon과 그 안의 모든 세션이 같이 끝나는 것을 확인했다(systemd 259).
+- 웹의 번호 단추는 러너가 보낸 화면 끝에서 읽는다(`web/src/terminal.ts`). 서버와 러너의 약속은 그대로다. 메뉴로 읽지 못하면 단추가 없을 뿐이고, 화살표·Enter·Esc와 입력 칸은 늘 있다. 번호만 보내면 바로 골라지는 것은 Claude Code의 권한 질문과 Codex의 hook 확인에서 봤다. Claude Code와 Antigravity의 폴더 신뢰 창처럼 번호가 없는 메뉴는 전처럼 화살표와 Enter로 답한다.

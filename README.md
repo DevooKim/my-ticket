@@ -48,6 +48,10 @@ mt skill           # 설명서 출력. 에이전트가 읽는다. mt를 올려�
 
 봇이 일하는 기기에서 `mt runner register --url … --token …`(또는 `mt login` 뒤 `mt runner register`)로 등록하고 `mt runner start`로 띄운다. `mt runner install`은 macOS에서 launchd 항목을, Linux에서 systemd 사용자 유닛을 만든다.
 
+봇의 에이전트는 Tern 세션에서 돈다(`tool = "tern"`, SPEC §8.5). Tern 창이 없어도 되지만 `tern`이 PATH에 있어야 한다. 전에 Herdr로 등록한 러너는 로그인 셸에서 `mt runner install --tool tern`으로 바꾼다. 러너와 봇은 그대로이고, 도는 실행이 있으면 끝난 뒤에 바꾼다.
+
+봇의 세션은 쓰던 Tern의 목록에 함께 나온다. 목록에서 빼려면 `mt runner install --sessions separate`로 봇 전용 Tern을 따로 쓴다. 터미널은 웹에서 복사한 `mt open 번호`로 연다. 되돌리기는 `--sessions shared`다.
+
 **워크스페이스별 러너.** 업무용과 개인용처럼 봇이 쓰는 계정까지 나누려면 한 기기에 워크스페이스마다 러너를 하나씩 둔다. `mt runner register|start|status|install --workspace work`는 따로 된 파일을 쓰고, `register --workspace work`는 mt 워크스페이스 `work`의 로그인으로 러너 토큰을 만든다. 워크스페이스를 주지 않으면 예전과 같은 이름을 쓴다(`--workspace default`도 같다).
 
 | | 워크스페이스 없음 | `--workspace work` |
@@ -79,11 +83,11 @@ GH_CONFIG_DIR = "~/.config/gh-work"
 ```
 
 - 맨 앞 `~`는 홈으로 푼다. 빈 값(`""`)은 러너가 물려받은 그 변수를 지운다.
-- 키는 영문 대문자, 숫자, `_`만 쓴다. `PATH`, `HOME`, `MT_*`, `HC_*`는 러너가 쓰는 값이라 받지 않는다.
-- 값은 서버로 보내지 않고 러너 로그에도 남기지 않는다. 다만 에이전트를 띄우는 명령줄(`ps`, `hc get`)에는 보인다. **토큰 같은 비밀 값은 넣지 않는다.**
+- 키는 영문 대문자, 숫자, `_`만 쓴다. `PATH`, `HOME`, `MT_*`, `TERN_*`, `HC_*`는 러너와 실행 도구가 쓰는 값이라 받지 않는다.
+- 값은 서버로 보내지 않고 러너 로그에도 남기지 않는다. 다만 에이전트를 띄우는 명령줄(`ps`, `tern inspect`)에는 보인다. **토큰 같은 비밀 값은 넣지 않는다.**
 - 각 계정은 그 폴더로 미리 로그인해 둔다(예: `CLAUDE_CONFIG_DIR=~/.claude-work claude`, `GH_CONFIG_DIR=~/.config/gh-work gh auth login`).
 
-한 기기의 러너들은 같은 Herdr 코어를 쓴다. 터미널에 `runner=<러너 id>` 레이블이 붙어 한 러너의 정리가 다른 러너의 터미널을 지우지 않고, 워크스페이스 러너의 터미널 이름에는 워크스페이스가 들어간다(`mt-work-lib-22`). 서버가 다른 두 워크스페이스가 같은 저장소를 쓰다가 `mt/<이슈 번호>` 브랜치가 겹치면 나중 실행은 남의 브랜치를 쓰지 않고 실패로 올라온다. 같은 서버의 이슈를 다른 러너가 이어받을 때는 그 브랜치를 이어 쓴다.
+한 기기의 러너들은 같은 Tern을 쓴다. 터미널마다 띄운 러너의 id가 적혀 있어 한 러너의 정리가 다른 러너의 터미널을 지우지 않는다. 서버가 다른 두 워크스페이스가 같은 저장소를 쓰다가 `mt/<이슈 번호>` 브랜치가 겹치면 나중 실행은 남의 브랜치를 쓰지 않고 실패로 올라온다. 같은 서버의 이슈를 다른 러너가 이어받을 때는 그 브랜치를 이어 쓴다.
 
 ## MCP
 
@@ -107,7 +111,7 @@ open bin/my-ticket.app
 - 첫 실행: 서버 주소(`https://…`)와 API 토큰을 넣는다. 토큰은 웹의 설정 > API 토큰에서 사람 계정으로 만든다. 토큰은 macOS 키체인(서비스 `my-ticket`)에, 서버 주소와 동기화한 데이터는 `~/Library/Application Support/my-ticket-mac/`에 둔다.
 - 워크스페이스: 사이드바 맨 아래의 워크스페이스 전환에서 "워크스페이스 추가"로 다른 서버나 같은 서버의 다른 계정에 로그인한다. 모든 워크스페이스가 동기화되어 메뉴 막대 숫자는 합이고 알림에는 워크스페이스 이름이 붙는다. 이름과 색은 목록 줄 끝의 ⋯ 에서 바꾸고, 로그아웃은 지금 워크스페이스 하나만 한다. 빠른 등록 창에서는 ⌘1–⌘9로 워크스페이스를 고른다. 전에 쓰던 로그인은 그대로 첫 워크스페이스가 된다.
 - 전역 단축키 ⌃⌥⌘J로 어디서든 빠른 등록 창이 열린다. 제목을 쓰고 Enter로 등록, Esc로 닫는다. 앱 안에서는 ⌘N.
-- 러너: 앱은 `mt runner register`로 등록된 러너 설정을 모두 띄운다(`~/.config/my-ticket/runner.toml`과 워크스페이스 러너 `runners/NAME.toml`). 러너마다 죽으면 다시 띄우고, 앱을 끄면 끝낸다. 터미널은 실행 도구(Herdr)에 남는다. `mt runner install`로 만든 launchd 항목(`my-ticket.runner`, 워크스페이스 러너는 `my-ticket.runner.NAME`)이 켜져 있으면 앱은 그 러너를 띄우지 않는다. 앱으로 옮기려면 `launchctl bootout gui/$(id -u)/<항목>`으로 끄고, 되돌리려면 `mt runner install`(`--workspace NAME`)을 다시 실행한다. 러너 출력은 앱 데이터 폴더의 `runner.log`(워크스페이스 러너는 `runner-NAME.log`)에 쌓인다.
+- 러너: 앱은 `mt runner register`로 등록된 러너 설정을 모두 띄운다(`~/.config/my-ticket/runner.toml`과 워크스페이스 러너 `runners/NAME.toml`). 러너마다 죽으면 다시 띄우고, 앱을 끄면 끝낸다. 터미널은 실행 도구(Tern)에 남는다. `mt runner install`로 만든 launchd 항목(`my-ticket.runner`, 워크스페이스 러너는 `my-ticket.runner.NAME`)이 켜져 있으면 앱은 그 러너를 띄우지 않는다. 앱으로 옮기려면 `launchctl bootout gui/$(id -u)/<항목>`으로 끄고, 되돌리려면 `mt runner install`(`--workspace NAME`)을 다시 실행한다. 러너 출력은 앱 데이터 폴더의 `runner.log`(워크스페이스 러너는 `runner-NAME.log`)에 쌓인다.
 - 시스템 알림은 `.app`(번들 ID `local.my-ticket.mac`)으로 띄웠을 때만 보낸다. 처음 한 번 macOS가 알림 허용을 묻는다.
 - 검사: `make mac-check`(포맷, clippy, 단위 테스트). 서버와 함께 돌리는 시험은 `make build` 뒤 `python3 mac/scripts/server_test.py`(동기화)와 `(cd mac && cargo build) && python3 mac/scripts/app_e2e.py`(앱, 러너, 빠른 등록). 둘 다 `127.0.0.1:18048`과 `127.0.0.1:18049`(`MT_TEST_ADDR`, `MT_TEST_ADDR2`)에 임시 서버를 띄우고, 러너는 임시 폴더와 `tool = "fake"`로 돌리며, 키체인과 알림은 쓰지 않는다.
 - 시험용 환경 변수: `MT_MAC_DIR`(데이터 폴더), `MT_SERVER`와 `MT_TOKEN`(키체인 대신), `MT_SECRETS=memory`, `MT_BIN`(mt 경로), `MT_NO_RUNNER`, `MT_LAUNCHD_LABEL`, `MT_NO_NOTIFY`, 그리고 화면 없이 확인하는 `MT_DEBUG_DRAW`, `MT_DEBUG_QUICK`, `MT_DEBUG_SIGN_IN`, `MT_DEBUG_STEPS`, `MT_DEBUG_QUIT_FILE`, `MT_DEBUG_EXIT_SECS`(설명은 `mac/src/main.rs`).

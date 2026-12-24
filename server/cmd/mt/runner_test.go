@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"my-ticket/server/internal/adapter/tern"
 	"my-ticket/server/internal/runner"
 )
 
@@ -35,6 +38,7 @@ func runnerCLI(t *testing.T, server *httptest.Server) (*cli, *bytes.Buffer) {
 		launchctl:  func(context.Context, ...string) error { return nil },
 		systemctl:  func(context.Context, ...string) error { return nil },
 		executable: func() (string, error) { return "/fake/bin/mt", nil },
+		lookPath:   func(program string) (string, error) { return "/fake/bin/" + program, nil },
 	}, &out
 }
 
@@ -91,7 +95,7 @@ func TestRunnerRegister(t *testing.T) {
 	if err := c.run(ctx, []string{"runner", "register", "--name", "mac"}); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := runner.LoadConfig(c.runnerPath); err != nil || cfg.Token != "minted-token" || cfg.Tool != "herdr" {
+	if cfg, err := runner.LoadConfig(c.runnerPath); err != nil || cfg.Token != "minted-token" || cfg.Tool != "tern" {
 		t.Fatalf("minted config: %+v %v", cfg, err)
 	}
 	if err := c.run(ctx, []string{"runner", "register", "--token", "wrong"}); err == nil {
@@ -200,6 +204,77 @@ func TestRunnerInstallWritesSystemdUnitOnLinux(t *testing.T) {
 	}
 }
 
+func TestRunnerInstallChangesTheTool(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	const before = "url = \"https://fake.example\"\ntoken = \"t\"\n# why: old machine\ntool = \"herdr\"\nades = [\"pi\"]\n\n[env]\nCODEX_HOME = \"~/.codex-work\"\n"
+	after := strings.Replace(before, "herdr", "tern", 1)
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			c, out := runnerCLI(t, server)
+			c.goos = goos
+			var calls []string
+			record := func(_ context.Context, args ...string) error { calls = append(calls, args[0]); return nil }
+			c.launchctl, c.systemctl = record, record
+			install := func(tool, saved string, want ...string) {
+				t.Helper()
+				calls = nil
+				if err := c.run(context.Background(), []string{"runner", "install", "--tool", tool}); err != nil {
+					t.Fatal(err)
+				}
+				if data, _ := os.ReadFile(c.runnerPath); string(data) != saved {
+					t.Fatalf("runner.toml:\n%s", data)
+				}
+				if !slices.Equal(calls, want) {
+					t.Fatalf("calls %v, want %v", calls, want)
+				}
+			}
+			refuse := func(tool, reason string) {
+				t.Helper()
+				calls = nil
+				if err := c.run(context.Background(), []string{"runner", "install", "--tool", tool}); err == nil || !strings.Contains(err.Error(), reason) {
+					t.Fatalf("install --tool %s: %v", tool, err)
+				}
+				if data, _ := os.ReadFile(c.runnerPath); string(data) != before || len(calls) != 0 {
+					t.Fatalf("refused but changed: %v\n%s", calls, data)
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(c.runnerPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(c.runnerPath, []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			refuse("paseo", "paseo")
+			found := c.lookPath
+			c.lookPath = func(program string) (string, error) { return "", &exec.Error{Name: program, Err: exec.ErrNotFound} }
+			refuse("tern", `"tern": executable file not found`)
+			refuse("herdr", `"hc": executable file not found`)
+			c.lookPath = found
+			state := runner.State{Dir: c.stateDir}
+			run := runner.RunFile{Run: "01938240-6c00-7000-8000-0000000000aa", Issue: "TEST-1", Terminal: "t98"}
+			if err := state.Save(run); err != nil {
+				t.Fatal(err)
+			}
+			refuse("tern", "TEST-1")
+			run.Ended = true
+			if err := state.Save(run); err != nil {
+				t.Fatal(err)
+			}
+			if goos == "linux" {
+				install("herdr", before, "daemon-reload", "enable")
+				install("tern", after, "daemon-reload", "enable", "restart")
+			} else {
+				install("herdr", before, "bootout", "bootstrap")
+				install("tern", after, "bootout", "bootstrap")
+			}
+			if !strings.Contains(out.String(), "tool: tern") {
+				t.Fatal(out.String())
+			}
+		})
+	}
+}
+
 func TestRunnerStatusAndStartErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"id":"r1","name":"mac","connected":true,"last_seen_at":"2026-01-01T00:00:00.000Z"}`)
@@ -275,5 +350,71 @@ func TestProjectRepoCommands(t *testing.T) {
 	}
 	if remove["name"] != "project.repo.remove" || remove["args"].(map[string]any)["id"] != "repo1" {
 		t.Fatalf("remove: %+v", remove)
+	}
+}
+
+func TestRunnerInstallKeepsSessionsApart(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	c, _ := runnerCLI(t, server)
+	c.stateDir, c.launchWait = "/tmp/mt-state-test", time.Millisecond
+	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(c.stateDir) })
+	if err := runner.SaveConfig(c.runnerPath, runner.Config{URL: server.URL, Token: "t", Tool: "tern", ADEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	// launchd refuses the new job while the old one is still ending.
+	refusals := 2
+	c.launchctl = func(_ context.Context, args ...string) error {
+		if args[0] == "bootstrap" && refusals > 0 {
+			refusals--
+			return errors.New("Bootstrap failed: 5")
+		}
+		return nil
+	}
+	home := func() string {
+		cfg, err := c.runnerConfig(c.runnerPaths(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tool, err := newAdapter(cfg, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tool.(*tern.Adapter).Home
+	}
+	install := func(args ...string) error {
+		return c.run(context.Background(), append([]string{"runner", "install"}, args...))
+	}
+	if home() != "" {
+		t.Fatal("sessions are apart without asking")
+	}
+	if err := install("--sessions", "separate"); err != nil || refusals != 0 || home() != c.stateDir+"/tern" {
+		t.Fatalf("separate: %v, %d refusals left, home %q", err, refusals, home())
+	}
+	// A plain install and a new registration keep the choice.
+	if err := install(); err != nil || home() == "" {
+		t.Fatalf("lost the choice: %v", err)
+	}
+	if err := install("--sessions", "hidden"); err == nil {
+		t.Fatal("unknown value accepted")
+	}
+	if err := install("--tool", "fake", "--sessions", "separate"); err == nil {
+		t.Fatal("--sessions accepted for another tool")
+	}
+	state := runner.State{Dir: c.stateDir}
+	if err := state.Save(runner.RunFile{Run: "0193a000-0000-7000-8000-000000000001", Issue: "MY-7", Terminal: "mt:3"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("--sessions", "shared"); err == nil || !strings.Contains(err.Error(), "MY-7") || home() == "" {
+		t.Fatalf("moved away from a live terminal: %v", err)
+	}
+	if err := state.Remove("0193a000-0000-7000-8000-000000000001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("--sessions", "shared"); err != nil || home() != "" {
+		t.Fatalf("shared again: %v", err)
 	}
 }

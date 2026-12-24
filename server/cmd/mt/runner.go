@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,14 +12,17 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 
 	"my-ticket/server/internal/adapter"
 	"my-ticket/server/internal/adapter/fake"
 	"my-ticket/server/internal/adapter/herdr"
+	"my-ticket/server/internal/adapter/tern"
 	"my-ticket/server/internal/runner"
 	"my-ticket/server/internal/trust"
 	"my-ticket/server/internal/version"
@@ -26,22 +30,44 @@ import (
 
 // newAdapter maps runner.toml's tool to its adapter; each tool adds a case.
 func newAdapter(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error) {
+	// Agents call mt from their terminal, whose PATH does not come from the runner.
+	tools := ""
+	if exe, err := os.Executable(); err == nil {
+		if exe, err := filepath.EvalSymlinks(exe); err == nil {
+			tools = filepath.Dir(exe)
+		}
+	}
 	switch cfg.Tool {
-	case "herdr":
-		tool := herdr.New(cfg.Commands, log)
-		tool.Env, tool.Runner, tool.Workspace = cfg.Env, cfg.ID, cfg.Workspace
-		// Agents call mt from their terminal, whose PATH comes from the hc core.
-		if exe, err := os.Executable(); err == nil {
-			if exe, err := filepath.EvalSymlinks(exe); err == nil {
-				tool.Tools = filepath.Dir(exe)
+	case "tern":
+		tool := tern.New(cfg.Commands, log)
+		tool.Env, tool.Runner, tool.Tools = cfg.Env, cfg.ID, tools
+		if cfg.Sessions == runner.Separate {
+			tool.Home = cfg.TernHome
+			if err := tern.CheckHome(tool.Home); err != nil {
+				return nil, err
 			}
 		}
+		return tool, nil
+	case "herdr":
+		tool := herdr.New(cfg.Commands, log)
+		tool.Env, tool.Runner, tool.Workspace, tool.Tools = cfg.Env, cfg.ID, cfg.Workspace, tools
 		return tool, nil
 	case "fake":
 		// In-memory terminals for checking the runner without an execution tool.
 		return fake.New(), nil
 	}
 	return nil, fmt.Errorf("no adapter for tool %q; set tool in runner.toml", cfg.Tool)
+}
+
+// programOf is the program a tool's adapter calls, or empty when it calls none.
+func programOf(tool string) string {
+	switch tool {
+	case "tern":
+		return "tern"
+	case "herdr":
+		return "hc"
+	}
+	return ""
 }
 
 func launchctl(ctx context.Context, args ...string) error { return runTool(ctx, "launchctl", args...) }
@@ -104,7 +130,7 @@ func (c *cli) runnerWorkspaces() []string {
 	return names
 }
 
-const runnerUsage = "usage: mt runner register|start|status|install [--workspace NAME]"
+const runnerUsage = "usage: mt runner register|start|status|install [--workspace NAME] [--tool NAME (register, install)] [--sessions shared|separate (install, Tern only)]"
 
 func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]string, jsonOut bool) error {
 	usage := errors.New(runnerUsage)
@@ -113,7 +139,7 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 	}
 	allowed := map[string][]string{
 		"register": {"url", "token", "name", "tool", "workspace"},
-		"start":    {"workspace"}, "status": {"workspace"}, "install": {"workspace"},
+		"start":    {"workspace"}, "status": {"workspace"}, "install": {"workspace", "tool", "sessions"},
 	}
 	keys, ok := allowed[p[1]]
 	if !ok {
@@ -145,7 +171,7 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 		}
 		return c.runnerStatus(ctx, paths, jsonOut, false)
 	default:
-		return c.runnerInstall(ctx, paths, jsonOut)
+		return c.runnerInstall(ctx, paths, opts, jsonOut)
 	}
 }
 
@@ -154,13 +180,13 @@ func (c *cli) runnerCommand(ctx context.Context, p []string, opts map[string]str
 func (c *cli) runnerRegister(ctx context.Context, paths runnerPaths, login string, opts map[string]string, jsonOut bool) error {
 	cfg := runner.Config{URL: strings.TrimRight(opts["url"], "/"), Token: opts["token"], Tool: opts["tool"]}
 	if previous, err := runner.LoadConfig(paths.config); err == nil {
-		cfg.ADEs, cfg.Commands, cfg.IdleAfter, cfg.Env = previous.ADEs, previous.Commands, previous.IdleAfter, previous.Env
+		cfg.ADEs, cfg.Commands, cfg.IdleAfter, cfg.Env, cfg.Sessions = previous.ADEs, previous.Commands, previous.IdleAfter, previous.Env, previous.Sessions
 		if cfg.Tool == "" {
 			cfg.Tool = previous.Tool
 		}
 	}
 	if cfg.Tool == "" {
-		cfg.Tool = "herdr"
+		cfg.Tool = runner.DefaultTool
 	}
 	if cfg.Token == "" {
 		// Without a token, mint one with the `mt login` credentials.
@@ -254,7 +280,7 @@ func (c *cli) runnerConfig(paths runnerPaths) (runner.Config, error) {
 	if cfg.ADEs == nil {
 		cfg.ADEs = runner.DetectADEs(cfg.Commands)
 	}
-	cfg.Workspace, cfg.Env = paths.workspace, cfg.Env.Expand(c.homeDir())
+	cfg.Workspace, cfg.Env, cfg.TernHome = paths.workspace, cfg.Env.Expand(c.homeDir()), c.ternHome()
 	return cfg, nil
 }
 
@@ -326,6 +352,9 @@ func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many
 		"name": cfg.Name, "id": cfg.ID, "url": cfg.URL, "tool": cfg.Tool, "ades": cfg.ADEs, "state": paths.state,
 		"workspace": workspaceName(paths.workspace), "config": paths.config, "env": env,
 	}
+	if cfg.Tool == "tern" {
+		status["sessions"] = cmp.Or(cfg.Sessions, runner.Shared)
+	}
 	if many {
 		workspaces := []string{}
 		for _, name := range c.runnerWorkspaces() {
@@ -360,6 +389,9 @@ func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many
 		fmt.Fprintf(c.out, "Workspace: %s\n", workspaceName(paths.workspace))
 	}
 	fmt.Fprintf(c.out, "Runner: %s\nServer: %s\nTool: %s\nADEs: %s\nState: %s\n", cfg.Name, cfg.URL, cfg.Tool, strings.Join(cfg.ADEs, ", "), paths.state)
+	if cfg.Tool == "tern" {
+		fmt.Fprintf(c.out, "Sessions: %s\n", status["sessions"])
+	}
 	if len(env) > 0 {
 		fmt.Fprintf(c.out, "Env: %s\n", strings.Join(env, ", "))
 	}
@@ -383,7 +415,59 @@ func (c *cli) runnerStatus(ctx context.Context, paths runnerPaths, jsonOut, many
 	return nil
 }
 
-func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool) error {
+// ternHome is the Tern of runners that keep their sessions apart. The runners
+// of one machine share it, so one window shows them all.
+func (c *cli) ternHome() string { return filepath.Join(c.stateDir, "tern") }
+
+// openTerminal is `mt open ID`: the command the web gives for a terminal in
+// that Tern, whose number says nothing to the person's own.
+func (c *cli) openTerminal(ctx context.Context, p []string, opts map[string]string) error {
+	if len(p) != 2 || len(opts) > 0 {
+		return errors.New("사용법: mt open 터미널번호")
+	}
+	pane, err := strconv.ParseInt(p[1], 10, 64)
+	if err != nil {
+		return errors.New("사용법: mt open 터미널번호")
+	}
+	tool := tern.New(nil, slog.New(slog.NewTextHandler(c.errout, nil)))
+	tool.Home = c.ternHome()
+	if err := tool.Open(ctx, pane); err != nil {
+		return fmt.Errorf("이 기기의 봇 전용 Tern에서 터미널 %d을 열지 못함: %w", pane, err)
+	}
+	return nil
+}
+
+// settle changes what decides where a registered runner's terminals are. The
+// runner stays the same one on the server, and its bots stay with it.
+func (c *cli) settle(paths runnerPaths, was runner.Config, tool, sessions string) error {
+	files, err := runner.State{Dir: paths.state}.List()
+	if err != nil {
+		return err
+	}
+	var open []string
+	for _, f := range files {
+		if f.Terminal != "" && !f.Ended {
+			open = append(open, f.Issue)
+		}
+	}
+	if len(open) > 0 {
+		// The other tool, or the other Tern, cannot find these terminals, so their runs would fail.
+		return fmt.Errorf("runs still have a terminal in %s: %s; change this once they end or are canceled", was.Tool, strings.Join(open, ", "))
+	}
+	if tool != was.Tool {
+		if err := runner.Set(paths.config, "tool", tool); err != nil {
+			return err
+		}
+	}
+	if sessions != was.Sessions {
+		return runner.Set(paths.config, "sessions", sessions)
+	}
+	return nil
+}
+
+// runnerInstall registers the runner to start by itself, first with the tool
+// and the place for its sessions that are given.
+func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, opts map[string]string, jsonOut bool) error {
 	if c.goos != "darwin" && c.goos != "linux" {
 		return fmt.Errorf("mt runner install supports macOS and Linux, not %s", c.goos)
 	}
@@ -391,9 +475,32 @@ func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool
 	if err != nil {
 		return err
 	}
+	was := cfg
+	cfg.Tool = cmp.Or(opts["tool"], cfg.Tool)
+	if sessions, ok := opts["sessions"]; ok {
+		if sessions != runner.Shared && sessions != runner.Separate {
+			return fmt.Errorf("--sessions must be %s or %s", runner.Shared, runner.Separate)
+		}
+		if cfg.Tool != "tern" {
+			return fmt.Errorf("--sessions is for tern; this runner uses %s", cfg.Tool)
+		}
+		cfg.Sessions = sessions
+	}
 	// launchd and systemd would restart a runner that exits at once, forever.
 	if _, err := c.newAdapter(cfg, slog.Default()); err != nil {
 		return err
+	}
+	// The job keeps this shell's PATH, and one without a login often lacks ~/.local/bin: every run would fail then.
+	if name := programOf(cfg.Tool); name != "" {
+		if _, err := c.lookPath(name); err != nil {
+			return fmt.Errorf("the runner would keep this shell's PATH, which lacks %s; run this from a login shell: %w", name, err)
+		}
+	}
+	changed := cfg.Tool != was.Tool || cfg.Sessions != was.Sessions
+	if changed {
+		if err := c.settle(paths, was, cfg.Tool, cfg.Sessions); err != nil {
+			return err
+		}
 	}
 	program, err := c.executable()
 	if err != nil {
@@ -405,7 +512,7 @@ func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool
 	if err := os.MkdirAll(paths.state, 0o700); err != nil {
 		return fmt.Errorf("create state folder: %w", err)
 	}
-	// The folders travel under mt's own names. XDG_* is not forwarded because hc reads it too and would find another Herdr core.
+	// The folders travel under mt's own names. XDG_* is not forwarded because the execution tool reads it too and would look for its daemon elsewhere.
 	// They are the base folders: --workspace finds the workspace's files inside them.
 	env := map[string]string{
 		"PATH":       os.Getenv("PATH"),
@@ -417,7 +524,7 @@ func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool
 		args = append(args, "--workspace", paths.workspace)
 	}
 	if c.goos == "linux" {
-		return c.installUnit(ctx, paths, program, args, env, jsonOut)
+		return c.installUnit(ctx, paths, program, args, env, cfg.Tool, changed, jsonOut)
 	}
 	plist := runner.Plist(paths.label, program, args, env, filepath.Join(paths.state, "runner.log"))
 	if err := os.MkdirAll(c.agentsDir, 0o755); err != nil {
@@ -430,20 +537,33 @@ func (c *cli) runnerInstall(ctx context.Context, paths runnerPaths, jsonOut bool
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	// Reinstalling replaces a loaded job; bootout fails harmlessly when none is loaded.
 	_ = c.launchctl(ctx, "bootout", domain+"/"+paths.label)
-	if err := c.launchctl(ctx, "bootstrap", domain, path); err != nil {
-		return err
+	// It returns before the old job is gone, and launchd refuses a new one until then.
+	for try := 0; ; try++ {
+		err := c.launchctl(ctx, "bootstrap", domain, path)
+		if err == nil {
+			break
+		}
+		if try == 20 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(cmp.Or(c.launchWait, 500*time.Millisecond)):
+		}
 	}
 	remove := fmt.Sprintf("launchctl bootout %s/%s && rm %s", domain, paths.label, path)
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": paths.label, "remove": remove})
+		return json.NewEncoder(c.out).Encode(map[string]string{"plist": path, "label": paths.label, "tool": cfg.Tool, "remove": remove})
 	}
-	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\nTo remove it: %s\n", path, remove)
+	fmt.Fprintf(c.out, "Installed %s (tool: %s); the runner starts at login.\nTo remove it: %s\n", path, cfg.Tool, remove)
 	return nil
 }
 
 // installUnit registers the runner as a systemd user unit. It starts at login,
-// or at boot once `loginctl enable-linger` is set for the user.
-func (c *cli) installUnit(ctx context.Context, paths runnerPaths, program string, args []string, env map[string]string, jsonOut bool) error {
+// or at boot once `loginctl enable-linger` is set for the user. restart makes
+// a runner that is already up read its changed settings.
+func (c *cli) installUnit(ctx context.Context, paths runnerPaths, program string, args []string, env map[string]string, tool string, restart, jsonOut bool) error {
 	if err := os.MkdirAll(c.unitsDir, 0o755); err != nil {
 		return fmt.Errorf("create systemd user folder: %w", err)
 	}
@@ -457,11 +577,16 @@ func (c *cli) installUnit(ctx context.Context, paths runnerPaths, program string
 	if err := c.systemctl(ctx, "enable", "--now", paths.unit); err != nil {
 		return err
 	}
+	if restart {
+		if err := c.systemctl(ctx, "restart", paths.unit); err != nil {
+			return err
+		}
+	}
 	remove := fmt.Sprintf("systemctl --user disable --now %s && rm %s", paths.unit, path)
 	if jsonOut {
-		return json.NewEncoder(c.out).Encode(map[string]string{"unit": path, "name": paths.unit, "remove": remove})
+		return json.NewEncoder(c.out).Encode(map[string]string{"unit": path, "name": paths.unit, "tool": tool, "remove": remove})
 	}
-	fmt.Fprintf(c.out, "Installed %s; the runner starts at login.\nTo remove it: %s\n", path, remove)
+	fmt.Fprintf(c.out, "Installed %s (tool: %s); the runner starts at login.\nTo remove it: %s\n", path, tool, remove)
 	return nil
 }
 

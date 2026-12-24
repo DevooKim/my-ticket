@@ -141,7 +141,7 @@ func TestPickedModelAndEffortReachTheRunner(t *testing.T) {
 		t.Fatalf("run model %q effort %q", run.Model.String, run.Effort.String)
 	}
 	terminals := f.tool.Terminals()
-	if len(terminals) != 1 || terminals[0].Job.ADE != "pi" || terminals[0].Job.Model != "acme/fast-1" || terminals[0].Job.Effort != "high" {
+	if len(terminals) != 1 || terminals[0].Job.ADE != "pi" || terminals[0].Job.Model != "acme/fast-1" || terminals[0].Job.Effort != "high" || terminals[0].Job.Title != "Pick" {
 		t.Fatalf("terminals %+v", terminals)
 	}
 }

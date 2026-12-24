@@ -74,7 +74,7 @@ func TestRepositoryTrustIsRegisteredByTheRunner(t *testing.T) {
 		t.Fatalf("pending trust = %+v", got)
 	}
 	f.startRunner([]string{"claude", "pi", "agy", "codex"}, nil)
-	want := []trust.Result{{ADE: "claude", Result: trust.Registered}, {ADE: "agy", Result: trust.Unsupported}, {ADE: "codex", Result: trust.Registered}}
+	want := []trust.Result{{ADE: "claude", Result: trust.Registered}, {ADE: "codex", Result: trust.Registered}}
 	if got := f.waitTrust(repo); !slices.Equal(got, want) {
 		t.Fatalf("results = %+v, want %+v", got, want)
 	}
@@ -92,7 +92,7 @@ func TestRepositoryTrustIsRegisteredByTheRunner(t *testing.T) {
 	// Pressing the button again leaves trusted files as they are.
 	before, _ := os.Stat(claude)
 	f.mutate("project.repo.trust", map[string]any{"id": repo})
-	want = []trust.Result{{ADE: "claude", Result: trust.Trusted}, {ADE: "agy", Result: trust.Unsupported}, {ADE: "codex", Result: trust.Trusted}}
+	want = []trust.Result{{ADE: "claude", Result: trust.Trusted}, {ADE: "codex", Result: trust.Trusted}}
 	if got := f.waitTrust(repo); !slices.Equal(got, want) {
 		t.Fatalf("results again = %+v, want %+v", got, want)
 	}

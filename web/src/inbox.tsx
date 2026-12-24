@@ -11,11 +11,11 @@ import { cardSummary, ciLabel, ciState, inboxItems, inTerminal, isPersonNotice, 
 import { ChildSummary } from './child-summary'
 import { AskGlyph, FailGlyph, ReviewGlyph } from './glyphs'
 import { CopyCommand, PullStatus, useNow } from './run-block'
-import { attachCommand } from './runs'
 import { useSwipe } from './swipe-row'
 import { store, useIssues, useRows } from './store/hooks'
 import { issueNumber, issueRef, myRunSettings, relativeTime, type Row } from './store/model'
 import { currentAccount } from './account'
+import { menuChoices, splitScreen, terminalQuestion, type MenuChoice } from './terminal'
 import { approvalLine, approvalOf } from './finish-steps'
 
 const kindLabels: Record<NoticeKind, string> = {
@@ -161,7 +161,7 @@ export function AnswerForm({ run }: { run: Row }) {
 
 type KeyInput = components['schemas']['TerminalInput']
 
-function TerminalInput({ notice }: { notice: string }) {
+function TerminalInput({ notice, choices }: { notice: string; choices: readonly MenuChoice[] }) {
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -185,6 +185,10 @@ function TerminalInput({ notice }: { notice: string }) {
     if (text.trim()) void send({ key: 'text', text })
   }
   return <>
+    {choices.length > 0 && <div className="terminal-choices">
+      {choices.map(({ key, label }) => <Button key={key} type="button" variant="outline" size="lg" className="mobile-control terminal-choice"
+        disabled={pending} onClick={() => void send({ key: 'text', text: key })}><span className="font-mono text-faint">{key}</span>{label}</Button>)}
+    </div>}
     <div className="terminal-keys">
       <Button type="button" variant="outline" size="icon-lg" className="mobile-control" aria-label="위" disabled={pending} onClick={() => void send({ key: 'up' })}><ArrowUp /></Button>
       <Button type="button" variant="outline" size="icon-lg" className="mobile-control" aria-label="아래" disabled={pending} onClick={() => void send({ key: 'down' })}><ArrowDown /></Button>
@@ -200,17 +204,15 @@ function TerminalInput({ notice }: { notice: string }) {
 }
 
 function TerminalNote({ item, copy = false }: { item: InboxItem; copy?: boolean }) {
-  const command = copy && item.run ? attachCommand(item.run) : undefined
-  const title = '터미널에서 확인 필요'
-  const body = typeof item.notice.body === 'string' ? item.notice.body : ''
-  const screen = body === title ? '' : body.startsWith(title + '\n\n') ? body.slice(title.length + 2) : body
+  const { head, screen: below } = splitScreen(typeof item.notice.body === 'string' ? item.notice.body : '')
+  const screen = below || (head === terminalQuestion ? '' : head)
   return <div className="terminal-note">
     <div className="notice-actions">
-      <span className="text-status-ask">{title}</span>
-      {command && <CopyCommand command={command} />}
+      <span className="text-status-ask">{terminalQuestion}</span>
+      {copy && item.run && <CopyCommand run={item.run} />}
     </div>
     {screen && <pre className="terminal-screen" tabIndex={0} aria-label="터미널 화면">{screen}</pre>}
-    {item.run?.state === 'waiting' && typeof item.run.terminal === 'string' && item.run.terminal && <TerminalInput notice={item.notice.id} />}
+    {item.run?.state === 'waiting' && typeof item.run.terminal === 'string' && item.run.terminal && <TerminalInput notice={item.notice.id} choices={menuChoices(screen)} />}
   </div>
 }
 
@@ -274,6 +276,15 @@ function PersonNoticeLink({ item, className }: { item: InboxItem; className: str
   return <Link to="/issue/$ref" params={{ ref: issueRef(item.issue, item.project) }} className={className} onClick={() => resolveNotice(item)}><PersonNoticeContent item={item} /></Link>
 }
 
+// A failure can carry the screen its agent left.
+function NoticeBody({ text }: { text: string }) {
+  const { head, screen } = splitScreen(text)
+  return <>
+    <p className="notice-body">{head}</p>
+    {screen && <pre className="terminal-screen" tabIndex={0} aria-label="터미널 화면">{screen}</pre>}
+  </>
+}
+
 function NoticeDetail({ item }: { item: InboxItem }) {
   if (!item.issue) return null
   const summary = noticeSummary(item)
@@ -290,7 +301,7 @@ function NoticeDetail({ item }: { item: InboxItem }) {
         <PullStatus run={item.run} />
         {reviewFacts(item).map(fact => <span key={fact}>{fact}</span>)}
       </p>
-    </> : !inTerminal(item) && <p className="notice-body">{summary}</p>}
+    </> : !inTerminal(item) && <NoticeBody text={summary} />}
     <NoticeActions item={item} keys />
   </article>
 }
@@ -349,7 +360,7 @@ export function NoticeList() {
         : <button key={item.notice.id} type="button" role="option" aria-selected={item === current} className="notice-row" onClick={() => setChosen(item.notice.id)}>
             <NoticeHead item={item} compact />
             <span className="notice-row-title">{item.issue?.title}</span>
-            <span className="notice-row-summary">{inTerminal(item) ? '터미널에서 확인 필요' : noticeSummary(item)}</span>
+            <span className="notice-row-summary">{inTerminal(item) ? terminalQuestion : splitScreen(noticeSummary(item)).head}</span>
           </button>)}
     </div>
     {current && <NoticeDetail key={current.notice.id} item={current} />}

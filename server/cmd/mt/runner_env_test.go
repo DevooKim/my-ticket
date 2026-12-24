@@ -12,7 +12,7 @@ import (
 	"my-ticket/server/internal/runner"
 )
 
-// hc reads XDG_STATE_HOME to find its Herdr core, so the launchd job must not carry it.
+// The execution tool may read XDG_* to find its daemon, so the launchd job must not carry it.
 func TestRunnerInstallKeepsXDGOutOfTheJob(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()

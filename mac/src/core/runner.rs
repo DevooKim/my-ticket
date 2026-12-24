@@ -146,8 +146,8 @@ impl Plan {
     }
 
     /// The child's command. Folders travel under mt's own names and XDG_* is
-    /// dropped, as `mt runner install` does: hc reads XDG_* too and would find
-    /// another Herdr core.
+    /// dropped, as `mt runner install` does: the agents' tool reads XDG_* too
+    /// and would find another set of its own files.
     pub fn command(&self, mt: &Path) -> Command {
         let mut cmd = Command::new(mt);
         cmd.args(["runner", "start"]);
@@ -464,7 +464,7 @@ fn end_leftover_with(pid_file: &Path, command_of: &dyn Fn(libc::pid_t) -> String
 }
 
 /// PATH for the child. An app opened from Finder gets launchd's short PATH,
-/// where hc, claude and gh are missing, so it asks the login shell once.
+/// where tern, claude and gh are missing, so it asks the login shell once.
 pub fn login_path(shell: &str, fallback: &str) -> String {
     const MARK: &str = "__MT_PATH__";
     let child = Command::new(shell)

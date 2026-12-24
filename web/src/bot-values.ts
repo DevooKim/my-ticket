@@ -18,6 +18,7 @@ export function botValues(bot: Row, name: string): BotValues {
 export const runModes: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
   claude: [['bypass', '권한 확인 없음']],
   agy: [['bypass', '권한 확인 없음']],
+  omp: [['bypass', '권한 확인 없음']],
   codex: [['yolo', '승인·샌드박스 없음']],
 }
 

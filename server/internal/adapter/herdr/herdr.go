@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,7 +145,7 @@ func describe(command string, err error, stderr []byte) error {
 		return &Error{Command: command, Kind: body.Error.Kind, Message: body.Error.Message}
 	}
 	if msg := strings.TrimSpace(string(stderr)); msg != "" {
-		return fmt.Errorf("hc %s: %s: %w", command, clip(msg, 300), err)
+		return fmt.Errorf("hc %s: %s: %w", command, adapter.Clip(msg, 300), err)
 	}
 	return fmt.Errorf("hc %s: %w", command, err)
 }
@@ -159,7 +158,7 @@ func gone(err error) bool {
 // Start opens the run's terminal with its ADE and first message.
 func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 	message := job.Message
-	argv, err := ade.Command(job.ADE, a.Commands[job.ADE], job.Model, job.Effort, job.Mode, message)
+	argv, err := ade.Command(job.ADE, a.Commands[job.ADE], job.Model, job.Effort, job.Mode, job.TrustFolder, message)
 	if err != nil {
 		return "", err
 	}
@@ -184,7 +183,7 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 		} `json:"first_message"`
 	}
 	if err := json.Unmarshal(out, &started); err != nil || started.Address == "" {
-		return "", fmt.Errorf("hc run: unexpected output %q", clip(string(out), 200))
+		return "", fmt.Errorf("hc run: unexpected output %q", adapter.Clip(string(out), 200))
 	}
 	if started.FirstMessage != nil && !started.FirstMessage.Sent {
 		// It may still have arrived, so it is resent only once the agent is
@@ -201,19 +200,10 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 }
 
 // withTools puts dir first on the PATH the ADE sees and applies env. A shell
-// prepends dir at launch so the rest of the core's PATH stays; a
-// command.<ade> that sets PATH through env gets dir added there too, since
-// env replaces it. The values stay separate arguments, never shell text.
+// prepends dir at launch so the rest of the core's PATH stays. The values
+// stay separate arguments, never shell text.
 func withTools(dir string, env ade.Env, argv []string) []string {
-	argv = slices.Clone(argv)
-	if dir != "" && len(argv) > 0 && filepath.Base(argv[0]) == "env" {
-		for i := 1; i < len(argv) && strings.Contains(argv[i], "="); i++ {
-			if value, ok := strings.CutPrefix(argv[i], "PATH="); ok {
-				argv[i] = "PATH=" + dir + string(filepath.ListSeparator) + value
-			}
-		}
-	}
-	argv = env.Wrap(argv)
+	argv = env.Wrap(ade.WithTools(dir, argv))
 	if dir == "" {
 		return argv
 	}
@@ -303,7 +293,7 @@ func (a *Adapter) SendInput(ctx context.Context, run, terminal string, input ada
 	// The PTY can acknowledge a key before the program redraws the dialog.
 	for i := range 6 {
 		if screen := a.screen(ctx, terminal); screen != "" && (screen != before || i == 5) {
-			return joinedDialog(info.Status.Msg, screen), nil
+			return adapter.Dialog(info.Status.Msg, screen), nil
 		}
 		if i < 5 {
 			select {
@@ -314,10 +304,6 @@ func (a *Adapter) SendInput(ctx context.Context, run, terminal string, input ada
 		}
 	}
 	return "", nil
-}
-
-func joinedDialog(message, screen string) string {
-	return join(orDefault(message, "터미널에서 확인 필요"), screen)
 }
 
 // Cancel stops the agent's turn, then ends the terminal. The finished
@@ -392,7 +378,7 @@ func (a *Adapter) list(ctx context.Context, args ...string) ([]terminalInfo, err
 		} `json:"terminals"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, fmt.Errorf("hc ls: unexpected output %q", clip(string(out), 200))
+		return nil, fmt.Errorf("hc ls: unexpected output %q", adapter.Clip(string(out), 200))
 	}
 	terminals := make([]terminalInfo, len(list.Terminals))
 	for i, t := range list.Terminals {
@@ -537,7 +523,7 @@ func (w *watcher) follow(ctx context.Context) (ended, followed bool, err error) 
 		Terminals *[]terminalInfo `json:"terminals"`
 	}
 	if err := json.Unmarshal(lines.Bytes(), &snapshot); err != nil || snapshot.Terminals == nil {
-		return false, false, fmt.Errorf("hc events: unexpected snapshot %q", clip(lines.Text(), 200))
+		return false, false, fmt.Errorf("hc events: unexpected snapshot %q", adapter.Clip(lines.Text(), 200))
 	}
 	var current *terminalInfo
 	for i, info := range *snapshot.Terminals {
@@ -611,13 +597,13 @@ func (w *watcher) status(ctx context.Context, s *status) {
 			return
 		}
 	case adapter.Blocked:
-		event.Detail = joinedDialog(s.Msg, w.a.screen(ctx, w.terminal))
+		event.Detail = adapter.Dialog(s.Msg, w.a.screen(ctx, w.terminal))
 	case adapter.Failed:
 		reason := "ADE 오류"
 		if s.Msg != "" {
 			reason += ": " + s.Msg
 		}
-		event.Detail = join(reason, w.a.screen(ctx, w.terminal))
+		event.Detail = adapter.Join(reason, w.a.screen(ctx, w.terminal))
 	}
 	w.emit(ctx, event)
 }
@@ -681,7 +667,7 @@ func (a *Adapter) screen(ctx context.Context, terminal string) string {
 			kept = append(kept, line)
 		}
 	}
-	return clip(strings.Join(kept[max(0, len(kept)-12):], "\n"), 1500)
+	return adapter.Clip(strings.Join(kept[max(0, len(kept)-12):], "\n"), 1500)
 }
 
 // Screen is the end of the terminal's screen for the live view.
@@ -691,29 +677,4 @@ func (a *Adapter) Screen(ctx context.Context, terminal string) (string, error) {
 		return "", err
 	}
 	return adapter.TailScreen(string(out)), nil
-}
-
-func join(head, body string) string {
-	if body == "" {
-		return head
-	}
-	return head + "\n\n" + body
-}
-
-func orDefault(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	// Cut on a rune boundary so stored reasons stay valid UTF-8.
-	for n > 0 && (s[n]&0xC0) == 0x80 {
-		n--
-	}
-	return s[:n] + "…"
 }

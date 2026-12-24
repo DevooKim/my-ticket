@@ -369,7 +369,7 @@ const side = on => `<aside class="side">
     ${Object.entries(PROJ).map(([k,p])=>`<a class="pjr ${on==="p-"+k?"chosen":""}">${pd(k)}${p.name}<span class="key">${k}</span><span class="n">${p.n}</span></a>`).join("")}
   </nav>
   <div class="grow"></div>
-  <div class="foot"><span class="led"></span>Mac · Herdr<span class="grow"></span><span class="key">연결됨</span></div>
+  <div class="foot"><span class="led"></span>Mac · Tern<span class="grow"></span><span class="key">연결됨</span></div>
   <div class="foot">${ic("settings")}설정</div>
 </aside>`;
 const head = (title, right="") => `<div class="mh"><h2>${title}</h2><span class="grow"></span>${right}<button class="btn sm ink">${ic("plus")}새 이슈 ${kbd("C")}</button></div>`;
@@ -530,7 +530,7 @@ const V = {
         ${BOTS.map(b=>`<div class="brow"><span class="nm">${bot(b[0])}<span class="sp">${b[1]}</span></span><span class="sec">${b[2]}</span></div>`).join("")}
       </div>
       <div class="lbl" style="margin-top:8px">러너</div>
-      <div class="pane rcard"><div class="l1"><span class="led"></span><span class="tt">Mac</span><span class="grow"></span><span class="key">연결됨</span></div><div class="hint">Herdr · 동시 실행 2</div></div>
+      <div class="pane rcard"><div class="l1"><span class="led"></span><span class="tt">Mac</span><span class="grow"></span><span class="key">연결됨</span></div><div class="hint">Tern · 동시 실행 2</div></div>
     </div>
   </div>`),
   phone:() => phone("bots","봇","",`<div class="lbl">실행 중 2</div>${runCards()}

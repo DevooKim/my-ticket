@@ -385,14 +385,18 @@ func (s *Service) ReportRun(ctx context.Context, runner string, report RunReport
 		case "waiting":
 			// The terminal needs a person (a permission or trust dialog).
 			if run.State == "running" || run.State == "waiting" {
+				body := strings.TrimSpace(report.Body)
+				if body == "" {
+					body = "터미널에서 확인 필요"
+				}
 				if run.State == "running" {
 					if err := m.changeRunState(run.ID, "waiting"); err != nil {
 						return err
 					}
-				}
-				body := strings.TrimSpace(report.Body)
-				if body == "" {
-					body = "터미널에서 확인 필요"
+				} else if same, err := m.ids(`SELECT id FROM notices WHERE run_id = ? AND type = 'question' AND in_terminal AND body = ?
+					AND resolved_at IS NULL AND deleted_at IS NULL`, run.ID, body); err != nil || len(same) > 0 {
+					// A runner that connects again reports the question that still stands. It is neither recorded nor pushed twice.
+					return err
 				}
 				if err := m.appendRunEvent(run.ID, "question", body); err != nil {
 					return err

@@ -7,6 +7,7 @@ import { RunDots, RunStateIcon, useNow } from './run-block'
 import { eventLabel, isWorkingRun, runStateLabel, runSummary } from './runs'
 import { store, useRows, useRunLog } from './store/hooks'
 import type { Row } from './store/model'
+import { toolName } from './terminal'
 
 // The newest run of each issue by attempt, so a retried issue shows its current state, not an old failure.
 export function useLatestRuns(): ReadonlyMap<string, Row> {
@@ -78,8 +79,6 @@ export function RunnerStatus() {
     </p>)}
   </div>
 }
-
-export const toolName = (tool: unknown) => String(tool) === 'herdr' ? 'Herdr' : String(tool ?? '')
 
 // The bot owner's "실행": todo again, which allows the start (SPEC §8.2). In a list row it is a row control in the time's place.
 export function StartRunButton({ issueId, label, row = false }: { issueId: string; label?: string; row?: boolean }) {

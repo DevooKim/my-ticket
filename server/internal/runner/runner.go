@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -435,7 +436,8 @@ func (s *session) start(job Job, token string) {
 	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
 		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort, Mode: job.Mode,
-		Attempt: job.Attempt, Worktree: worktree, Message: FirstMessage(job),
+		Title: job.title(), Attempt: job.Attempt, Worktree: worktree, Message: FirstMessage(job),
+		TrustFolder: s.trustRun(job, worktree),
 	})
 	if err != nil {
 		fail("실행 도구 시작 실패: " + err.Error())
@@ -488,6 +490,8 @@ func (s *session) resume(job Job, token, worktree string) bool {
 	r.Log.Info("run resumed", "run", job.Run, "issue", job.Issue, "terminal", old.Terminal)
 	return true
 }
+
+func (job Job) title() string { return cmp.Or(job.Brief.Issue.Title, job.Title) }
 
 // FirstMessage assembles the agent's first prompt; it is the same for every ADE.
 func FirstMessage(job Job) string {
@@ -986,7 +990,7 @@ func (s *session) approve(job Job) {
 	}
 	terminal, err := r.Adapter.Start(s.ctx, adapter.Job{
 		Run: job.Run, Issue: job.Issue, ADE: job.ADE, Model: job.Model, Effort: job.Effort, Mode: job.Mode,
-		Attempt: job.Attempt, Worktree: file.Worktree, Message: FirstMessage(job),
+		Title: job.title(), Attempt: job.Attempt, Worktree: file.Worktree, Message: FirstMessage(job),
 	})
 	if err != nil {
 		fail("실행 도구 시작 실패: " + err.Error())

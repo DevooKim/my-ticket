@@ -68,7 +68,7 @@ func (a *Adapter) Start(ctx context.Context, job adapter.Job) (string, error) {
 		a.mu.Unlock()
 		return "", a.StartErr
 	}
-	// Like hc, a name is taken while a terminal under it lives.
+	// As with Herdr, a name is taken while a terminal under it lives.
 	for _, t := range a.terminals {
 		if t.alive && t.job.Issue == job.Issue {
 			a.mu.Unlock()

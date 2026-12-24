@@ -17,7 +17,7 @@ vi.mock('./store/hooks', () => ({
 }))
 
 test.each([['viewer', true], ['member', false]] as const)('a run owned by %s shows its record only to its bot owner', (owner_id, mine) => {
-  const html = renderToStaticMarkup(<RunBlock defaultOpen
+  const html = renderToStaticMarkup(<RunBlock latest
     run={{ id: 'r1', issue_id: 'i1', state: 'running', attempt: 1, started_at: '2026-01-01T00:00:00Z', pr_number: 1 }}
     bot={{ id: 'b1', kind: 'bot', name: 'worker', owner_id }} />)
   expect(html.includes('aria-label="실행 기록"')).toBe(mine)

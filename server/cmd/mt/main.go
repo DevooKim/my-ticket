@@ -43,7 +43,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stdout, "Usage: mt --version | login [--workspace NAME] [--login ID] | workspace list|use|dir|remove | issue list|show|create|update | comment | bot list | project list | inbox | approve KEY | rework KEY TEXT | answer KEY TEXT | project repo set|remove | skill | skill install [--dir DIR] | runner register|start|status|install [--workspace NAME] | password-hash | vapid-keys\nBoard commands take --workspace NAME (or MT_WORKSPACE) to pick a workspace; without it a folder rule, then the default workspace, decides.\n"+folderRuleNote+"\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT")
+		fmt.Fprintln(os.Stdout, "Usage: mt --version | login [--workspace NAME] [--login ID] | workspace list|use|dir|remove | issue list|show|create|update | comment | bot list | project list | inbox | approve KEY | rework KEY TEXT | answer KEY TEXT | project repo set|remove | skill | skill install [--dir DIR] | runner register|start|status|install [--workspace NAME] [--tool NAME] [--sessions shared|separate] | open TERMINAL | password-hash | vapid-keys\nBoard commands take --workspace NAME (or MT_WORKSPACE) to pick a workspace; without it a folder rule, then the default workspace, decides.\n"+folderRuleNote+"\nIn a run worktree: mt context | log thought|action TEXT | ask TEXT | done --summary TEXT | fail TEXT")
 		return
 	}
 	c, err := newCLI()

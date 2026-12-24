@@ -2,6 +2,7 @@ import { runnerCatalogs } from './models'
 import type { PushState } from './push'
 import { adeName, formatDuration, runnerADEs, runnerState, runnerStateText } from './runs'
 import { live, type Row } from './store/model'
+import { toolName } from './terminal'
 import { runnerOutdated } from './version'
 
 export const updateNeeded = '업데이트 필요'
@@ -39,7 +40,7 @@ export function runnerLine(runner: Row, now: number, serverVersion?: string): st
   return [
     runnerStateText[state],
     state === 'disconnected' && !Number.isNaN(lastSeen) ? `마지막 연결 ${formatDuration(now - lastSeen)} 전` : '',
-    runner.tool ? (String(runner.tool) === 'herdr' ? 'Herdr' : String(runner.tool)) : '',
+    toolName(runner.tool),
     typeof runner.version === 'string' ? runner.version : '',
     runnerOutdated(runner.version, serverVersion) ? updateNeeded : '',
     ades.length ? `ADE ${ades.length}개` : '',

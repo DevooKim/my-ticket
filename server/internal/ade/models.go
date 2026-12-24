@@ -45,6 +45,7 @@ var (
 	claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	piEfforts     = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 	codexEfforts  = []string{"low", "medium", "high", "xhigh", "max"}
+	ompEfforts    = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 	// claudeAliases stand in for a model list, which `claude` cannot print.
 	claudeAliases = []string{"fable", "opus", "sonnet", "haiku"}
 )
@@ -93,12 +94,18 @@ func Detect(ctx context.Context, name string, prefix []string, run Exec) Catalog
 		if data, err = ask("debug", "models"); err == nil {
 			out.Models, out.Efforts, err = parseCodex(data)
 		}
+	case "omp":
+		var data []byte
+		if data, err = ask("models", "--json"); err == nil {
+			out.Models, err = parseOmp(data)
+		}
+		out.Efforts = ompEfforts
 	default:
 		err = fmt.Errorf("unknown ADE %q", name)
 	}
 	if err != nil {
 		// The models are unknown, but the efforts an ADE takes are not, so the effort field stays.
-		efforts := map[string][]string{"claude": claudeEfforts, "pi": piEfforts, "codex": codexEfforts}[name]
+		efforts := map[string][]string{"claude": claudeEfforts, "pi": piEfforts, "codex": codexEfforts, "omp": ompEfforts}[name]
 		return Catalog{ADE: name, Models: []Model{}, Efforts: append([]string{}, efforts...), Error: oneLine(err.Error())}
 	}
 	return out
@@ -175,6 +182,30 @@ func parseAgy(data []byte) ([]Model, error) {
 			continue
 		}
 		models = addModel(models, Model{ID: id, Label: strings.TrimSpace(label)})
+	}
+	if len(models) == 0 {
+		return nil, errors.New("no models listed")
+	}
+	return models, nil
+}
+
+// parseOmp reads `omp models --json`: the chat models omp is signed in for,
+// each with the thinking levels it takes.
+func parseOmp(data []byte) ([]Model, error) {
+	var catalog struct {
+		Models []struct {
+			Selector string   `json:"selector"`
+			Thinking []string `json:"thinking"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		return nil, errors.New("unexpected model list format")
+	}
+	var models []Model
+	for _, m := range catalog.Models {
+		if m.Selector != "" {
+			models = addModel(models, Model{ID: m.Selector, Efforts: m.Thinking})
+		}
 	}
 	if len(models) == 0 {
 		return nil, errors.New("no models listed")

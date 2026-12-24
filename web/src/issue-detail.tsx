@@ -295,7 +295,7 @@ function Timeline({ issue, actors, stickyReview, members, mentionLogins }: { iss
         const open = inbox.find(entry => entry.run?.id === item.run.id && !inTerminal(entry))
         const dialog = inbox.find(entry => entry.run?.id === item.run.id && inTerminal(entry))
         const actions = open ? !(stickyReview && open.notice.type === 'review') && <RunNoticeActions item={open} /> : stepIn(item.run)
-        return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} defaultOpen={item.run === latest}
+        return <li key={item.id}><RunBlock run={item.run} bot={actorMap.get(String(item.run.bot_id))} latest={item.run === latest}
           runner={runRunner(item.run, bots, runners)} actions={actions}
           terminalPrompt={dialog && <RunNoticeActions key={dialog.notice.id} item={dialog} />} /></li>
       }

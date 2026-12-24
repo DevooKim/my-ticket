@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { assigneeLockReason, attachCommand, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, reassignConfirm, runDuration, runnerADEs, runnerAway, runnerConnected, runRunner, runSpec, runSummary } from './runs'
+import { assigneeLockReason, botSpec, cancelEffects, formatDuration, latestRun, maxRunning, reassignConfirm, runDuration, runnerADEs, runnerAway, runnerConnected, runRunner, runSpec, runSummary } from './runs'
 
 test('formats elapsed time in the largest units', () => {
   expect(formatDuration(0)).toBe('0초')
@@ -56,12 +56,6 @@ test('shows what actually started and what a bot leaves open', () => {
   expect(botSpec({ ade: 'claude', model: 'opus', effort: null })).toBe('Claude Code · opus')
   expect(botSpec({ ade: 'pi', model: null, effort: null })).toBe('pi · 맡길 때 선택')
   expect(botSpec({ ade: 'agy', model: 'neon', effort: 'low' })).toBe('Antigravity · neon · low')
-})
-
-test('copies the attach command only for a run with a terminal', () => {
-  expect(attachCommand({ terminal: 't98' })).toBe('hc attach t98')
-  expect(attachCommand({ terminal: '' })).toBeUndefined()
-  expect(attachCommand({ terminal: null })).toBeUndefined()
 })
 
 test('reads the concurrent run limit from the stored JSON or an optimistic number', () => {

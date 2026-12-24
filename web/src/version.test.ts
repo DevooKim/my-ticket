@@ -64,14 +64,14 @@ test.each([
   expect(runnerOutdated(runner, server)).toBe(outdated)
 })
 
-const connected = { tool: 'herdr', ades: '["claude"]', last_seen_at: '2026-12-03T09:59:50Z' }
+const connected = { tool: 'tern', ades: '["claude"]', last_seen_at: '2026-12-03T09:59:50Z' }
 const now = Date.parse('2026-12-03T10:00:00Z')
 
 test('a runner line shows the runner version and says when it differs from the server', () => {
-  expect(runnerLine({ ...connected, version: '1.2.3' }, now, '1.2.3')).toBe('연결됨 · Herdr · 1.2.3 · ADE 1개')
-  expect(runnerLine({ ...connected, version: '1.2.2' }, now, '1.2.3')).toBe('연결됨 · Herdr · 1.2.2 · 업데이트 필요 · ADE 1개')
-  expect(runnerLine({ ...connected, version: '1.2.2' }, now)).toBe('연결됨 · Herdr · 1.2.2 · ADE 1개')
-  expect(runnerLine({ ...connected, version: '' }, now, '1.2.3')).toBe('연결됨 · Herdr · ADE 1개')
+  expect(runnerLine({ ...connected, version: '1.2.3' }, now, '1.2.3')).toBe('연결됨 · Tern · 1.2.3 · ADE 1개')
+  expect(runnerLine({ ...connected, version: '1.2.2' }, now, '1.2.3')).toBe('연결됨 · Tern · 1.2.2 · 업데이트 필요 · ADE 1개')
+  expect(runnerLine({ ...connected, version: '1.2.2' }, now)).toBe('연결됨 · Tern · 1.2.2 · ADE 1개')
+  expect(runnerLine({ ...connected, version: '' }, now, '1.2.3')).toBe('연결됨 · Tern · ADE 1개')
   expect(runnerLine({ name: 'new', version: '', last_seen_at: null }, now, '1.2.3')).toBe('연결 대기')
 })
 

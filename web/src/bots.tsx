@@ -5,10 +5,11 @@ import { ActorName, Dot, StatusIcon } from './issue-ui'
 import { botGroups } from './bot-runners'
 import { BotSwitch, NewBotButton, RunnerTitle, botRoleName } from './settings-bots'
 import { RunStateIcon, useNow } from './run-block'
-import { RunLine, RunMark, StartRunButton, toolName, useLatestRuns } from './run-marks'
+import { RunLine, RunMark, StartRunButton, useLatestRuns } from './run-marks'
 import { adeName, botSpec, eventLabel, formatDuration, isOpenRun, maxRunning, ownerMustStart, ownerMustStartText, runDuration, runnerADEs, runnerConnected, runnerState, runnerStateText } from './runs'
 import { useBlockers, useMySettings, useRunLog, useRows } from './store/hooks'
 import { issueNumber, issueRef, type Issue, type Project, type Row } from './store/model'
+import { toolName } from './terminal'
 
 const doing = new Set(['starting', 'running', 'waiting', 'waiting_children', 'finishing'])
 

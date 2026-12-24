@@ -6,13 +6,14 @@ import { Confirm } from './confirm'
 import { AskGlyph, BacklogGlyph, CanceledGlyph, DoneGlyph, FailGlyph, ReviewGlyph, TodoGlyph } from './glyphs'
 import { ActorName } from './issue-ui'
 import {
-  attachCommand, cancelEffects, clock, eventLabel, isOpenRun, runDuration, runnerAway, runSpec, runStateLabel,
+  cancelEffects, clock, eventLabel, isOpenRun, runDuration, runnerAway, runSpec, runStateLabel,
 } from './runs'
 import { ciLabel, pullRequest } from './notices'
 import { currentAccount } from './account'
 import { store, useIssues, useRows, useRunLog } from './store/hooks'
 import type { RunEvent } from './store/run-events'
 import type { Row } from './store/model'
+import { attachCommand, splitScreen, terminalStays } from './terminal'
 import { stamp } from './timeline'
 
 // One shared clock: connection checks and elapsed times re-render together instead of each running a timer.
@@ -63,28 +64,36 @@ export function PullStatus({ run, short = false }: { run?: Row; short?: boolean 
   return pullRequest(run) && <span><PullLink run={run} short={short} />{ci && ` · ${ci}`}</span>
 }
 
-export function CopyCommand({ command }: { command: string }) {
+// With more than one runner the copied command says which machine to run it on: another machine's tool may have
+// a terminal under the same number.
+export function CopyCommand({ run }: { run: Row }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  async function copy() {
-    setState(await copyText(command) ? 'copied' : 'failed')
+  const runners = useRows('runners')
+  const command = attachCommand(run)
+  if (!command) return null
+  const place = runners.length > 1 ? runners.find(runner => runner.id === run.runner_id)?.name : undefined
+  const where = typeof place === 'string' && place ? `${place}에서 실행` : ''
+  async function copy(text: string) {
+    setState(await copyText(text) ? 'copied' : 'failed')
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setState('idle'), 2000)
+    timer.current = setTimeout(() => setState('idle'), where ? 4000 : 2000)
   }
   return <>
-    <Button type="button" variant="outline" className="mobile-control" aria-label={`터미널 명령 복사: ${command}`} title={command} onClick={() => void copy()}>
-      {state === 'copied' ? <Check /> : <Terminal />}{state === 'copied' ? '복사됨' : '터미널 명령 복사'}
+    <Button type="button" variant="outline" className="mobile-control" aria-label={`터미널 명령 복사: ${command}`}
+      title={where ? `${command} (${where})` : command} onClick={() => void copy(command)}>
+      {state === 'copied' ? <Check /> : <Terminal />}{state === 'copied' ? ['복사됨', where].filter(Boolean).join(' · ') : '터미널 명령 복사'}
     </Button>
     {state === 'failed' && <code className="run-command">{command}</code>}
   </>
 }
 
-// The owner of the project a run's issue is in.
-function useProjectOwnerOf(run: Row): unknown {
+// A run's issue, and the owner of the project it is in.
+function useIssueOf(run: Row): { issue?: Row; owner: unknown } {
   const issues = useIssues()
   const projects = useRows('projects')
-  const project = issues.find(issue => issue.id === run.issue_id)?.project_id
-  return projects.find(item => item.id === project)?.owner_id
+  const issue = issues.find(item => item.id === run.issue_id)
+  return { issue, owner: projects.find(item => item.id === issue?.project_id)?.owner_id }
 }
 
 function useCancelEffects(run: Row) {
@@ -105,11 +114,19 @@ function CancelRun({ run, label }: { run: Row; label: string }) {
 
 type Line = { key: string; label: string; kind: string; at: string; body: string }
 
+// A screen that came with a question or an error keeps the terminal's columns. A question's is folded: the open one
+// stands above the record, and an answered one is history.
 const EventRow = memo(function EventRow({ line }: { line: Line }) {
+  const { head, screen } = splitScreen(line.body)
   return <li className="run-event" data-kind={line.kind}>
     <time className="font-mono text-faint" dateTime={line.at} title={line.at ? new Date(line.at).toLocaleString('ko-KR') : undefined}>{clock(line.at)}</time>
     <span className="run-event-label">{line.label}</span>
-    <span className="run-event-body">{line.body}</span>
+    {screen
+      ? <details className="run-event-body" open={line.kind === 'error'}>
+          <summary><ChevronRight className="run-chevron" aria-hidden="true" />{head}</summary>
+          <pre className="terminal-screen" tabIndex={0} aria-label="터미널 화면">{screen}</pre>
+        </details>
+      : <span className="run-event-body">{line.body}</span>}
   </li>
 })
 
@@ -157,20 +174,21 @@ function linesOf(run: Row, events: readonly RunEvent[], runner: Row | undefined)
   return lines
 }
 
-export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, actions }: { run: Row; bot?: Row; runner?: Row; defaultOpen: boolean; terminalPrompt?: ReactNode; actions?: ReactNode }) {
+// The latest run of an issue starts open.
+export function RunBlock({ run, bot, runner, latest, terminalPrompt, actions }: { run: Row; bot?: Row; runner?: Row; latest: boolean; terminalPrompt?: ReactNode; actions?: ReactNode }) {
   const now = useNow()
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useState(latest)
   const [screenOn, setScreenOn] = useState(false)
   const live = isOpenRun(run)
   // Another member's bot shows its state, summary and PR only: its log and terminal are its owner's (SPEC §7.6).
   // Canceling it is its owner's or the project owner's (SPEC §13.3).
   const me = currentAccount() ?? ''
   const mine = bot === undefined || bot.owner_id === me
-  const owns = useProjectOwnerOf(run) === me
+  const { issue, owner } = useIssueOf(run)
+  const owns = owner === me
   const log = useRunLog(String(run.id), open && mine, live)
   const state = String(run.state)
   const duration = runDuration(run, now)
-  const command = live ? attachCommand(run) : undefined
   const away = runnerAway(run, runner, now)
   const summary = typeof run.error === 'string' && run.error ? run.error : typeof run.summary === 'string' ? run.summary : ''
   const spec = runSpec(run)
@@ -209,7 +227,7 @@ export function RunBlock({ run, bot, runner, defaultOpen, terminalPrompt, action
           {live && mine && <Button type="button" variant="outline" className="mobile-control" aria-pressed={screenOn} onClick={() => setScreenOn(!screenOn)}>
             <Monitor />터미널 화면 보기
           </Button>}
-          {command && mine && <CopyCommand command={command} />}
+          {mine && terminalStays(run, latest, issue) && <CopyCommand run={run} />}
           {live && (mine || owns) && <CancelRun run={run} label={label} />}
         </span>
       </div>

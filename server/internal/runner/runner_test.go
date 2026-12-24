@@ -55,7 +55,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, []byte("url = \"https://fake.example\"\ntoken = \"t\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := LoadConfig(path); err != nil || got.Tool != "herdr" || got.ADEs != nil || got.IdleAfter != 0 {
+	if got, err := LoadConfig(path); err != nil || got.Tool != "tern" || got.ADEs != nil || got.IdleAfter != 0 {
 		t.Fatalf("defaults: %+v %v", got, err)
 	}
 	for _, bad := range []string{"url https", "url = bare", "ades = claude", `command.vim = ["vim"]`, "command.pi = []", `command.pi = "pi"`, `command.pi = ["a" "b"]`, `command.pi = ["a", b]`,
@@ -66,6 +66,32 @@ func TestConfigRoundTrip(t *testing.T) {
 		if _, err := LoadConfig(path); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
+	}
+}
+
+func TestSetKeepsTheRestOfTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runner.toml")
+	const head = "url = \"https://fake.example\"\ntoken = \"t\"\n"
+	for name, tc := range map[string][2]string{
+		"in place":      {"# mine\n" + head + "tool = \"herdr\"\nades = []\n", "# mine\n" + head + "tool = \"tern\"\nades = []\n"},
+		"none yet":      {head, "tool = \"tern\"\n" + head},
+		"only in [env]": {head + "\n[env]\ntool = \"x\"\n", "tool = \"tern\"\n" + head + "\n[env]\ntool = \"x\"\n"},
+	} {
+		if err := os.WriteFile(path, []byte(tc[0]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Set(path, "tool", "tern"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != tc[1] {
+			t.Errorf("%s: %v\n%s", name, err, data)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v %v", name, info, err)
+		}
+	}
+	if err := Set(filepath.Join(t.TempDir(), "none.toml"), "tool", "tern"); err == nil {
+		t.Fatal("changed the tool of a runner that does not exist")
 	}
 }
 

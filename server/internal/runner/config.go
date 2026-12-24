@@ -48,10 +48,24 @@ type Config struct {
 	Commands  map[string][]string
 	IdleAfter time.Duration
 	Env       ade.Env
+	// Sessions is Separate when runs get a Tern apart from the person's own;
+	// empty and Shared put them into theirs.
+	Sessions string
 	// Workspace is the runner workspace the file belongs to, "" for the default
 	// one. mt sets it; it is not stored in the file.
 	Workspace string
+	// TernHome is where a separate Tern lives. mt sets it as well.
+	TernHome string
 }
+
+// Values of Config.Sessions.
+const (
+	Shared   = "shared"
+	Separate = "separate"
+)
+
+// DefaultTool is the execution tool of a runner that names none.
+const DefaultTool = "tern"
 
 // LoadConfig reads the flat `key = value` subset of TOML that SaveConfig writes.
 func LoadConfig(path string) (Config, error) {
@@ -130,6 +144,11 @@ func LoadConfig(path string) (Config, error) {
 			cfg.Name = value
 		case "tool":
 			cfg.Tool = value
+		case "sessions":
+			if value != Shared && value != Separate {
+				return cfg, fmt.Errorf("runner.toml line %d: sessions must be %q or %q", n+1, Shared, Separate)
+			}
+			cfg.Sessions = value
 		case "idle_after":
 			d, err := time.ParseDuration(value)
 			if err != nil || d < time.Second {
@@ -142,9 +161,30 @@ func LoadConfig(path string) (Config, error) {
 		return cfg, errors.New("runner not registered; run mt runner register")
 	}
 	if cfg.Tool == "" {
-		cfg.Tool = "herdr"
+		cfg.Tool = DefaultTool
 	}
 	return cfg, nil
+}
+
+// Set changes one text setting in runner.toml and leaves every other line, a
+// person's comments among them, as it is.
+func Set(path, setting, value string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read runner.toml: %w", err)
+	}
+	line := setting + " = " + strconv.Quote(value)
+	lines := strings.Split(string(data), "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "[") {
+			break
+		}
+		if key, _, ok := strings.Cut(l, "="); ok && strings.TrimSpace(key) == setting {
+			lines[i] = line
+			return writePrivate(path, []byte(strings.Join(lines, "\n")))
+		}
+	}
+	return writePrivate(path, []byte(line+"\n"+string(data)))
 }
 
 func parseList(raw string) ([]string, error) {
@@ -182,7 +222,7 @@ func SaveConfig(path string, cfg Config) error {
 		return fmt.Errorf("create config folder: %w", err)
 	}
 	var b strings.Builder
-	for _, kv := range [][2]string{{"url", cfg.URL}, {"token", cfg.Token}, {"id", cfg.ID}, {"name", cfg.Name}, {"tool", cfg.Tool}} {
+	for _, kv := range [][2]string{{"url", cfg.URL}, {"token", cfg.Token}, {"id", cfg.ID}, {"name", cfg.Name}, {"tool", cfg.Tool}, {"sessions", cfg.Sessions}} {
 		if kv[1] != "" {
 			fmt.Fprintf(&b, "%s = %s\n", kv[0], strconv.Quote(kv[1]))
 		}

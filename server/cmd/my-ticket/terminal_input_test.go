@@ -92,3 +92,44 @@ func TestHumanTerminalInput(t *testing.T) {
 	}
 	post(down, http.StatusConflict)
 }
+
+// A runner that connects again finds the same question on the terminal. The
+// notice stays the one it was, or the phone would hear of it again.
+func TestTerminalQuestionOutlivesARunnerRestart(t *testing.T) {
+	f := newRunnerFixture(t, "review")
+	f.setRepo(gitRepo(t))
+	stop := f.startRunner([]string{"claude"}, nil)
+	issue := f.assign(seedBot)
+	run := f.waitState(issue, "running")
+	question := func() (id, body string, resolved bool, recorded int) {
+		t.Helper()
+		if err := f.conn.QueryRowContext(t.Context(), `SELECT MAX(id), body, resolved_at IS NOT NULL,
+			(SELECT COUNT(*) FROM run_events WHERE run_id = notices.run_id AND type = 'question') FROM notices WHERE run_id = ?`,
+			run.ID).Scan(&id, &body, &resolved, &recorded); err != nil {
+			t.Fatal(err)
+		}
+		return id, body, resolved, recorded
+	}
+	ask := func(screen string) {
+		f.tool.Emit(run.Terminal.String, adapter.Event{Kind: adapter.Blocked, Detail: screen})
+	}
+	ask("❯ 1. Yes\n  2. No")
+	f.waitState(issue, "waiting")
+	first, _, _, _ := question()
+
+	stop()
+	f.startRunner([]string{"claude"}, nil)
+	ask("❯ 1. Yes\n  2. No")
+	// Another question is news. It also shows that the repeated one was handled.
+	ask("Really?")
+	eventually(t, func() bool { _, body, _, _ := question(); return body == "Really?" },
+		func() string { _, body, _, _ := question(); return "question is " + body })
+	if id, _, resolved, recorded := question(); id != first || resolved || recorded != 2 {
+		t.Fatalf("notice %s, want %s; resolved %v, recorded %d times", id, first, resolved, recorded)
+	}
+	f.tool.Emit(run.Terminal.String, adapter.Event{Kind: adapter.Working})
+	f.waitState(issue, "running")
+	if _, _, resolved, _ := question(); !resolved {
+		t.Fatal("question still open")
+	}
+}

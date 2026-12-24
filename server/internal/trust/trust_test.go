@@ -330,7 +330,7 @@ func TestRegister(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Register(context.Background(), Files{Claude: claude, Codex: codex}, []string{"claude", "pi", "agy", "codex"}, repo)
-	want := []Result{{ADE: "claude", Result: Registered}, {ADE: "agy", Result: Unsupported}, {ADE: "codex", Result: Registered}}
+	want := []Result{{ADE: "claude", Result: Registered}, {ADE: "codex", Result: Registered}}
 	if !equalJSON(got, want) {
 		t.Fatalf("results = %+v, want %+v", got, want)
 	}

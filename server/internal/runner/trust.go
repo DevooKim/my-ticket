@@ -2,7 +2,9 @@ package runner
 
 import (
 	"path/filepath"
+	"slices"
 
+	"my-ticket/server/internal/ade"
 	"my-ticket/server/internal/trust"
 )
 
@@ -36,4 +38,25 @@ func (s *session) checkBranch(msg Message) {
 		state = "found"
 	}
 	s.report(Message{T: TypeBranch, ID: msg.ID, Body: msg.Body, Name: msg.Name, State: state})
+}
+
+// trustRun trusts the run's repository in the ADE about to start. Naming the
+// repository for bots was the decision; this covers an ADE installed after
+// it, or settings that lost the entry. The folder returned is for agy, which
+// takes its trust on the command line and saves nothing.
+func (s *session) trustRun(job Job, worktree string) string {
+	r := s.r
+	if job.ADE == "agy" {
+		if !ade.TakesSettings(s.ctx, r.Commands[job.ADE], r.Env) {
+			return ""
+		}
+		return worktree
+	}
+	r.trusting.Lock()
+	defer r.trusting.Unlock()
+	results := trust.Register(s.ctx, r.Trust, []string{job.ADE}, job.Repo)
+	if slices.ContainsFunc(results, func(t trust.Result) bool { return t.Result != trust.Trusted }) {
+		r.Log.Info("trust checked before the run", "run", job.Run, "results", results)
+	}
+	return ""
 }

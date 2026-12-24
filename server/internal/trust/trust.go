@@ -21,9 +21,10 @@ import (
 
 // Outcomes of one ADE's registration.
 const (
-	Registered  = "registered"
-	Trusted     = "trusted"
-	Failed      = "failed"
+	Registered = "registered"
+	Trusted    = "trusted"
+	Failed     = "failed"
+	// Unsupported is what runners before agy got its trust with the run said of it.
 	Unsupported = "unsupported"
 )
 
@@ -74,8 +75,8 @@ func DefaultFiles(getenv func(string) string) (Files, error) {
 }
 
 // Register trusts the repository at path in each of ades that has a trust
-// dialog. pi has none and is left out; agy is reported as unsupported because
-// where and how it matches trusted folders could not be confirmed.
+// dialog. pi has none, and agy gets its trust with each run (ade.Command); both
+// are left out.
 func Register(ctx context.Context, files Files, ades []string, path string) []Result {
 	var results []Result
 	root, rootErr := Root(ctx, path)
@@ -91,8 +92,6 @@ func Register(ctx context.Context, files Files, ades []string, path string) []Re
 			default:
 				result = trustCodex(files.Codex, root)
 			}
-		case "agy":
-			result = Result{Result: Unsupported}
 		default:
 			continue
 		}

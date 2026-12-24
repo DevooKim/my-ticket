@@ -30,11 +30,15 @@ func (in TerminalInput) Valid() bool {
 
 // Job is one agent session to start in a prepared worktree.
 type Job struct {
-	Run    string
-	Issue  string
-	ADE    string
-	Model  string
-	Effort string
+	Run   string
+	Issue string
+	// Title is the issue's title, for a tool that shows its terminals by name.
+	Title string
+	// TrustFolder is passed to ade.Command.
+	TrustFolder string
+	ADE         string
+	Model       string
+	Effort      string
 	// Mode is the bot's run mode; empty is the ADE's default.
 	Mode     string
 	Attempt  int64
@@ -93,6 +97,34 @@ type Adapter interface {
 // as plain text, for the live view (SPEC §8.4). The runner skips it when absent.
 type Screener interface {
 	Screen(ctx context.Context, terminal string) (string, error)
+}
+
+// Dialog is a question only a person at the terminal can answer, with the
+// screen that shows it. Web and app take the first line off (SPEC §10.6).
+func Dialog(question, screen string) string {
+	if question == "" {
+		question = "터미널에서 확인 필요"
+	}
+	return Join(question, screen)
+}
+
+// Join puts body under head, when there is one.
+func Join(head, body string) string {
+	if body == "" {
+		return head
+	}
+	return head + "\n\n" + body
+}
+
+// Clip cuts s to n bytes on a rune boundary, so stored reasons stay valid UTF-8.
+func Clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // Screen limits for a snapshot sent to the server.

@@ -44,8 +44,11 @@ type cli struct {
 	goos             string
 	newAdapter       func(cfg runner.Config, log *slog.Logger) (adapter.Adapter, error)
 	launchctl        func(ctx context.Context, args ...string) error
-	systemctl        func(ctx context.Context, args ...string) error
-	executable       func() (string, error)
+	// launchWait is the pause before launchctl is asked again (500ms).
+	launchWait time.Duration
+	systemctl  func(ctx context.Context, args ...string) error
+	executable func() (string, error)
+	lookPath   func(program string) (string, error)
 }
 
 func newCLI() (*cli, error) {
@@ -70,7 +73,7 @@ func newCLI() (*cli, error) {
 		agentsDir:  filepath.Join(home, "Library", "LaunchAgents"),
 		unitsDir:   filepath.Join(home, ".config", "systemd", "user"),
 		goos:       runtime.GOOS,
-		newAdapter: newAdapter, launchctl: launchctl, systemctl: systemctl, executable: os.Executable,
+		newAdapter: newAdapter, launchctl: launchctl, systemctl: systemctl, executable: os.Executable, lookPath: exec.LookPath,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
@@ -328,6 +331,9 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	// Runner selection is independent of board commands.
 	if p[0] == "runner" {
 		return c.runnerCommand(ctx, p, opts, jsonOut)
+	}
+	if p[0] == "open" {
+		return c.openTerminal(ctx, p, opts)
 	}
 	// --workspace works before or after any command. A run's worktree ignores
 	// it: there the run's own token decides.

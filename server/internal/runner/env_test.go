@@ -51,7 +51,7 @@ func TestConfigKeepsEnvTable(t *testing.T) {
 	head := "url = \"https://fake.example\"\ntoken = \"t\"\n"
 	for _, bad := range []string{
 		"[other]\n", "[env\n", "[env]\nlower = \"x\"\n", "[env]\nPATH = \"/bin\"\n", "[env]\nMT_STATE_DIR = \"/x\"\n",
-		"[env]\nHC_SOCKET = \"/x\"\n", "[env]\nA = bare\n", "[env]\nA = \"1\"\nA = \"2\"\n", "[env]\n[env]\n",
+		"[env]\nHC_SOCKET = \"/x\"\n", "[env]\nTERN_SOCKET = \"/x\"\n", "[env]\nA = bare\n", "[env]\nA = \"1\"\nA = \"2\"\n", "[env]\n[env]\n",
 	} {
 		if err := os.WriteFile(path, []byte(head+bad), 0o600); err != nil {
 			t.Fatal(err)

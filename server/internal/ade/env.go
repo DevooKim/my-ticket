@@ -20,13 +20,13 @@ var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 
 // CheckEnvKey refuses names that are not plain variable names, and those
 // the runner itself relies on: PATH puts mt in front of the agent's PATH,
-// HOME anchors every default folder, MT_* picks mt's own folders and HC_*
-// the Herdr core.
+// HOME anchors every default folder, MT_* picks mt's own folders, and TERN_*
+// and HC_* tell a program which Tern pane or Herdr terminal it is in.
 func CheckEnvKey(key string) error {
 	switch {
 	case !envKey.MatchString(key):
 		return fmt.Errorf("env key %q: use capital letters, digits and _", key)
-	case key == "PATH" || key == "HOME" || strings.HasPrefix(key, "MT_") || strings.HasPrefix(key, "HC_"):
+	case key == "PATH" || key == "HOME" || strings.HasPrefix(key, "MT_") || strings.HasPrefix(key, "TERN_") || strings.HasPrefix(key, "HC_"):
 		return fmt.Errorf("env key %s: the runner relies on it and cannot take it from [env]", key)
 	}
 	return nil
@@ -104,6 +104,21 @@ func (e Env) Wrap(argv []string) []string {
 		}
 	}
 	return append(out, argv...)
+}
+
+// WithTools adds dir to a PATH that argv, a command.<ade> line, sets through
+// env(1): env replaces the PATH the terminal got, where dir comes first.
+func WithTools(dir string, argv []string) []string {
+	argv = slices.Clone(argv)
+	if dir == "" || len(argv) == 0 || filepath.Base(argv[0]) != "env" {
+		return argv
+	}
+	for i := 1; i < len(argv) && strings.Contains(argv[i], "="); i++ {
+		if value, ok := strings.CutPrefix(argv[i], "PATH="); ok {
+			argv[i] = "PATH=" + dir + string(filepath.ListSeparator) + value
+		}
+	}
+	return argv
 }
 
 // Redact replaces the values in text with $KEY, for output the runner

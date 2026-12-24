@@ -1,6 +1,6 @@
 import type { Row } from './store/model'
 
-export const adeNames: Readonly<Record<string, string>> = { claude: 'Claude Code', pi: 'pi', agy: 'Antigravity', codex: 'Codex' }
+export const adeNames: Readonly<Record<string, string>> = { claude: 'Claude Code', pi: 'pi', agy: 'Antigravity', codex: 'Codex', omp: 'omp' }
 export const adeName = (ade: unknown) => adeNames[String(ade)] ?? String(ade ?? '')
 
 export const runStateLabels: Readonly<Record<string, string>> = {
@@ -111,8 +111,6 @@ export function runSummary(run: Row): string {
   if (run.state === 'queued') return text(run.feedback) ? `수정 요청 · ${text(run.feedback)}` : ''
   return text(run.error) || text(run.summary)
 }
-
-export const attachCommand = (run: Row) => typeof run.terminal === 'string' && run.terminal ? `hc attach ${run.terminal}` : undefined
 
 // A bot is autonomous for a field when it has no fixed value; the issue then picks one when assigning.
 export const botBlank = (bot: Row | undefined, field: 'model' | 'effort') => bot !== undefined && !bot[field]

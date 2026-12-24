@@ -868,7 +868,12 @@ func (h *Hub) hello(ctx context.Context, s *session, msg runner.Message) error {
 		case held:
 			s.holds(r.id, true)
 			if terminal != "" {
-				if _, err := h.service.ReportRun(ctx, s.runner, mutate.RunReport{Run: r.id, State: "running", Terminal: terminal}); err != nil && !mutate.IsRejected(err) {
+				// A question may still stand on the terminal of a run that waits. The runner watches it anew and says so.
+				state := "running"
+				if r.state == "waiting" {
+					state = ""
+				}
+				if _, err := h.service.ReportRun(ctx, s.runner, mutate.RunReport{Run: r.id, State: state, Terminal: terminal}); err != nil && !mutate.IsRejected(err) {
 					return err
 				}
 			}

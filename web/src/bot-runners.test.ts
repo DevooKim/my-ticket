@@ -40,13 +40,13 @@ test('offers bots per runner for the ADEs no bot there uses', () => {
 })
 
 const now = Date.parse('2026-12-03T10:00:00Z')
-const seen = (name: string, at: string | null, id = name) => ({ id, name, tool: 'herdr', last_seen_at: at })
+const seen = (name: string, at: string | null, id = name) => ({ id, name, tool: 'tern', last_seen_at: at })
 const on = '2026-12-03T09:59:30Z'
 const gone = '2026-12-03T09:00:00Z'
 
 test('the sidebar names each runner while there are three or fewer', () => {
   expect(runnerLines([], now)).toEqual([])
-  expect(runnerLines([seen('mac', on)], now)).toMatchObject([{ name: 'mac', tool: 'herdr', state: 'connected', text: '연결됨' }])
+  expect(runnerLines([seen('mac', on)], now)).toMatchObject([{ name: 'mac', tool: 'tern', state: 'connected', text: '연결됨' }])
   const two = runnerLines([seen('server', gone, 'b'), seen('mac', on, 'a')], now)
   expect(two).toMatchObject([{ name: 'mac', state: 'connected', text: '연결됨' }, { name: 'server', state: 'disconnected', text: '연결 끊김' }])
   expect(two.map(line => line.tool)).toEqual([undefined, undefined])

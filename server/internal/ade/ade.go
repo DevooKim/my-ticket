@@ -3,12 +3,18 @@
 package ade
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
+	"time"
 )
 
 // Names lists the ADEs a runner knows, in detection order.
-func Names() []string { return []string{"claude", "pi", "agy", "codex"} }
+func Names() []string { return []string{"claude", "pi", "agy", "codex", "omp"} }
 
 // Mode is a way to run an ADE besides its default: a short name the bot owner
 // picks and the label the web shows. The server stores only the name; the
@@ -19,7 +25,7 @@ type Mode struct{ Name, Label string }
 // name. An ADE with no flag for it offers none.
 func Modes(name string) []Mode {
 	switch name {
-	case "claude", "agy":
+	case "claude", "agy", "omp":
 		return []Mode{{"bypass", "권한 확인 없음"}}
 	case "codex":
 		return []Mode{{"yolo", "승인·샌드박스 없음"}}
@@ -35,8 +41,9 @@ func ValidMode(name, mode string) bool {
 // Command returns the argv that starts name interactively with message as its
 // first prompt. prefix replaces the bare executable name (a full path, or an
 // env wrapper that sets PATH); empty model or effort leaves that option out.
-// mode is empty for the ADE's default or one of Modes(name).
-func Command(name string, prefix []string, model, effort, mode, message string) ([]string, error) {
+// mode is empty for the ADE's default or one of Modes(name). trusted is the
+// folder agy takes as trusted for this session, when it is not empty.
+func Command(name string, prefix []string, model, effort, mode, trusted, message string) ([]string, error) {
 	if !ValidMode(name, mode) {
 		return nil, fmt.Errorf("ADE %q has no mode %q", name, mode)
 	}
@@ -69,6 +76,13 @@ func Command(name string, prefix []string, model, effort, mode, message string) 
 		} else {
 			args = append(args, "--mode", "auto")
 		}
+		if trusted != "" {
+			settings, err := json.Marshal(map[string][]string{"trustedWorkspaces": {trusted}})
+			if err != nil {
+				return nil, fmt.Errorf("agy settings: %w", err)
+			}
+			args = append(args, "--settings", string(settings))
+		}
 		args = append(args, "-i", message)
 	case "codex":
 		args = []string{"--approve-for-me"}
@@ -79,6 +93,15 @@ func Command(name string, prefix []string, model, effort, mode, message string) 
 		if effort != "" {
 			args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 		}
+		args = append(args, message)
+	case "omp":
+		// omp approves tools as its own settings say, which is everything
+		// unless the person chose otherwise.
+		if mode == "bypass" {
+			args = []string{"--auto-approve"}
+		}
+		args = option(args, "--model", model)
+		args = option(args, "--thinking", effort)
 		args = append(args, message)
 	default:
 		return nil, fmt.Errorf("unknown ADE %q", name)
@@ -94,4 +117,20 @@ func option(args []string, flag, value string) []string {
 		return args
 	}
 	return append(args, flag, value)
+}
+
+// TakesSettings says whether the installed agy knows --settings, which sets
+// something for one session without saving it. An older one refuses to start
+// with it, so its help is asked first.
+func TakesSettings(ctx context.Context, prefix []string, env Env) bool {
+	if len(prefix) == 0 {
+		prefix = []string{"agy"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, prefix[0], append(slices.Clone(prefix[1:]), "--help")...)
+	cmd.Env = env.Environ(os.Environ())
+	// Some versions end with an error after printing it.
+	out, _ := cmd.CombinedOutput()
+	return strings.Contains(string(out), "--settings")
 }

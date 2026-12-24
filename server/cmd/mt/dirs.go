@@ -6,8 +6,8 @@ import (
 )
 
 // Folder overrides that only mt reads. The launchd job passes these instead of
-// XDG_*, which the execution tool (hc) also reads: forwarding XDG_STATE_HOME
-// would point it at a different Herdr core than the one in the user's session.
+// XDG_*, which the execution tool also reads: forwarding them would point it at
+// another daemon than the one in the user's session.
 const (
 	configDirEnv = "MT_CONFIG_DIR"
 	stateDirEnv  = "MT_STATE_DIR"

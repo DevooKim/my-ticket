@@ -450,9 +450,39 @@ pub fn run_spec(run: &Value) -> String {
     .join(" · ")
 }
 
+/// The execution tools by the names people know them by (SPEC §8.5).
+pub fn tool_name(tool: &str) -> &str {
+    match tool {
+        "tern" => "Tern",
+        "herdr" => "Herdr",
+        other => other,
+    }
+}
+
+/// Brings a run's terminal up, typed on its runner's machine. A run keeps the
+/// tool it was started with.
 pub fn attach_command(run: &Value) -> Option<String> {
+    let command = match text(run, "tool") {
+        "tern" => "tern focus",
+        "herdr" => "hc attach",
+        _ => return None,
+    };
     let terminal = text(run, "terminal");
-    (!terminal.is_empty()).then(|| format!("hc attach {terminal}"))
+    // "mt:" marks a Tern the runner keeps apart; only mt there knows where it is.
+    if let Some(number) = terminal.strip_prefix("mt:") {
+        return Some(format!("mt open {number}"));
+    }
+    (!terminal.is_empty()).then(|| format!("{command} {terminal}"))
+}
+
+/// The machine to type it on, when there is more than one: another machine's
+/// tool may have a terminal under the same number.
+pub fn attach_place(rows: &Rows, run: &Value) -> Option<String> {
+    if rows.live("runners").count() < 2 {
+        return None;
+    }
+    let name = text(rows.get("runners", text(run, "runner_id"))?, "name");
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Issues for the list: by status (진행 중 first, as the web groups), newest first within.
@@ -785,13 +815,7 @@ pub fn runner_lines(rows: &Rows, now: i64) -> Vec<RunnerLine> {
                 name: text(r, "name").to_string(),
                 text: RUNNER_STATE_TEXT[state].to_string(),
                 connected: state == 0,
-                tool: (one && !tool.is_empty()).then(|| {
-                    if tool == "herdr" {
-                        "Herdr".to_string()
-                    } else {
-                        tool.to_string()
-                    }
-                }),
+                tool: (one && !tool.is_empty()).then(|| tool_name(tool).to_string()),
             }
         })
         .collect()
@@ -898,10 +922,14 @@ mod tests {
             run_spec(rows.get("runs", "r1").unwrap()),
             "Claude Code · opus"
         );
-        assert_eq!(
-            attach_command(&json!({"terminal": "t9s"})).as_deref(),
-            Some("hc attach t9s")
-        );
+        for (tool, want) in [
+            ("tern", Some("tern focus 4294967297")),
+            ("herdr", Some("hc attach 4294967297")),
+            ("fake", None),
+        ] {
+            let run = json!({"tool": tool, "terminal": "4294967297"});
+            assert_eq!(attach_command(&run).as_deref(), want);
+        }
         assert_eq!(
             run_summary(&json!({"state": "queued", "feedback": "테스트 추가"})),
             "수정 요청 · 테스트 추가"
@@ -1042,6 +1070,11 @@ mod tests {
         assert_eq!(run_spec(run), "");
         assert_eq!(run_summary(run), "");
         assert_eq!(attach_command(run), None);
+        assert_eq!(attach_command(&json!({"tool": "tern"})), None);
+        assert_eq!(
+            attach_command(&json!({"tool": "tern", "terminal": "mt:7"})).as_deref(),
+            Some("mt open 7")
+        );
         assert_eq!(
             describe_activity(&rows, rows.get("activities", "a9").unwrap()),
             "설명을 고침"
@@ -1177,21 +1210,25 @@ mod tests {
         let now = time::parse("2026-12-04T10:00:00Z").unwrap();
         let rows = |runners: Value| Rows::from_snapshot(&json!({ "runners": runners }));
         let one = rows(
-            json!([{"id": "r1", "name": "mac", "tool": "herdr", "last_seen_at": "2026-12-04T09:59:30Z"}]),
+            json!([{"id": "r1", "name": "mac", "tool": "tern", "last_seen_at": "2026-12-04T09:59:30Z"}]),
         );
+        let run = json!({"tool": "tern", "terminal": "1", "runner_id": "r1"});
+        assert_eq!(attach_place(&one, &run), None);
         assert_eq!(
             runner_lines(&one, now),
             [RunnerLine {
                 name: "mac".into(),
                 text: "연결됨".into(),
                 connected: true,
-                tool: Some("Herdr".into())
+                tool: Some("Tern".into())
             }]
         );
         let two = rows(json!([
             {"id": "r2", "name": "server", "tool": "herdr", "last_seen_at": "2026-12-04T09:00:00Z"},
-            {"id": "r1", "name": "mac", "tool": "herdr", "last_seen_at": ""},
+            {"id": "r1", "name": "mac", "tool": "tern", "last_seen_at": ""},
         ]));
+        assert_eq!(attach_place(&two, &run).as_deref(), Some("mac"));
+        assert_eq!(attach_place(&two, &json!({"runner_id": "gone"})), None);
         let lines = runner_lines(&two, now);
         assert_eq!(
             lines
